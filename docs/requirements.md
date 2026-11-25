@@ -1,0 +1,253 @@
+# Requirements Checklist — Phase 1
+
+This is the traceable requirements checklist and progress tracker for **Blockchain Governance Watch**, Phase 1.
+
+## Sources
+
+Requirements are taken only from these two local reference files (Git-ignored, not committed):
+
+| Ref | File |
+|---|---|
+| **PDF** | `docs/assignment/Distributed Web Scraper — Phase 1 Crawling, Queuing & Distributed Workers.pdf` (7 pages, dated Nov 22, 2026) |
+| **Notes** | `docs/assignment/Distributed-web-scraper-phase-1-additional-notes.txt` (instructor notes) |
+
+Page references like `PDF p.3` point to the PDF page. Paths, framework names and tools that the PDF gives "as examples" are marked as such; the requirement is the behavior, not the example tool.
+
+## Status legend
+
+| Status | Meaning |
+|---|---|
+| NOT STARTED | No work done |
+| IN PROGRESS | Partially implemented |
+| DONE | Implemented and verified against the acceptance criteria |
+| BLOCKED | Waiting on a decision or external factor (reason noted) |
+
+Every requirement starts as **NOT STARTED**. Update the status only when the acceptance criterion has actually been verified.
+
+---
+
+## 0. General context (Notes)
+
+| ID | Requirement | Source | Status |
+|---|---|---|---|
+| CTX-1 | Individual assignment: the code, report and video must be our own work. | Notes l.6; PDF p.1 | NOT STARTED |
+| CTX-2 | Completing the assignment is required to pass the bootcamp and receive the certificate. | Notes l.8 | — (informational) |
+| CTX-3 | Phase 2 extends the same system with new workers for embeddings, data extraction and RAG / GraphRAG. Phase 1 must be solid; "shortcuts taken here will cost you later". | Notes l.9–10; PDF p.1 | NOT STARTED |
+| CTX-4 | After Phase 2, two students present their project (what was built, approach, key decisions). Keep decisions documented and justifiable. | Notes l.13 | — (informational) |
+
+## 1. Ground rules (PDF p.1)
+
+| ID | Requirement | Acceptance criteria | Status |
+|---|---|---|---|
+| GR-1 | Work individually. | Repository history and deliverables are our own. | NOT STARTED |
+| GR-2 | **No LLM or AI-based extraction in Phase 1.** Parse and clean with conventional code (selectors, parsers, rules). | No LLM/AI calls anywhere in the scraping or cleaning path. | NOT STARTED |
+| GR-3 | No secrets in the repository; provide a `.env.example`. | `.env.example` exists and documents every setting; no credentials, tokens or passwords committed (checked in review). | NOT STARTED |
+| GR-4 | The whole system starts from a clean checkout with one command (e.g. `docker compose up`). | Fresh clone + copy `.env.example` → `.env` + one command brings up all services healthy. | NOT STARTED |
+| GR-5 | Keep the structure of each page (headings, tables, links, versions) instead of flattening it into one text blob. | Stored documents contain separate typed blocks, links and versions. | NOT STARTED |
+
+## 2. Sites and compliance (PDF p.1–2)
+
+| ID | Requirement | Acceptance criteria | Status |
+|---|---|---|---|
+| SITE-1 | Three websites that **share a common theme**, so Phase 2 can answer questions combining information from more than one site. | Theme and site overlap justified in the report. ⚠ See architecture risk R-1 (Site B is Cardano, A and C are Bitcoin). | NOT STARTED |
+| SITE-2 | Site A: mostly static HTML. (Planned: bips.dev) | Site A crawled with plain HTTP fetching. | NOT STARTED |
+| SITE-3 | Site B: content rendered by JavaScript. (Planned, provisional: gov.tools) | Site B crawled with the headless browser; content not present in raw HTML is extracted. | NOT STARTED |
+| SITE-4 | Site C: a paginated or infinite-scroll website containing 500+ pages. (Planned: bitcointalk.org) The 500+ refers to the site's content pages, not necessarily 500 separate pagination screens. | A crawl of Site C discovers **500+ distinct content pages by following its pagination** (listing/board pages lead to the content pages), demonstrated by the stored page count for that crawl. | NOT STARTED |
+| SITE-5 | Scraping sandboxes such as `books.toscrape.com` may be used for at most one site. | At most one sandbox site used (currently none planned). | NOT STARTED |
+| COMP-1 | Honor each site's `robots.txt`. | See POL-1; documented per site in the report. | NOT STARTED |
+| COMP-2 | Honor each site's terms of service; if the terms forbid crawling, pick another site. | ToS reviewed and recorded for each site before its adapter is built. | NOT STARTED |
+| COMP-3 | Use a descriptive `User-Agent` with a contact address. | All requests (HTTP and headless) send the configured UA; contact address comes from configuration, not hardcoded. | NOT STARTED |
+| COMP-4 | Do not crawl behind logins, paywalls or CAPTCHAs. | Crawl boundaries exclude such pages. | NOT STARTED |
+| COMP-5 | Do not try to bypass bot detection. | No evasion techniques (UA spoofing, fingerprint evasion, CAPTCHA solving). | NOT STARTED |
+
+## 3. Task 1 — Environment setup (PDF p.2) — *Environment and CI, 10 pts*
+
+| ID | Requirement | Acceptance criteria | Status |
+|---|---|---|---|
+| T1-1 | **Language:** choose one and justify it briefly against one alternative. | Report contains Go vs. one alternative with reasons. | NOT STARTED |
+| T1-2 | **Git:** GitHub or GitLab with a meaningful commit history (not one giant commit). | Repo on GitHub; history of small, coherent commits. | NOT STARTED |
+| T1-3 | **CI:** on every push, run the linter, the unit tests and the container builds. | CI workflow triggers on push and runs lint, unit tests and all image builds; passes on the submitted commit. | NOT STARTED |
+| T1-4 | **Containers:** each component runs in its own container. | Every component (API, worker, dispatcher, UI, DB, Redis, etc.) is a separate Compose service. | NOT STARTED |
+| T1-5 | A `docker-compose.yml` starts everything and allows `docker compose up --scale worker=4`. | Command succeeds with 4 workers consuming jobs (no fixed container names/ports on the worker service). | NOT STARTED |
+| T1-6 | Settings come from environment variables. | All configuration (DB/Redis URLs, rate limits, UA, crawl limits, credentials) read from env vars. | NOT STARTED |
+| T1-7 | **Tests:** unit tests for URL normalization, using saved HTML files rather than live sites. | Tests exist and pass in CI; no network access. | NOT STARTED |
+| T1-8 | Unit tests for robots.txt checks. | As above. | NOT STARTED |
+| T1-9 | Unit tests for change detection. | As above. | NOT STARTED |
+| T1-10 | Unit tests for HTML cleaning, using saved HTML fixtures. | As above; fixtures for each site stored in the repo. | NOT STARTED |
+
+## 4. Task 2 — Scraping module (PDF p.2–3) — *20 pts*
+
+### 2.1 Fetching
+
+| ID | Requirement | Acceptance criteria | Status |
+|---|---|---|---|
+| T2-1 | Support plain HTTP fetching for static pages. | Static site pages fetched without a browser. | NOT STARTED |
+| T2-2 | Support a headless browser for JavaScript pages. | JS-rendered content obtained via headless browser. | NOT STARTED |
+| T2-3 | Fetch method chosen **per site in configuration**. | Site config selects HTTP vs. browser. | NOT STARTED |
+| T2-4 | Do not render every page in a browser. | Only browser-configured sites use the headless browser. | NOT STARTED |
+| T2-5 | Parse with an HTML parsing library, not regex. | goquery (or similar) used; no regex-based HTML parsing. | NOT STARTED |
+| T2-6 | Normalize URLs. | Normalization covered by unit tests (T1-7). | NOT STARTED |
+| T2-7 | Keep a **"seen" set shared by all workers**. | Two workers never both enqueue/process the same normalized URL as new within a crawl (beyond tolerated at-least-once retries). | NOT STARTED |
+| T2-8 | Limit each crawl by **domain**. | Off-domain links are recorded but not crawled. | NOT STARTED |
+| T2-9 | Limit each crawl by **depth**. | Links beyond configured depth are not fetched. | NOT STARTED |
+| T2-10 | Limit each crawl by **page count**. | Crawl stops scheduling after the configured page count. | NOT STARTED |
+
+### 2.2 Politeness
+
+| ID | Requirement | Acceptance criteria | Status |
+|---|---|---|---|
+| POL-1 | Check **every** URL against the site's `robots.txt` before fetching. | Disallowed URLs are never fetched; covered by unit tests (T1-8). | NOT STARTED |
+| POL-2 | **Rate-limit per domain (host name), shared by all workers.** With 8 workers and 1 req/s, the site gets at most 1 req/s in total. A per-worker delay does not satisfy this; use a shared store (e.g. Redis token bucket). | Measured request rate to a host stays at the limit regardless of worker count (demonstrable against the local test server). | NOT STARTED |
+| POL-3 | On **429, 503 or connection errors**, retry with **exponential backoff and jitter**. | Retries observed with growing, jittered delays. | NOT STARTED |
+| POL-4 | Honor `Retry-After`. | Next attempt is not earlier than `Retry-After`. | NOT STARTED |
+
+### 2.3 Deduplication and re-crawls
+
+| ID | Requirement | Acceptance criteria | Status |
+|---|---|---|---|
+| DED-1 | Store a content hash for each page and skip content you already have. | Unchanged content is not re-stored as a new version. | NOT STARTED |
+| DED-2 | On a re-crawl, only pages whose content changed produce a new version. | Incremental re-crawl creates versions only for changed pages. | NOT STARTED |
+| DED-3 | Use `ETag` / `Last-Modified` where the site supports them; content hash otherwise. | Conditional requests sent when validators exist; 304 handled as unchanged. | NOT STARTED |
+| DED-4 | (Allowed approach) To show versioning, serve a copy of a few pages from a local test server and edit them between crawls. | Versioning demo possible via the local test server. | NOT STARTED |
+
+## 5. Task 3 — Distributed workers and fault tolerance (PDF p.3–4) — *25 pts*
+
+### 3.1 Queue and workers
+
+| ID | Requirement | Acceptance criteria | Status |
+|---|---|---|---|
+| T3-1 | Distribute crawl tasks through a job queue. | Crawl tasks flow through Asynq/Redis. | NOT STARTED |
+| T3-2 | Justify the queue against one alternative. | Report contains Asynq vs. one alternative with reasons. | NOT STARTED |
+| T3-3 | Workers are **separate, stateless containers** sharing only the queue, database and cache. Threads/processes inside one container do not count. | Worker service holds no local state; scaling to N containers works. | NOT STARTED |
+| T3-4 | Jobs may run more than once → database writes must be **idempotent** (running a job twice = running it once). | Test or demo: running the same job twice yields identical DB state (no duplicate versions/links). | NOT STARTED |
+| T3-5 | ⚠ Grading cap: workers as processes on one machine instead of separate containers score **at most 10 of 25** points. | Separate worker containers used. | NOT STARTED |
+
+### 3.2 Failure scenarios — each must be demonstrated in the video
+
+| ID | Scenario | Expected behavior | Status |
+|---|---|---|---|
+| FAIL-1 | A worker is killed mid-task (`docker kill`) | Another worker picks the job up; nothing is lost or duplicated. | NOT STARTED |
+| FAIL-2 | Network timeout | Retry with backoff, then success or the dead-letter queue. | NOT STARTED |
+| FAIL-3 | Throttling (429) | Backoff, `Retry-After` honored. | NOT STARTED |
+| FAIL-4 | A URL that always fails | After N attempts it moves to the dead-letter queue with its error. | NOT STARTED |
+| FAIL-5 | (Suggested) A small local test server that returns delays and errors on demand reproduces these without stressing real sites. | Local test server supports delay / timeout / 429 + Retry-After / always-fail behaviors. | NOT STARTED |
+
+### Dead-letter queue
+
+| ID | Requirement | Acceptance criteria | Status |
+|---|---|---|---|
+| DLQ-1 | The DLQ keeps each failed job's **URL, last error and attempt count**. | DLQ entries show all three fields. | NOT STARTED |
+| DLQ-2 | Admins can retry jobs from the DLQ. | Retried job runs again and, if it now succeeds, leaves the DLQ. | NOT STARTED |
+
+### 3.3 Scaling benchmark
+
+| ID | Requirement | Acceptance criteria | Status |
+|---|---|---|---|
+| BEN-1 | Crawl the **same 500+ pages** with **1, 2 and 4 workers**, using a local test server or a site whose limits allow it. | Three runs over an identical page set. | NOT STARTED |
+| BEN-2 | Report **time** and **pages per minute** for each run **in a chart**. | Chart included in the report. | NOT STARTED |
+| BEN-3 | Explain where the speedup stops growing and why. | Analysis paragraph in the report. | NOT STARTED |
+| BONUS-1 | **Bonus (5 pts):** scale workers automatically based on queue length. *(Optional; only after mandatory work is complete.)* | Worker count changes automatically with queue length, demonstrated. | NOT STARTED |
+
+## 6. Task 4 — Data processing and storage (PDF p.4) — *15 pts*
+
+| ID | Requirement | Acceptance criteria | Status |
+|---|---|---|---|
+| T4-1 | **Raw data:** store each fetched page's HTML, status code and fetch time. | Raw record per fetch with all three fields. | NOT STARTED |
+| T4-2 | **Cleaning:** remove scripts, styles, navigation, footers and ads. | Cleaned output contains none of these (fixture tests, T1-10). | NOT STARTED |
+| T4-3 | Keep the page's structure (title, headings, paragraphs, lists, tables) as **separate blocks**. | Documents store ordered, typed blocks. | NOT STARTED |
+| T4-4 | **Schema:** validate every cleaned document against a schema (e.g. Zod, Pydantic or DB constraints). | Validation runs before persistence. | NOT STARTED |
+| T4-5 | Reject invalid documents **with a logged reason**. | Invalid input produces a log entry stating why; nothing invalid is stored. | NOT STARTED |
+| T4-6 | A document has at least: **ID, URL, site, title, content blocks, content hash, crawl time, version**. | All fields present and required. | NOT STARTED |
+| T4-7 | Add **site-specific fields** extracted with selectors where the site has clear structure. | E.g. BIP number/status/authors; governance action type/status; forum board/author/post date. | NOT STARTED |
+| T4-8 | **Content types:** besides text, handle at least one of tables (stored as rows and columns) or linked PDFs. **Decision: tables.** | Tables stored as rows and columns. | NOT STARTED |
+| T4-9 | **Versioning:** a re-crawl that changes a page creates a new version; old versions are kept. | Version history shows all versions. | NOT STARTED |
+| T4-10 | Pages that disappear are **marked removed, not deleted**. | Removed page keeps its history and is flagged. | NOT STARTED |
+| T4-11 | **Links:** for each page store the links it contains (source page, target URL, link text). | Link records exist; "which pages link to which" can be shown. | NOT STARTED |
+
+## 7. Task 5 — API (PDF p.5) — *10 pts*
+
+| ID | Requirement | Acceptance criteria | Status |
+|---|---|---|---|
+| T5-1 | API documented with **OpenAPI/Swagger**. | OpenAPI spec served or included and matches implemented endpoints. | NOT STARTED |
+| T5-2 | Every endpoint **except the health check** requires authentication. | Unauthenticated requests get 401. | NOT STARTED |
+| T5-3 | Two roles: **admin** (manages crawls and failed jobs) and **viewer** (read-only). | Viewer gets 403 on admin endpoints. | NOT STARTED |
+| T5-4 | Admins can call every viewer endpoint too. | Admin succeeds on all viewer endpoints. | NOT STARTED |
+
+Required endpoints (paths are suggestions; the capability is required):
+
+| ID | Endpoint | Role | Purpose | Status |
+|---|---|---|---|---|
+| API-1 | `POST /crawls` | admin | Start a crawl (**full or incremental**) | NOT STARTED |
+| API-2 | `GET /crawls/:id` | viewer | See a crawl's progress and errors | NOT STARTED |
+| API-3 | `GET /pages/:id/raw` | viewer | Raw HTML and fetch details | NOT STARTED |
+| API-4 | `GET /documents`, `GET /documents/:id` | viewer | Cleaned documents, **filterable and paginated** | NOT STARTED |
+| API-5 | `GET /documents/:id/versions` | viewer | Version history | NOT STARTED |
+| API-6 | `GET /search?q=` | viewer | Keyword search using a **real full-text index (not `LIKE '%term%'`)**, with **highlighted snippets** | NOT STARTED |
+| API-7 | `GET /dlq`, `POST /dlq/:id/retry` | admin | Failed jobs and retry | NOT STARTED |
+| API-8 | `GET /health` | public | Health, **queue length, active workers** | NOT STARTED |
+
+## 8. Task 6 — Web UI (PDF p.5) — *5 pts*
+
+Function matters, not looks.
+
+| ID | Requirement | Acceptance criteria | Status |
+|---|---|---|---|
+| UI-1 | **Login**, with admin and viewer views. | Both roles can log in; admin-only controls hidden/blocked for viewers. | NOT STARTED |
+| UI-2 | **Dashboard:** everyone sees crawl progress, queue length, active workers and errors, **updating live** (polling is fine). | Values refresh without manual reload. | NOT STARTED |
+| UI-3 | Dashboard (admin): start crawls and retry failed jobs. | Admin actions work from the UI. | NOT STARTED |
+| UI-4 | **Search:** keyword search with snippets and a site filter. | Search results show highlighted snippets; site filter works. | NOT STARTED |
+| UI-5 | **Document page:** cleaned content, source URL and version history. | All three shown. | NOT STARTED |
+
+## 9. Report (PDF p.5–6) — *Report and video, 15 pts*
+
+The report (PDF) covers:
+
+| ID | Section | Status |
+|---|---|---|
+| REP-1 | Theme and the three sites. | NOT STARTED |
+| REP-2 | Architecture diagram (containers, queue, database, cache). | NOT STARTED |
+| REP-3 | Flowchart of a URL's life, including retries. | NOT STARTED |
+| REP-4 | One sequence diagram: a worker crashing mid-job and the job being recovered. | NOT STARTED |
+| REP-5 | Data model, including versioning. | NOT STARTED |
+| REP-6 | Each main technology choice with one rejected alternative and why. | NOT STARTED |
+| REP-7 | Fault tolerance and the scaling benchmark results. | NOT STARTED |
+| REP-8 | Compliance: robots.txt, terms of service and rate limits **for each site**. | NOT STARTED |
+
+## 10. Video (PDF p.6)
+
+At most **10 minutes, narrated**. It shows:
+
+| ID | Content | Status |
+|---|---|---|
+| VID-1 | The system starting with one command. | NOT STARTED |
+| VID-2 | Crawls of all three sites. | NOT STARTED |
+| VID-3 | Scaling workers up. | NOT STARTED |
+| VID-4 | Each failure scenario from Task 3.2 (FAIL-1 to FAIL-4). | NOT STARTED |
+| VID-5 | An incremental re-crawl with a page's version history. | NOT STARTED |
+| VID-6 | The UI. | NOT STARTED |
+
+## 11. Deliverables (PDF p.6)
+
+| ID | Deliverable | Acceptance criteria | Status |
+|---|---|---|---|
+| DEL-1 | Repository link, **CI passing**. | Green CI on the submitted commit. | NOT STARTED |
+| DEL-2 | `README.md` with setup and how to scale workers. | Fresh reader can start the system and scale workers from the README alone. | NOT STARTED |
+| DEL-3 | Sample data export: **at least 100 cleaned documents per site**, including **one with several versions**. | Export file(s) with ≥100 documents for each of A, B, C and ≥1 multi-version document. | NOT STARTED |
+| DEL-4 | Report (PDF). | Covers REP-1 to REP-8. | NOT STARTED |
+| DEL-5 | Video link. | Covers VID-1 to VID-6, ≤10 min, narrated. | NOT STARTED |
+
+## 12. Grading weights (PDF p.6–7)
+
+| Area | Points | Full marks when | Requirement IDs |
+|---|---|---|---|
+| Distributed workers and fault tolerance | 25 | Separate worker containers, idempotent jobs, all failure scenarios recover, working dead-letter queue | T3-*, FAIL-*, DLQ-*, BEN-* |
+| Scraping module | 20 | Static and JS pages, shared per-domain rate limit, robots.txt, backoff, re-crawls of changed pages only | T2-*, POL-*, DED-* |
+| Data processing and storage | 15 | Structure kept, schema validation, one extra content type, versioning, links | T4-* |
+| Report and video | 15 | All sections, justified choices, clear demo | REP-*, VID-* |
+| Environment and CI | 10 | Meaningful history, CI, one-command start, tests | T1-*, GR-3, GR-4 |
+| API | 10 | Auth with roles, required endpoints, full-text search | T5-*, API-* |
+| Web UI | 5 | All four views working | UI-* |
+| **Total (mandatory)** | **100** | | |
+| **Bonus** | 5 | Autoscaling on queue length | BONUS-1 |
+
+⚠ Workers run as processes on one machine instead of separate containers → at most **10 of 25** for distributed workers (PDF p.7).

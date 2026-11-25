@@ -1,0 +1,214 @@
+# Architecture Brief — Blockchain Governance Watch
+
+> **Status: initial brief (2026-11-25).** Everything in this document is **PLANNED**. Nothing is implemented yet.
+> As components land, mark them **IMPLEMENTED** in place and keep [requirements.md](requirements.md) in sync.
+> This is not a detailed specification: database schemas, API payloads and internal interfaces are decided per milestone.
+
+## 1. Purpose and scope
+
+Blockchain Governance Watch is a **distributed, fault-tolerant web crawler** that collects blockchain governance proposals, technical improvement proposals and community discussions, then serves them through an **authenticated REST API** and a **basic web UI** (search, document view with version history, crawl dashboard).
+
+It is the Phase 1 deliverable of an individual course assignment. Phase 2 will extend the same codebase and data with embeddings, AI-powered extraction, RAG and GraphRAG, so Phase 1 must preserve page structure, document versions, links and metadata rather than flattening pages into text.
+
+**In scope (Phase 1):** crawling three sites, distributed job processing, fault tolerance, cleaning into structured blocks, versioning, links, full-text search, API with roles, UI, CI, report and video.
+**Out of scope (Phase 1):** any LLM/AI-based extraction, embeddings, RAG; Kubernetes; separate object storage.
+**Optional bonus:** queue-driven worker autoscaling — designed for, built only after all mandatory requirements work.
+
+### Sites
+
+| Site | URL | Assignment role | Fetch method | Content | Status |
+|---|---|---|---|---|---|
+| A | `https://bips.dev/` | Mostly static HTML | Plain HTTP | Bitcoin Improvement Proposals: specs, authors, status, references | Selected |
+| B | `https://gov.tools/` | JavaScript-rendered | Headless browser | Cardano governance actions, history, voting information | **Provisional** (see R-1, R-2) |
+| C | `https://bitcointalk.org/` | Pagination, 500+ pages | Plain HTTP | Bitcoin development / technical discussion boards | Selected (see R-3) |
+
+Theme: **blockchain governance and improvement proposals.** No site has been crawled yet; selection is a plan, not authorization to crawl. Preliminary robots.txt and terms checks are recorded in §8; each site's permissions and restrictions must be fully documented before its adapter is used for live crawling.
+
+## 2. High-level architecture
+
+Each component runs in its own container, started by one `docker compose up` (requirement T1-4, GR-4).
+
+```
+                    ┌──────────────┐
+   Browser ───────▶ │  UI (React)  │
+                    └──────┬───────┘
+                           │ HTTP (auth)
+                    ┌──────▼───────┐        ┌──────────────┐
+                    │  API (chi)   │───────▶│  PostgreSQL  │◀──────────┐
+                    └──────┬───────┘        │ source of    │           │
+                           │ queue stats    │ truth        │           │
+                    ┌──────▼───────┐        └──────▲───────┘           │
+                    │    Redis     │◀──────────────┼───────────┐       │
+                    │ Asynq queue, │        ┌──────┴───────┐   │       │
+                    │ rate limits  │◀──────▶│  Dispatcher  │   │       │
+                    └──────▲───────┘        └──────────────┘   │       │
+                           │ jobs                              │       │
+              ┌────────────┼────────────┐                      │       │
+         ┌────▼────┐  ┌────▼────┐  ┌────▼────┐                 │       │
+         │ Worker  │  │ Worker  │  │ Worker  │ … (--scale)  ───┴───────┘
+         └────┬────┘  └────┬────┘  └────┬────┘
+              └────────────┼────────────┘
+                           ▼  HTTP / headless browser (rate-limited, robots-checked)
+            Sites A, B, C   — or —   Local test server (benchmark & failure demos)
+```
+
+| Component | Responsibility | Status |
+|---|---|---|
+| **API** (Go + chi) | Authentication with `admin` / `viewer` roles; start crawls; read crawls, raw pages, documents, versions; full-text search; DLQ listing and retry; public health (queue length, active workers); OpenAPI documentation. | PLANNED |
+| **Dispatcher** (Go) | Reconciles pending work recorded in PostgreSQL with Asynq, so work that is in PostgreSQL but missing from the queue (e.g. after a Redis loss or failed enqueue) is re-enqueued. | PLANNED |
+| **Worker** (Go, stateless, horizontally scaled) | Executes crawl jobs: robots.txt check, shared rate limit, fetch (HTTP or headless), raw storage, site-adapter extraction, cleaning, validation, change detection, versioning, link storage, discovery of new URLs. | PLANNED |
+| **PostgreSQL** | Durable crawl state, raw HTML and fetch metadata, cleaned documents and blocks, versions, links, full-text index. | PLANNED |
+| **Redis** | Asynq queues, retries and archived (failed) tasks; shared per-domain rate-limit state; other temporary coordination. Not the source of truth. | PLANNED |
+| **UI** (React + Vite) | Login, live dashboard (polling), search with snippets and site filter, document page with version history. | PLANNED |
+| **Local test server** (Go) | Serves 500+ synthetic pages for the 1/2/4-worker benchmark (crawled with a permissive, explicitly configured rate limit — see §7); editable copies of a few pages for the versioning demo; delays, timeouts, 429 + `Retry-After` and always-failing URLs on demand for failure demos. Used for testing and demos only. | PLANNED (approved 2026-11-25) |
+
+## 3. Technology choices
+
+| Component | Choice | Rationale | Alternative to discuss in the report |
+|---|---|---|---|
+| Language | Go | Strong concurrency primitives, small static binaries and images, good HTTP stack, one language across API, worker, dispatcher and test server. | To confirm (candidate: Python) |
+| Job queue | Asynq on Redis | Go-native; built-in retries, configurable retry delay, task deadlines, archived tasks for failed jobs, inspector API for queue stats; reuses Redis we need anyway for rate limiting. | To confirm (candidate: RabbitMQ) |
+| Database | PostgreSQL | Transactions and unique constraints for idempotent writes; built-in full-text search; one store for raw HTML, documents and versions keeps the stack small. | To confirm |
+| HTML parsing | goquery | CSS selectors over a real HTML parser (assignment forbids regex parsing). | — |
+| JS rendering | chromedp | Drives headless Chrome from Go without a Node/Python sidecar. | To confirm (candidate: Playwright) |
+| API | chi | Lightweight, idiomatic `net/http` router with middleware for auth. | — |
+| Frontend | React + Vite | Familiar, fast dev setup; UI only needs four functional views. | — |
+| Orchestration | Docker Compose | Required one-command start and `--scale worker=N`; no Kubernetes. | — |
+| CI | GitHub Actions | Repo is on GitHub; runs lint, unit tests and container builds on every push. | — |
+
+The report must justify each main technology choice against one rejected alternative (REP-6; T1-1 and T3-2 for language and queue specifically). The alternatives above are candidates, not yet decided; they are documented incrementally during development (O-9).
+
+## 4. Crawling and job-processing flow (planned)
+
+1. An admin starts a crawl (full or incremental) through the API. The crawl and its seed URLs are recorded in PostgreSQL as pending work.
+2. The dispatcher enqueues pending work into Asynq.
+3. A worker takes a job for one URL and:
+   1. checks the URL against the site's `robots.txt`;
+   2. acquires a token from the **per-domain rate limiter in Redis**, shared by all workers;
+   3. fetches with plain HTTP or the headless browser, as configured for the site, sending the descriptive User-Agent and conditional headers (`ETag` / `Last-Modified`) when known;
+   4. stores the raw HTML, status code and fetch time;
+   5. runs the **site adapter** to extract structured blocks and site-specific fields, then cleans and validates the document (invalid documents are rejected with a logged reason);
+   6. compares the content hash with the latest version and creates a **new version only if content changed**;
+   7. stores the page's outgoing links (source page, target URL, link text);
+   8. normalizes discovered URLs, applies crawl limits (domain, depth, page count) and records new URLs as pending work. The shared seen set is a PostgreSQL uniqueness constraint on the normalized URL within the crawl run (D-13), so concurrent workers discovering the same URL produce only one pending entry.
+4. Retryable failures (429, 503, timeouts, connection errors) are retried with exponential backoff and jitter, honoring `Retry-After`. After N attempts the job moves to the dead-letter queue with its URL, last error and attempt count; admins can retry it.
+
+## 5. Shared infrastructure vs. site-specific adapters
+
+**Shared crawling infrastructure** (site-agnostic, reused by every site): URL normalization, robots.txt cache and checks, shared rate limiter, HTTP fetcher, headless fetcher, retry/backoff policy, crawl-limit enforcement, seen set, generic HTML cleaning into blocks, table extraction, content hashing, change detection, versioning and persistence.
+
+**Site adapters** (one per site, small and rule-based): site configuration (allowed hosts, start URLs, fetch method, rate limit, crawl limits), which links to follow (e.g. pagination on Site C), content-area selectors, and site-specific fields:
+
+- Site A: BIP number, title, authors, status, type, references.
+- Site B: governance action type, status, dates, voting information (to be confirmed once the site is verified).
+- Site C: board, topic, author, post date, pagination position.
+
+Adapters use goquery selectors only — **no LLM/AI extraction in Phase 1**. Each adapter is unit-tested against saved HTML fixtures.
+
+## 6. Data storage and versioning (planned)
+
+All persistent data lives in PostgreSQL; no separate object storage.
+
+- **Raw fetches:** HTML, status code, fetch time, response validators (`ETag`, `Last-Modified`).
+- **Documents:** at least ID, URL, site, title, content blocks, content hash, crawl time, version, plus site-specific fields. Validated before persistence.
+- **Content blocks:** ordered, typed blocks (title, heading, paragraph, list, table). **Tables are stored as rows and columns** — our chosen extra content type (decided 2026-11-25).
+- **Versions:** a re-crawl creates a new version only when the content hash changes; previous versions are kept. Pages that disappear are marked **removed**, never deleted.
+- **Links:** source page, target URL, link text — kept for the "which pages link to which" view and Phase 2 graph work.
+- **Search:** a real full-text index with highlighted snippets (not `LIKE '%term%'`).
+
+Change detection: conditional requests (`ETag` / `Last-Modified`) where the site supports them; content hash otherwise. Versioning is demonstrated with editable pages on the local test server, since real sites may not change during the course.
+
+The concrete schema is designed in its own milestone and reviewed before migrations are written.
+
+## 7. Fault tolerance and distributed processing
+
+- **Stateless workers:** workers share only the queue, database and cache, and are scaled with `docker compose up --scale worker=N`. Manual scaling to 1, 2 and 4 workers is demonstrated before any autoscaling work.
+- **At-least-once processing:** a job may run more than once (retries, worker crashes). We accept occasional duplicate execution rather than lost work.
+- **Idempotent writes:** unique constraints and hash-based version checks ensure a repeated job produces the same database state — no duplicate versions or links.
+- **Worker crash recovery:** a job held by a killed worker is recovered by Asynq and handed to another worker once its lease expires.
+- **Durable state:** PostgreSQL is the source of truth; Redis/Asynq hold job distribution and temporary coordination state. The dispatcher re-enqueues pending PostgreSQL work missing from Asynq.
+- **Retries and DLQ:** exponential backoff with jitter, `Retry-After` honored, bounded attempts, dead-letter handling with admin retry.
+
+Failure scenarios to demonstrate (video): worker killed mid-task, network timeout, throttling (429), always-failing URL — reproduced with the local test server.
+
+**Scaling benchmark.** The 1/2/4-worker benchmark runs against the local test server. Its domain must have a **sufficiently permissive, explicitly configured request rate** so that the rate limit does not cap throughput and the speedup from adding workers can be measured. This is a configuration value for the test-server domain only, not a bypass: the shared per-domain rate limiter stays active for every domain, real sites keep their conservative limits, and the limiter remains **functional and independently testable** (e.g. by configuring a low limit for the test-server domain and verifying that the total request rate across all workers stays within it).
+
+## 8. Security, compliance and resource constraints
+
+- **Compliance:** robots.txt checked before every fetch; terms of service reviewed per site; descriptive User-Agent with a contact address taken from configuration; no crawling behind logins, paywalls or CAPTCHAs; no bot-detection evasion.
+- **Politeness:** per-domain rate limit shared across all workers (Redis), conservative defaults, `Retry-After` honored.
+- **Secrets:** none in the repository; all settings come from environment variables, documented in `.env.example`.
+- **API security:** every endpoint except health requires authentication; `viewer` is read-only, `admin` additionally manages crawls and the DLQ.
+- **Resources:** headless browser use is limited to sites configured for it, with bounded browser concurrency per worker; crawl limits by domain, depth and page count.
+
+### Preliminary compliance findings (2026-11-25)
+
+Checks performed manually by the user. These are **preliminary findings, not final compliance approval.** Each site's permissions and restrictions (robots.txt, terms of service, rate limits) must be documented before any live crawling of that site.
+
+| Site | robots.txt | Terms / other guidance | Still required before live crawling |
+|---|---|---|---|
+| A — bips.dev | `User-agent: *`, `Disallow:` (empty), `Allow: /` — no paths disallowed. | Not yet documented. | Review and document terms of service; choose and document the rate limit. |
+| B — gov.tools | `/robots.txt` returns the application's HTML with HTTP 200, **not a valid robots.txt file**. | Published terms and documentation reviewed preliminarily. | Document the terms review outcome; decide and document how the crawler treats an invalid robots.txt for this site; choose and document the rate limit; verify the 100-document minimum (R-2). |
+| C — bitcointalk.org | Contains a sitemap directive; no explicit disallow rules. | Historical forum-administrator guidance on polite scraping and rate limiting found. | Document the terms and administrator guidance; set the rate limit accordingly; define the board scope. |
+
+## 9. Phase 2 considerations
+
+Phase 2 adds workers for embeddings, data extraction and RAG / GraphRAG on top of this system. Phase 1 supports that by keeping:
+
+- structured content blocks (headings and tables give natural chunk boundaries and context);
+- document versions (answers can cite or compare a specific version);
+- the link graph (input for GraphRAG);
+- site-specific metadata (filtering and entity extraction);
+- a job-queue design where new task types and worker types can be added without changing the crawl pipeline.
+
+No Phase 2 functionality is built in Phase 1.
+
+## 10. Approved decisions
+
+| # | Decision | Date |
+|---|---|---|
+| D-1 | Stack: Go, Asynq + Redis, PostgreSQL, goquery, chromedp, chi, React + Vite, Docker Compose, GitHub Actions. No Kubernetes, no MinIO/object storage, no extra infrastructure without discussion. | Before 2026-11-25 |
+| D-2 | Shared crawling infrastructure separated from per-site adapters; fetch method chosen per site. | Before 2026-11-25 |
+| D-3 | Conventional rule-based extraction only; no LLM extraction in Phase 1. | Before 2026-11-25 |
+| D-4 | Asynq/Redis distributes jobs to independent, stateless worker containers; at-least-once processing with idempotent writes; retries with exponential backoff + jitter; crash recovery; dead-letter handling. | Before 2026-11-25 |
+| D-5 | PostgreSQL is the source of truth for durable crawl state; a simple dispatcher reconciles it with Asynq. | Before 2026-11-25 |
+| D-6 | Raw HTML, cleaned documents, metadata and versions stored in PostgreSQL. | Before 2026-11-25 |
+| D-7 | Versions created only on meaningful content change (ETag/Last-Modified, content hash); old versions kept; removed pages tracked. | Before 2026-11-25 |
+| D-8 | Per-domain rate limit shared across workers; robots.txt and `Retry-After` honored; bounded headless concurrency. | Before 2026-11-25 |
+| D-9 | Autoscaling is an optional bonus, attempted only after mandatory requirements work; manual 1/2/4-worker scaling first. | Before 2026-11-25 |
+| D-10 | Add a **local Go test server** as its own Compose service for the scaling benchmark, failure demos and versioning demo. | 2026-11-25 |
+| D-11 | Extra content type: **tables** (rows and columns). Linked PDFs not planned. | 2026-11-25 |
+| D-12 | Keep gov.tools as provisional Site B; track theme coherence and feasibility as risks (R-1, R-2). | 2026-11-25 |
+| D-13 | **Shared seen set:** a PostgreSQL uniqueness constraint scoped to each crawl run (normalized URL unique per crawl) is the shared URL deduplication mechanism for all workers. No Redis-based deduplication initially. Detailed schema is left to its implementation milestone. | 2026-11-25 |
+
+## 11. Open decisions
+
+To be decided with the user before the milestone that depends on them.
+
+| # | Decision | Notes |
+|---|---|---|
+| ~~O-1~~ | ~~**Seen set:** PostgreSQL unique constraint vs. Redis set (or both).~~ | **Resolved → D-13** (PostgreSQL uniqueness constraint per crawl run). |
+| O-2 | **Who enqueues discovered URLs:** workers enqueue directly with the dispatcher as a safety net, or only the dispatcher enqueues. | Affects latency, duplicate execution and dispatcher complexity. |
+| O-3 | **Dead-letter queue storage:** Asynq archived tasks vs. a PostgreSQL table (or archived tasks mirrored to PostgreSQL). | Must show URL, last error, attempt count and support admin retry. |
+| O-4 | **Headless browser deployment:** Chrome inside the worker image vs. a separate headless-browser container reached over CDP. | Image size, isolation, bounded concurrency; "each component in its own container". |
+| O-5 | **API authentication mechanism** (e.g. sessions vs. tokens) and how admin/viewer users are provisioned without committing secrets. | Must work for API and UI login. |
+| O-6 | **Full-text search implementation.** | Likely PostgreSQL full-text search (no new infrastructure) — to confirm. |
+| O-7 | **OpenAPI approach:** hand-written spec vs. generated from code. | Must stay in sync with endpoints. |
+| O-8 | **Linters** for Go and the frontend in CI. | — |
+| O-9 | **Rejected alternatives** for each main technology choice in the report — not only language (Go) and queue (Asynq), but also database, HTML parser, headless rendering, API framework, frontend, orchestration and CI. | Required by REP-6 ("each main technology choice with one alternative you rejected and why"), plus T1-1 and T3-2. Documented incrementally during development, as each technology is first used. |
+| O-10 | **Sample data export format** (≥100 documents per site, ≥1 multi-version). | Deliverable DEL-3. |
+| O-11 | **Autoscaler design** (bonus): how a queue-length-driven scaler controls Compose workers. | Only after mandatory work. |
+
+## 12. Risks
+
+| # | Risk | Mitigation |
+|---|---|---|
+| R-1 | **Theme coherence:** Sites A and C are Bitcoin; Site B is Cardano. The assignment requires a shared theme so Phase 2 can combine information across sites; Bitcoin–Cardano cross-site answers may be weak. | Frame the theme as governance/improvement processes across ecosystems; justify it in the report; revisit Site B if verification fails. |
+| R-2 | **Site B feasibility:** the ≥100 usable individual documents minimum is **still unverified**. `/robots.txt` returns the app's HTML (HTTP 200) instead of a valid robots.txt, so there are no machine-readable crawl rules; terms and documentation are only preliminarily reviewed. Rendering stability is untested. | Verify the document count and finish the terms review before building its adapter; document how the invalid robots.txt is handled; replace the site if any check fails. |
+| R-3 | **Site C compliance:** robots.txt has a sitemap directive and no explicit disallow rules, and historical forum-administrator guidance asks for polite scraping and rate limiting. Terms and any bot protection are not yet fully documented; the crawl must stay limited to relevant boards. | Document terms and administrator guidance first; conservative rate limit consistent with that guidance; never bypass protection; choose another site if crawling turns out to be disallowed. |
+| R-9 | **Site A compliance:** robots.txt allows all paths (`Disallow:` empty, `Allow: /`), but terms of service are not yet documented. | Document terms and the chosen rate limit before live crawling. |
+| R-4 | **Benchmark realism:** a shared per-domain rate limit caps throughput on real sites, so speedup can only be measured against the local test server. | Benchmark on the local test server (D-10) with a permissive, explicitly configured rate limit (see §7, Scaling benchmark) and explain the rate-limit ceiling in the report. |
+| R-5 | **Headless browser cost:** Chrome increases image size, memory and CI build time. | Use only for Site B; bound concurrency; decide O-4 early. |
+| R-6 | **Crash-recovery timing:** recovery of a killed worker's job depends on Asynq's lease expiry, which must be short enough to demonstrate clearly. | Verify behavior and timing with a test before recording the video. |
+| R-7 | **Asynq maturity:** Asynq is pre-1.0. | Pin versions; keep queue use behind a small internal interface only if needed (no speculative abstraction). |
+| R-8 | **Schedule:** 2–3 weeks for code plus report and 10-minute video. | Work milestone by milestone against requirements.md; keep bonus last. |

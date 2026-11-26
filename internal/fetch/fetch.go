@@ -109,7 +109,7 @@ type Outcome string
 const (
 	// OK: an HTML page to extract.
 	OK Outcome = "ok"
-	// Retryable: a temporary failure (408, 429, 5xx gateway errors); try again later.
+	// Retryable: a temporary failure (408, 429, and 5xx except 501, 505, 511); try again later.
 	Retryable Outcome = "retryable"
 	// Permanent: retrying will not help (404, 410, 403, other 4xx, non-HTML, ...).
 	Permanent Outcome = "permanent"
@@ -268,18 +268,26 @@ func classifyStatus(status int, contentType string) (Outcome, string) {
 			return Permanent, fmt.Sprintf("unsupported content type %q", contentType)
 		}
 		return OK, ""
-	case http.StatusRequestTimeout, http.StatusTooManyRequests,
-		http.StatusInternalServerError, http.StatusBadGateway,
-		http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+	case http.StatusRequestTimeout, http.StatusTooManyRequests:
 		return Retryable, fmt.Sprintf("HTTP %d", status)
 	case http.StatusForbidden:
 		// May be a bot challenge: never retried or worked around (COMP-5).
 		return Permanent, "HTTP 403 (forbidden; possibly a bot challenge, not retried)"
-	default:
-		// 404, 410, other 4xx and 5xx, 1xx/2xx other than 200, and 3xx
-		// responses without a usable Location (304 is handled in Milestone 3).
+	case http.StatusNotImplemented, http.StatusHTTPVersionNotSupported:
+		// The server cannot serve this request at all; retrying will not help.
 		return Permanent, fmt.Sprintf("HTTP %d", status)
+	case http.StatusNetworkAuthenticationRequired:
+		// A login wall (e.g. a captive portal); never crawled behind (COMP-4).
+		return Permanent, "HTTP 511 (network authentication required, not retried)"
 	}
+	if status >= 500 && status <= 599 {
+		// Server errors are temporary by default, including non-standard
+		// proxy and CDN codes such as Cloudflare's 520-527.
+		return Retryable, fmt.Sprintf("HTTP %d", status)
+	}
+	// 404, 410, other 4xx, 1xx/2xx other than 200, and 3xx responses
+	// without a usable Location (304 is handled in Milestone 3).
+	return Permanent, fmt.Sprintf("HTTP %d", status)
 }
 
 func isHTML(contentType string) bool {

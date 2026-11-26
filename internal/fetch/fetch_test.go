@@ -194,10 +194,16 @@ func TestFetchStatusClassification(t *testing.T) {
 		{408, "text/html", Retryable},
 		{429, "text/html", Retryable},
 		{500, "text/html", Retryable},
-		{501, "text/html", Permanent},
+		{501, "text/html", Permanent}, // Not Implemented
 		{502, "text/html", Retryable},
 		{503, "text/html", Retryable},
 		{504, "text/html", Retryable},
+		{505, "text/html", Permanent}, // HTTP Version Not Supported
+		{507, "text/html", Retryable}, // Insufficient Storage
+		{511, "text/html", Permanent}, // Network Authentication Required (login wall)
+		{520, "text/html", Retryable}, // Cloudflare: unknown error from the origin
+		{522, "text/html", Retryable}, // Cloudflare: connection to the origin timed out
+		{599, "text/html", Retryable}, // highest valid status code
 	}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		status, _ := strconv.Atoi(r.URL.Query().Get("status"))

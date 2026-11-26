@@ -339,6 +339,11 @@ func TestExtractRejects(t *testing.T) {
 		{"missing type", "https://bips.dev/42/", page(strings.Replace(okPreamble, "  Type: Informational\n", "", 1), "<p>x</p>"), `"type" is missing`},
 		{"authors without names", "https://bips.dev/42/", page(strings.Replace(okPreamble, "Jane Doe ", "", 1), "<p>x</p>"), `"authors" is missing`},
 		{"Author and Authors", "https://bips.dev/42/", page(okPreamble+"  Author: John Roe\n", "<p>x</p>"), "more than once"},
+		{"duplicate BIP, same number", "https://bips.dev/42/", page(okPreamble+"  BIP: 42\n", "<p>x</p>"), "BIP header appears more than once"},
+		{"duplicate BIP, other number", "https://bips.dev/42/", page(okPreamble+"  BIP: 43\n", "<p>x</p>"), "BIP header appears more than once"},
+		{"duplicate BIP before the URL's number", "https://bips.dev/42/", page("  BIP: 43\n"+okPreamble, "<p>x</p>"), "BIP header appears more than once"},
+		{"duplicate title, same text", "https://bips.dev/42/", page(okPreamble+"  Title: Example\n", "<p>x</p>"), "title header appears more than once"},
+		{"duplicate title, other text", "https://bips.dev/42/", page(okPreamble+"  Title: Replacement\n", "<p>x</p>"), "title header appears more than once"},
 		{"no content after preamble", "https://bips.dev/42/", page(okPreamble, ""), "invalid document"},
 	}
 	for _, tt := range tests {

@@ -203,12 +203,18 @@ func fromPreamble(hs []header, urlNumber int) (document.Document, error) {
 	fields := map[string]any{}
 	var title string
 	var errs []error
-	seenBIP := false
+	seenBIP, seenTitle := false, false
 
 	for _, h := range hs {
 		value := strings.Join(h.lines, " ")
 		switch h.name {
 		case "BIP":
+			// A second BIP header would make the page's identity ambiguous.
+			if seenBIP {
+				errs = append(errs, errors.New("BIP header appears more than once"))
+				continue
+			}
+			seenBIP = true
 			n, err := strconv.Atoi(value)
 			switch {
 			case err != nil:
@@ -218,9 +224,13 @@ func fromPreamble(hs []header, urlNumber int) (document.Document, error) {
 			default:
 				fields["bip"] = n
 			}
-			seenBIP = true
 			continue
 		case "Title":
+			if seenTitle {
+				errs = append(errs, errors.New("title header appears more than once"))
+				continue
+			}
+			seenTitle = true
 			title = value
 			continue
 		}

@@ -40,6 +40,7 @@ Keep both docs current: update requirement statuses only after the acceptance cr
 
 - Never commit, push, merge or open a pull request **without the user's explicit authorization** for that action.
 - Never overwrite, reset or discard existing work without permission.
+- **Never run destructive operations without the user's explicit authorization** for that specific operation: for example `docker compose down -v` or other volume removal, database resets, dropping or truncating tables, deleting migrations' applied state, or deleting any persistent data. Ask first, naming exactly what would be deleted. Integration tests may wipe only a dedicated `*_test` database.
 - Prefer small, coherent, meaningful commits; do not combine unrelated changes in one commit.
 - Use descriptive commit messages following Conventional Commits (`feat:`, `fix:`, `test:`, `docs:`, `chore:`, `ci:`, `refactor:`).
 - Work on feature branches, not directly on `main`.

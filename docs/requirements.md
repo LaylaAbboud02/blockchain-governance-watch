@@ -42,7 +42,7 @@ Every requirement starts as **NOT STARTED**. Update the status only when the acc
 | GR-1 | Work individually. | Repository history and deliverables are our own. | NOT STARTED |
 | GR-2 | **No LLM or AI-based extraction in Phase 1.** Parse and clean with conventional code (selectors, parsers, rules). | No LLM/AI calls anywhere in the scraping or cleaning path. | NOT STARTED |
 | GR-3 | No secrets in the repository; provide a `.env.example`. | `.env.example` exists and documents every setting; no credentials, tokens or passwords committed (checked in review). | IN PROGRESS |
-| GR-4 | The whole system starts from a clean checkout with one command (e.g. `docker compose up`). | Fresh clone + copy `.env.example` → `.env` + one command brings up all services healthy. | IN PROGRESS |
+| GR-4 | The whole system starts from a clean checkout with one command (e.g. `docker compose up`). | Fresh clone + `docker compose up` brings up all services healthy, with no other setup step. A `.env` file is optional and only overrides the local-development defaults (D-15). | IN PROGRESS |
 | GR-5 | Keep the structure of each page (headings, tables, links, versions) instead of flattening it into one text blob. | Stored documents contain separate typed blocks, links and versions. | NOT STARTED |
 
 ## 2. Sites and compliance (PDF p.1–2)
@@ -54,8 +54,8 @@ Every requirement starts as **NOT STARTED**. Update the status only when the acc
 | SITE-3 | Site B: content rendered by JavaScript. (Planned, provisional: gov.tools) | Site B crawled with the headless browser; content not present in raw HTML is extracted. | NOT STARTED |
 | SITE-4 | Site C: a paginated or infinite-scroll website containing 500+ pages. (Planned: bitcointalk.org) The 500+ refers to the site's content pages, not necessarily 500 separate pagination screens. | A crawl of Site C discovers **500+ distinct content pages by following its pagination** (listing/board pages lead to the content pages), demonstrated by the stored page count for that crawl. | NOT STARTED |
 | SITE-5 | Scraping sandboxes such as `books.toscrape.com` may be used for at most one site. | At most one sandbox site used (currently none planned). | NOT STARTED |
-| COMP-1 | Honor each site's `robots.txt`. | See POL-1; documented per site in the report. | NOT STARTED |
-| COMP-2 | Honor each site's terms of service; if the terms forbid crawling, pick another site. | ToS reviewed and recorded for each site before its adapter is built. | NOT STARTED |
+| COMP-1 | Honor each site's `robots.txt`. | See POL-1; documented per site in the report. Per-site record: [compliance.md](compliance.md) (Site A reviewed; B and C pending). | IN PROGRESS |
+| COMP-2 | Honor each site's terms of service; if the terms forbid crawling, pick another site. | ToS reviewed and recorded for each site before its adapter is built. Site A reviewed 2026-11-26 in [compliance.md](compliance.md); B and C pending. | IN PROGRESS |
 | COMP-3 | Use a descriptive `User-Agent` with a contact address. | All requests (HTTP and headless) send the configured UA; contact address comes from configuration, not hardcoded. | NOT STARTED |
 | COMP-4 | Do not crawl behind logins, paywalls or CAPTCHAs. | Crawl boundaries exclude such pages. | NOT STARTED |
 | COMP-5 | Do not try to bypass bot detection. | No evasion techniques (UA spoofing, fingerprint evasion, CAPTCHA solving). | NOT STARTED |

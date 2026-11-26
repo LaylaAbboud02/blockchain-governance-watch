@@ -56,9 +56,9 @@ Every requirement starts as **NOT STARTED**. Update the status only when the acc
 | SITE-5 | Scraping sandboxes such as `books.toscrape.com` may be used for at most one site. | At most one sandbox site used (currently none planned). | NOT STARTED |
 | COMP-1 | Honor each site's `robots.txt`. | See POL-1; documented per site in the report. Per-site record: [compliance.md](compliance.md) (Site A reviewed; B and C pending). | IN PROGRESS |
 | COMP-2 | Honor each site's terms of service; if the terms forbid crawling, pick another site. | ToS reviewed and recorded for each site before its adapter is built. Site A reviewed 2026-11-26 in [compliance.md](compliance.md); B and C pending. | IN PROGRESS |
-| COMP-3 | Use a descriptive `User-Agent` with a contact address. | All requests (HTTP and headless) send the configured UA; contact address comes from configuration, not hardcoded. | NOT STARTED |
+| COMP-3 | Use a descriptive `User-Agent` with a contact address. | All requests (HTTP and headless) send the configured UA; contact address comes from configuration, not hardcoded. | IN PROGRESS |
 | COMP-4 | Do not crawl behind logins, paywalls or CAPTCHAs. | Crawl boundaries exclude such pages. | NOT STARTED |
-| COMP-5 | Do not try to bypass bot detection. | No evasion techniques (UA spoofing, fingerprint evasion, CAPTCHA solving). | NOT STARTED |
+| COMP-5 | Do not try to bypass bot detection. | No evasion techniques (UA spoofing, fingerprint evasion, CAPTCHA solving). | IN PROGRESS |
 
 ## 3. Task 1 — Environment setup (PDF p.2) — *Environment and CI, 10 pts*
 
@@ -81,9 +81,9 @@ Every requirement starts as **NOT STARTED**. Update the status only when the acc
 
 | ID | Requirement | Acceptance criteria | Status |
 |---|---|---|---|
-| T2-1 | Support plain HTTP fetching for static pages. | Static site pages fetched without a browser. | NOT STARTED |
+| T2-1 | Support plain HTTP fetching for static pages. | Static site pages fetched without a browser. | IN PROGRESS |
 | T2-2 | Support a headless browser for JavaScript pages. | JS-rendered content obtained via headless browser. | NOT STARTED |
-| T2-3 | Fetch method chosen **per site in configuration**. | Site config selects HTTP vs. browser. | NOT STARTED |
+| T2-3 | Fetch method chosen **per site in configuration**. | Site config selects HTTP vs. browser. | IN PROGRESS |
 | T2-4 | Do not render every page in a browser. | Only browser-configured sites use the headless browser. | NOT STARTED |
 | T2-5 | Parse with an HTML parsing library, not regex. | goquery (or similar) used; no regex-based HTML parsing. | IN PROGRESS |
 | T2-6 | Normalize URLs. | Normalization covered by unit tests (T1-7). | IN PROGRESS |
@@ -99,7 +99,7 @@ Every requirement starts as **NOT STARTED**. Update the status only when the acc
 | POL-1 | Check **every** URL against the site's `robots.txt` before fetching. | Disallowed URLs are never fetched; covered by unit tests (T1-8). | NOT STARTED |
 | POL-2 | **Rate-limit per domain (host name), shared by all workers.** With 8 workers and 1 req/s, the site gets at most 1 req/s in total. A per-worker delay does not satisfy this; use a shared store (e.g. Redis token bucket). | Measured request rate to a host stays at the limit regardless of worker count (demonstrable against the local test server). | NOT STARTED |
 | POL-3 | On **429, 503 or connection errors**, retry with **exponential backoff and jitter**. | Retries observed with growing, jittered delays. | NOT STARTED |
-| POL-4 | Honor `Retry-After`. | Next attempt is not earlier than `Retry-After`. | NOT STARTED |
+| POL-4 | Honor `Retry-After`. | Next attempt is not earlier than `Retry-After`. **Must be handled, together with 429, before any live crawling (D-36).** | NOT STARTED |
 
 ### 2.3 Deduplication and re-crawls
 
@@ -158,7 +158,7 @@ Every requirement starts as **NOT STARTED**. Update the status only when the acc
 | T4-4 | **Schema:** validate every cleaned document against a schema (e.g. Zod, Pydantic or DB constraints). | Validation runs before persistence. | IN PROGRESS |
 | T4-5 | Reject invalid documents **with a logged reason**. | Invalid input produces a log entry stating why; nothing invalid is stored. | IN PROGRESS |
 | T4-6 | A document has at least: **ID, URL, site, title, content blocks, content hash, crawl time, version**. | All fields present and required. | IN PROGRESS |
-| T4-7 | Add **site-specific fields** extracted with selectors where the site has clear structure. | E.g. BIP number/status/authors; governance action type/status; forum board/author/post date. | NOT STARTED |
+| T4-7 | Add **site-specific fields** extracted with selectors where the site has clear structure. | E.g. BIP number/status/authors; governance action type/status; forum board/author/post date. | IN PROGRESS |
 | T4-8 | **Content types:** besides text, handle at least one of tables (stored as rows and columns) or linked PDFs. **Decision: tables.** | Tables stored as rows and columns. | IN PROGRESS |
 | T4-9 | **Versioning:** a re-crawl that changes a page creates a new version; old versions are kept. | Version history shows all versions. | IN PROGRESS |
 | T4-10 | Pages that disappear are **marked removed, not deleted**. | Removed page keeps its history and is flagged. | NOT STARTED |

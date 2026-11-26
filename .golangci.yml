@@ -2,6 +2,11 @@
 # set is errcheck, govet, ineffassign, staticcheck and unused.
 version: "2"
 
+run:
+  # Also lint the integration tests (D-28).
+  build-tags:
+    - integration
+
 linters:
   default: standard
 

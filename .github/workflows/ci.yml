@@ -42,6 +42,34 @@ jobs:
       - name: go test
         run: go test -race ./...
 
+  integration:
+    name: Integration tests
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: bgw
+          POSTGRES_PASSWORD: bgw_ci_only
+          POSTGRES_DB: bgw_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U bgw -d bgw_test"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    env:
+      # Throwaway CI database; the password is not a secret.
+      TEST_DATABASE_URL: postgres://bgw:bgw_ci_only@localhost:5432/bgw_test?sslmode=disable
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: go test (integration)
+        run: go test -race -tags integration ./...
+
   build:
     name: Container builds
     runs-on: ubuntu-latest

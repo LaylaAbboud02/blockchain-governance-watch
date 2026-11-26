@@ -1,0 +1,64 @@
+<!doctype html>
+<!-- Handwritten fixture for the generic cleaner. It mixes content with every
+     kind of noise the cleaner must drop. Do not reformat: tests depend on it. -->
+<html lang="en">
+<head>
+  <title>Fixture page</title>
+  <style>body { color: red; }</style>
+  <script>var tracking = "SCRIPT-SHOULD-NOT-APPEAR";</script>
+</head>
+<body>
+  <nav><a href="/">Home</a> <a href="/about">NAV-SHOULD-NOT-APPEAR</a></nav>
+  <div role="banner">BANNER-SHOULD-NOT-APPEAR</div>
+  <main id="content">
+    <h1>Proposal   Title</h1>
+    <p>First paragraph with <strong>bold</strong>, <em>emphasis</em>,
+       a <a href="https://example.com/x">link</a> and <code>inline code</code>.</p>
+    <div class="ad-slot">AD-SHOULD-NOT-APPEAR</div>
+    <div class="sidebar sponsored">SPONSORED-SHOULD-NOT-APPEAR</div>
+    <section>
+      <h2>Specification</h2>
+      Loose text directly inside a section.
+      <div>Nested <span>inline</span> text<br>after a line break.</div>
+      <p>   </p>
+      <ul>
+        <li>First item</li>
+        <li>Second item with
+          <ol><li>nested one</li><li>nested two</li></ol>
+        </li>
+        <li></li>
+      </ul>
+      <ol>
+        <li>Step one</li>
+        <li>Step two</li>
+      </ol>
+      <table>
+        <thead><tr><th>Key</th><th>Required</th><th>Type</th></tr></thead>
+        <tbody>
+          <tr><td>rules</td><td>No</td><td>Array of <code>Strings</code></td></tr>
+          <tr><td>vbavailable</td><td>No</td><td>Object</td></tr>
+        </tbody>
+      </table>
+      <table>
+        <tr><td>a1</td><td>b1</td></tr>
+        <tr><td>a2</td><td><table><tr><td>inner</td></tr></table></td></tr>
+      </table>
+      <table><tr><td></td></tr></table>
+      <pre><code>  BIP: 9
+  Layer: Consensus (soft fork)
+</code></pre>
+      <blockquote><p>Quoted   text.</p></blockquote>
+      <h3>Notes</h3>
+      <img src="diagram.png" alt="diagram">
+      <form><input name="q"><button>Search</button>FORM-SHOULD-NOT-APPEAR</form>
+      <div hidden>HIDDEN-SHOULD-NOT-APPEAR</div>
+      <div aria-hidden="true">ARIA-HIDDEN-SHOULD-NOT-APPEAR</div>
+      <noscript>NOSCRIPT-SHOULD-NOT-APPEAR</noscript>
+      <iframe src="https://ads.example.com/"></iframe>
+      <p>Last paragraph.</p>
+    </section>
+    <aside>ASIDE-SHOULD-NOT-APPEAR</aside>
+  </main>
+  <footer>FOOTER-SHOULD-NOT-APPEAR</footer>
+</body>
+</html>

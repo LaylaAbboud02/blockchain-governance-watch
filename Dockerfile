@@ -1,7 +1,7 @@
 # One Dockerfile for all Go services. SERVICE selects the command in cmd/<SERVICE>:
 #   docker build --build-arg SERVICE=api .
 
-FROM golang:1.25-alpine AS build
+FROM golang:1.26-alpine AS build
 WORKDIR /src
 
 COPY go.mod go.sum ./

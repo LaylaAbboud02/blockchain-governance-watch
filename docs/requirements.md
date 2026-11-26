@@ -41,8 +41,8 @@ Every requirement starts as **NOT STARTED**. Update the status only when the acc
 |---|---|---|---|
 | GR-1 | Work individually. | Repository history and deliverables are our own. | NOT STARTED |
 | GR-2 | **No LLM or AI-based extraction in Phase 1.** Parse and clean with conventional code (selectors, parsers, rules). | No LLM/AI calls anywhere in the scraping or cleaning path. | NOT STARTED |
-| GR-3 | No secrets in the repository; provide a `.env.example`. | `.env.example` exists and documents every setting; no credentials, tokens or passwords committed (checked in review). | NOT STARTED |
-| GR-4 | The whole system starts from a clean checkout with one command (e.g. `docker compose up`). | Fresh clone + copy `.env.example` → `.env` + one command brings up all services healthy. | NOT STARTED |
+| GR-3 | No secrets in the repository; provide a `.env.example`. | `.env.example` exists and documents every setting; no credentials, tokens or passwords committed (checked in review). | IN PROGRESS |
+| GR-4 | The whole system starts from a clean checkout with one command (e.g. `docker compose up`). | Fresh clone + copy `.env.example` → `.env` + one command brings up all services healthy. | IN PROGRESS |
 | GR-5 | Keep the structure of each page (headings, tables, links, versions) instead of flattening it into one text blob. | Stored documents contain separate typed blocks, links and versions. | NOT STARTED |
 
 ## 2. Sites and compliance (PDF p.1–2)
@@ -65,11 +65,11 @@ Every requirement starts as **NOT STARTED**. Update the status only when the acc
 | ID | Requirement | Acceptance criteria | Status |
 |---|---|---|---|
 | T1-1 | **Language:** choose one and justify it briefly against one alternative. | Report contains Go vs. one alternative with reasons. | NOT STARTED |
-| T1-2 | **Git:** GitHub or GitLab with a meaningful commit history (not one giant commit). | Repo on GitHub; history of small, coherent commits. | NOT STARTED |
-| T1-3 | **CI:** on every push, run the linter, the unit tests and the container builds. | CI workflow triggers on push and runs lint, unit tests and all image builds; passes on the submitted commit. | NOT STARTED |
-| T1-4 | **Containers:** each component runs in its own container. | Every component (API, worker, dispatcher, UI, DB, Redis, etc.) is a separate Compose service. | NOT STARTED |
-| T1-5 | A `docker-compose.yml` starts everything and allows `docker compose up --scale worker=4`. | Command succeeds with 4 workers consuming jobs (no fixed container names/ports on the worker service). | NOT STARTED |
-| T1-6 | Settings come from environment variables. | All configuration (DB/Redis URLs, rate limits, UA, crawl limits, credentials) read from env vars. | NOT STARTED |
+| T1-2 | **Git:** GitHub or GitLab with a meaningful commit history (not one giant commit). | Repo on GitHub; history of small, coherent commits. | IN PROGRESS |
+| T1-3 | **CI:** on every push, run the linter, the unit tests and the container builds. | CI workflow triggers on push and runs lint, unit tests and all image builds; passes on the submitted commit. | IN PROGRESS |
+| T1-4 | **Containers:** each component runs in its own container. | Every component (API, worker, dispatcher, UI, DB, Redis, etc.) is a separate Compose service. | IN PROGRESS |
+| T1-5 | A `docker-compose.yml` starts everything and allows `docker compose up --scale worker=4`. | Command succeeds with 4 workers consuming jobs (no fixed container names/ports on the worker service). | IN PROGRESS |
+| T1-6 | Settings come from environment variables. | All configuration (DB/Redis URLs, rate limits, UA, crawl limits, credentials) read from env vars. | IN PROGRESS |
 | T1-7 | **Tests:** unit tests for URL normalization, using saved HTML files rather than live sites. | Tests exist and pass in CI; no network access. | NOT STARTED |
 | T1-8 | Unit tests for robots.txt checks. | As above. | NOT STARTED |
 | T1-9 | Unit tests for change detection. | As above. | NOT STARTED |
@@ -231,7 +231,7 @@ At most **10 minutes, narrated**. It shows:
 | ID | Deliverable | Acceptance criteria | Status |
 |---|---|---|---|
 | DEL-1 | Repository link, **CI passing**. | Green CI on the submitted commit. | NOT STARTED |
-| DEL-2 | `README.md` with setup and how to scale workers. | Fresh reader can start the system and scale workers from the README alone. | NOT STARTED |
+| DEL-2 | `README.md` with setup and how to scale workers. | Fresh reader can start the system and scale workers from the README alone. | IN PROGRESS |
 | DEL-3 | Sample data export: **at least 100 cleaned documents per site**, including **one with several versions**. | Export file(s) with ≥100 documents for each of A, B, C and ≥1 multi-version document. | NOT STARTED |
 | DEL-4 | Report (PDF). | Covers REP-1 to REP-8. | NOT STARTED |
 | DEL-5 | Video link. | Covers VID-1 to VID-6, ≤10 min, narrated. | NOT STARTED |

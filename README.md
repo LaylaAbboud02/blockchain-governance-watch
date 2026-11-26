@@ -2,7 +2,7 @@
 
 A distributed, fault-tolerant web crawler for blockchain governance proposals, improvement proposals and technical discussions, with an authenticated REST API and a server-rendered web UI. Built in Go.
 
-> **Status: Milestone 2 in progress.** The database schema, URL normalization, document validation and HTML cleaning exist. Fetching, queue processing, authentication and search are not implemented yet, and the crawler does not fetch real websites. See [docs/requirements.md](docs/requirements.md) for progress and [docs/architecture.md](docs/architecture.md) for the design.
+> **Status: Milestone 2 in progress.** The database schema, URL normalization, document validation, HTML cleaning, the site registry, the BIPs adapter and the HTTP fetcher exist. Queue processing, authentication and search are not implemented yet, and the crawler does not fetch real websites. See [docs/requirements.md](docs/requirements.md) for progress and [docs/architecture.md](docs/architecture.md) for the design.
 
 ## Services
 
@@ -133,6 +133,9 @@ internal/
   urlnorm/      URL normalization (the deduplication key)
   document/     document model, validation and content hash
   clean/        generic HTML-to-blocks cleaning (goquery)
-  sites/bips/   BIPs site adapter test fixtures
+  fetch/        generic HTTP fetcher (limits, redirect checks, error classification)
+  sites/        code-defined site registry and live-fetch gate
+    bips/       Site A adapter (bips.dev) and its saved HTML fixtures
+    production/ the real sites the crawler knows
 docs/           architecture, requirements and compliance
 ```

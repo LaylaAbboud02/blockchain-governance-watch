@@ -4,6 +4,16 @@ Per-site record of robots.txt rules, terms, content licensing and planned crawl 
 
 **A site may only be crawled live after its section here is complete and the user has explicitly authorized it.** Until Milestone 3 adds robots.txt enforcement and the shared per-domain rate limiter, the crawler refuses real-site fetching entirely (D-27).
 
+### Before any live crawling (all sites)
+
+Live fetching stays disabled in code (`FetchEnabled: false`, D-32) until **all** of these hold:
+
+1. robots.txt is fetched and enforced for every URL (POL-1).
+2. The per-domain rate limit is shared by all workers through Redis (POL-2).
+3. `CRAWLER_CONTACT` is set; the crawler refuses live fetching without it (D-33).
+4. HTTP 429 and `Retry-After` are handled: no attempt before the server's delay, and backoff on repeated throttling (D-36).
+5. The site's section below is complete, and the user has explicitly authorized live crawling of that site.
+
 ---
 
 ## Site A — bips.dev
@@ -54,7 +64,8 @@ Sitemap: https://bips.dev/sitemap.xml
 | robots.txt | Fetched and checked before every URL (POL-1). |
 | Conditional requests | Server sends a weak `ETag` and `Last-Modified`; use them on re-crawls (DED-3). |
 | Scope | Host `bips.dev`, https only; individual BIP pages (`/<number>/`). The home page lists 219 BIP links, enough for the ≥100 documents requirement (DEL-3). |
-| Identification | Descriptive User-Agent with a contact address (COMP-3). |
+| Identification | `BlockchainGovernanceWatch/0.1 (+<repository URL>; <CRAWLER_CONTACT>)`; the contact comes from configuration and is mandatory before live crawling (COMP-3, D-33). |
+| Throttling | HTTP 429 and `Retry-After` handled before the first live request (D-36). |
 
 ### Test fixtures (fetched 2026-11-26 with explicit authorization)
 

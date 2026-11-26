@@ -14,11 +14,14 @@ x-app-env: &app-env
   DATABASE_URL: *database-url
   REDIS_ADDR: redis:6379
 
+# Services that use the database start only after migrations succeed (D-21).
 x-depends-on-stores: &depends-on-stores
   postgres:
     condition: service_healthy
   redis:
     condition: service_healthy
+  migrate:
+    condition: service_completed_successfully
 
 services:
   postgres:
@@ -45,6 +48,18 @@ services:
       interval: 5s
       timeout: 3s
       retries: 10
+
+  # One-shot: applies schema migrations, then exits with status 0.
+  migrate:
+    build:
+      context: .
+      args:
+        SERVICE: migrate
+    environment: *app-env
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
 
   api:
     build:

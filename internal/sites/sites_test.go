@@ -1,0 +1,128 @@
+package sites
+
+import (
+	"errors"
+	"testing"
+
+	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/document"
+)
+
+func noopExtract(string, []byte) (document.Document, error) { return document.Document{}, nil }
+
+func testSite(name, scheme, host string, enabled bool) Site {
+	return Site{Name: name, Scheme: scheme, Host: host, Method: FetchHTTP, FetchEnabled: enabled, Extract: noopExtract}
+}
+
+func TestSiteValidate(t *testing.T) {
+	valid := []Site{
+		testSite("bips", "https", "bips.dev", false),
+		testSite("local", "http", "127.0.0.1:54321", true),
+	}
+	for _, s := range valid {
+		if err := s.Validate(); err != nil {
+			t.Errorf("Validate(%s) = %v, want nil", s.Name, err)
+		}
+	}
+
+	invalid := map[string]Site{
+		"empty name":           testSite("", "https", "bips.dev", false),
+		"bad scheme":           testSite("x", "ftp", "bips.dev", false),
+		"empty host":           testSite("x", "https", "", false),
+		"uppercase host":       testSite("x", "https", "BIPS.dev", false),
+		"default port":         testSite("x", "https", "bips.dev:443", false),
+		"host with path":       testSite("x", "https", "bips.dev/9", false),
+		"unsupported method":   {Name: "x", Scheme: "https", Host: "bips.dev", Method: "browser", Extract: noopExtract},
+		"missing extractor":    {Name: "x", Scheme: "https", Host: "bips.dev", Method: FetchHTTP},
+		"host with userinfo":   testSite("x", "https", "user@bips.dev", false),
+		"trailing dot in host": testSite("x", "https", "bips.dev.", false),
+	}
+	for name, s := range invalid {
+		if err := s.Validate(); err == nil {
+			t.Errorf("%s: Validate() = nil, want error", name)
+		}
+	}
+}
+
+func TestCheckURL(t *testing.T) {
+	s := testSite("bips", "https", "bips.dev", false)
+
+	norm, err := s.CheckURL("HTTPS://BIPS.dev:443/9/#abstract")
+	if err != nil {
+		t.Fatalf("CheckURL() error = %v", err)
+	}
+	if norm != "https://bips.dev/9/" {
+		t.Errorf("CheckURL() = %q, want https://bips.dev/9/", norm)
+	}
+
+	for _, raw := range []string{
+		"http://bips.dev/9/",       // wrong scheme (downgrade)
+		"https://bips.dev:8443/9/", // wrong port
+		"https://evil.example/9/",  // other host
+		"https://sub.bips.dev/9/",  // subdomain
+		"https://bips.dev.evil.example/9/",
+	} {
+		if _, err := s.CheckURL(raw); !errors.Is(err, ErrURLNotAllowed) {
+			t.Errorf("CheckURL(%q) error = %v, want ErrURLNotAllowed", raw, err)
+		}
+	}
+	if _, err := s.CheckURL("not a url"); err == nil {
+		t.Error("CheckURL(relative) = nil error, want error")
+	}
+}
+
+func TestCheckFetchHonorsGate(t *testing.T) {
+	disabled := testSite("bips", "https", "bips.dev", false)
+	if _, err := disabled.CheckFetch("https://bips.dev/9/"); !errors.Is(err, ErrFetchDisabled) {
+		t.Errorf("CheckFetch() on disabled site error = %v, want ErrFetchDisabled", err)
+	}
+
+	local := testSite("local", "http", "127.0.0.1:54321", true)
+	if _, err := local.CheckFetch("http://127.0.0.1:54321/9/"); err != nil {
+		t.Errorf("CheckFetch() on enabled local site error = %v", err)
+	}
+	// The gate never widens the allowed origin.
+	if _, err := local.CheckFetch("http://127.0.0.1:54322/9/"); !errors.Is(err, ErrURLNotAllowed) {
+		t.Errorf("CheckFetch(other port) error = %v, want ErrURLNotAllowed", err)
+	}
+}
+
+func TestRegistry(t *testing.T) {
+	a := testSite("a", "https", "a.example", false)
+	b := testSite("b", "http", "127.0.0.1:8080", true)
+	r, err := NewRegistry(a, b)
+	if err != nil {
+		t.Fatalf("NewRegistry() error = %v", err)
+	}
+
+	if s, ok := r.Lookup("b"); !ok || s.Host != b.Host {
+		t.Errorf("Lookup(b) = %+v, %v", s, ok)
+	}
+	if _, ok := r.Lookup("missing"); ok {
+		t.Error("Lookup(missing) found a site")
+	}
+
+	s, norm, err := r.ForURL("https://A.example/x?b=2&a=1")
+	if err != nil || s.Name != "a" || norm != "https://a.example/x?a=1&b=2" {
+		t.Errorf("ForURL() = %q, %q, %v", s.Name, norm, err)
+	}
+	if _, _, err := r.ForURL("https://unknown.example/"); !errors.Is(err, ErrURLNotAllowed) {
+		t.Errorf("ForURL(unknown) error = %v, want ErrURLNotAllowed", err)
+	}
+
+	if got := r.Sites(); len(got) != 2 || got[0].Name != "a" || got[1].Name != "b" {
+		t.Errorf("Sites() = %+v", got)
+	}
+}
+
+func TestNewRegistryRejectsConflicts(t *testing.T) {
+	a := testSite("a", "https", "a.example", false)
+	if _, err := NewRegistry(a, testSite("a", "https", "other.example", false)); err == nil {
+		t.Error("duplicate name accepted")
+	}
+	if _, err := NewRegistry(a, testSite("other", "https", "a.example", false)); err == nil {
+		t.Error("duplicate origin accepted")
+	}
+	if _, err := NewRegistry(testSite("", "https", "a.example", false)); err == nil {
+		t.Error("invalid site accepted")
+	}
+}

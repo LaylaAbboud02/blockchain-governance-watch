@@ -1,6 +1,6 @@
 # Architecture Brief — Blockchain Governance Watch
 
-> **Status: initial brief (2026-11-25).** Everything in this document is **PLANNED**. Nothing is implemented yet.
+> **Status: updated 2026-11-26 (Milestone 1).** Component status is shown in §2: **PLANNED** (nothing built), **SKELETON** (service runs but has no real functionality yet), **RUNNING** (infrastructure container configured), **IMPLEMENTED**.
 > As components land, mark them **IMPLEMENTED** in place and keep [requirements.md](requirements.md) in sync.
 > This is not a detailed specification: database schemas, API payloads and internal interfaces are decided per milestone.
 
@@ -54,12 +54,12 @@ Each component runs in its own container, started by one `docker compose up` (re
 
 | Component | Responsibility | Status |
 |---|---|---|
-| **API** (Go + chi) | Authentication with `admin` / `viewer` roles; start crawls; read crawls, raw pages, documents, versions; full-text search; DLQ listing and retry; public health (queue length, active workers); OpenAPI documentation. | PLANNED |
-| **Dispatcher** (Go) | Reconciles pending work recorded in PostgreSQL with Asynq, so work that is in PostgreSQL but missing from the queue (e.g. after a Redis loss or failed enqueue) is re-enqueued. | PLANNED |
-| **Worker** (Go, stateless, horizontally scaled) | Executes crawl jobs: robots.txt check, shared rate limit, fetch (HTTP or headless), raw storage, site-adapter extraction, cleaning, validation, change detection, versioning, link storage, discovery of new URLs. | PLANNED |
-| **PostgreSQL** | Durable crawl state, raw HTML and fetch metadata, cleaned documents and blocks, versions, links, full-text index. | PLANNED |
-| **Redis** | Asynq queues, retries and archived (failed) tasks; shared per-domain rate-limit state; other temporary coordination. Not the source of truth. | PLANNED |
-| **Web UI** (Go, `html/template`, vanilla JS + CSS) | Separate Go service and container. Server-renders login, live dashboard (small vanilla JS polling), search with snippets and site filter, document page with version history. Gets its data from the REST API; the API does not depend on the UI (D-14). | PLANNED |
+| **API** (Go + chi) | Authentication with `admin` / `viewer` roles; start crawls; read crawls, raw pages, documents, versions; full-text search; DLQ listing and retry; public health (queue length, active workers); OpenAPI documentation. | SKELETON (M1: `GET /health` only) |
+| **Dispatcher** (Go) | Reconciles pending work recorded in PostgreSQL with Asynq, so work that is in PostgreSQL but missing from the queue (e.g. after a Redis loss or failed enqueue) is re-enqueued. | SKELETON (M1: starts and waits) |
+| **Worker** (Go, stateless, horizontally scaled) | Executes crawl jobs: robots.txt check, shared rate limit, fetch (HTTP or headless), raw storage, site-adapter extraction, cleaning, validation, change detection, versioning, link storage, discovery of new URLs. | SKELETON (M1: starts and waits; scales with `--scale`) |
+| **PostgreSQL** | Durable crawl state, raw HTML and fetch metadata, cleaned documents and blocks, versions, links, full-text index. | RUNNING (M1: container, health check, `pgdata` volume; no schema) |
+| **Redis** | Asynq queues, retries and archived (failed) tasks; shared per-domain rate-limit state; other temporary coordination. Not the source of truth. | RUNNING (M1: container, health check, AOF on `redisdata` volume) |
+| **Web UI** (Go, `html/template`, vanilla JS + CSS) | Separate Go service and container. Server-renders login, live dashboard (small vanilla JS polling), search with snippets and site filter, document page with version history. Gets its data from the REST API; the API does not depend on the UI (D-14). | SKELETON (M1: one page showing API status) |
 | **Local test server** (Go) | Serves 500+ synthetic pages for the 1/2/4-worker benchmark (crawled with a permissive, explicitly configured rate limit — see §7); editable copies of a few pages for the versioning demo; delays, timeouts, 429 + `Retry-After` and always-failing URLs on demand for failure demos. Used for testing and demos only. | PLANNED (approved 2026-11-25) |
 
 ## 3. Technology choices
@@ -181,6 +181,12 @@ No Phase 2 functionality is built in Phase 1.
 | D-12 | Keep gov.tools as provisional Site B; track theme coherence and feasibility as risks (R-1, R-2). | 2026-11-25 |
 | D-13 | **Shared seen set:** a PostgreSQL uniqueness constraint scoped to each crawl run (normalized URL unique per crawl) is the shared URL deduplication mechanism for all workers. No Redis-based deduplication initially. Detailed schema is left to its implementation milestone. | 2026-11-25 |
 | D-14 | **Web UI: server-rendered Go `html/template` + minimal vanilla JavaScript + CSS**, replacing React + Vite. The UI is its own Go service and container, separate from the API; the REST API stays independent of the UI. JS is limited to dashboard polling and small interactions. No HTMX or other frontend library without explicit approval. Rejected alternative: React + Vite (see §3). | 2026-11-26 |
+| D-15 | **One-command start:** `docker-compose.yml` uses `${VAR:-default}` fallbacks with clearly labelled local-development-only values (e.g. the Postgres password), so `docker compose up` works from a clean checkout without `.env` (GR-4). `.env` overrides them; real credentials are never committed. | 2026-11-26 |
+| D-16 | **Linting:** `gofmt` check, `go vet` and golangci-lint v2 (pinned) with the conservative `standard` linter set, run in CI. | 2026-11-26 |
+| D-17 | **Images:** one multi-stage `Dockerfile` with `ARG SERVICE` builds every Go service; Alpine runtime image so Compose health checks can use `wget`. The worker may get its own stage when headless Chrome arrives (O-4). | 2026-11-26 |
+| D-18 | **API ↔ web UI:** backend-for-frontend. The browser talks only to the web UI; the web UI calls the REST API server-side over the Compose network (`API_BASE_URL`) and will forward the user's credential, kept in an HttpOnly session cookie, on each call. Dashboard polling hits the web UI, which fetches from the API. No CORS; credentials never reach browser JavaScript. The API enforces roles itself and remains usable without the UI. The credential mechanism itself remains O-5. | 2026-11-26 |
+| D-19 | **Dependencies are added with the milestone that uses them.** Milestone 1 adds only chi (used by both API and web UI routers); PostgreSQL and Redis clients arrive with the storage and queue milestones. | 2026-11-26 |
+| D-20 | **Compose defaults:** one Go module; only `api` (8080) and `web` (8081) publish host ports; PostgreSQL 17 with a named volume; Redis 7 with append-only persistence on a named volume; Go 1.25. | 2026-11-26 |
 
 ## 11. Open decisions
 
@@ -195,7 +201,7 @@ To be decided with the user before the milestone that depends on them.
 | O-5 | **API authentication mechanism** (e.g. sessions vs. tokens) and how admin/viewer users are provisioned without committing secrets. | Must work for API and UI login. |
 | O-6 | **Full-text search implementation.** | Likely PostgreSQL full-text search (no new infrastructure) — to confirm. |
 | O-7 | **OpenAPI approach:** hand-written spec vs. generated from code. | Must stay in sync with endpoints. |
-| O-8 | **Linters** for Go in CI (no separate frontend toolchain after D-14). | — |
+| ~~O-8~~ | ~~**Linters** for Go in CI.~~ | **Resolved → D-16** (golangci-lint). |
 | O-9 | **Rejected alternatives** for each main technology choice in the report — not only language (Go) and queue (Asynq), but also database, HTML parser, headless rendering, API framework, web UI (React + Vite already rejected, D-14), orchestration and CI. | Required by REP-6 ("each main technology choice with one alternative you rejected and why"), plus T1-1 and T3-2. Documented incrementally during development, as each technology is first used. |
 | O-10 | **Sample data export format** (≥100 documents per site, ≥1 multi-version). | Deliverable DEL-3. |
 | O-11 | **Autoscaler design** (bonus): how a queue-length-driven scaler controls Compose workers. | Only after mandatory work. |

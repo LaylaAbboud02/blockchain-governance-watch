@@ -2,7 +2,7 @@
 
 A distributed, fault-tolerant web crawler for blockchain governance proposals, improvement proposals and technical discussions, with an authenticated REST API and a server-rendered web UI. Built in Go.
 
-> **Status: Milestone 1 (development foundation).** The services start and talk to each other, but crawling, queue processing, storage, authentication and search are not implemented yet. See [docs/requirements.md](docs/requirements.md) for progress and [docs/architecture.md](docs/architecture.md) for the design.
+> **Status: Milestone 2 in progress.** The database schema, URL normalization, document validation and HTML cleaning exist. Fetching, queue processing, authentication and search are not implemented yet, and the crawler does not fetch real websites. See [docs/requirements.md](docs/requirements.md) for progress and [docs/architecture.md](docs/architecture.md) for the design.
 
 ## Services
 
@@ -12,13 +12,14 @@ A distributed, fault-tolerant web crawler for blockchain governance proposals, i
 | `web` | Web UI (Go `html/template`). Gets its data from the API. | http://localhost:8081 |
 | `worker` | Crawl worker; scale it horizontally. Currently a placeholder. | — |
 | `dispatcher` | Reconciles pending work in PostgreSQL with the queue. Currently a placeholder. | — |
+| `migrate` | Applies database migrations once, then exits. Other services wait for it. | — |
 | `postgres` | PostgreSQL 17, data kept in the `pgdata` volume. | internal only |
 | `redis` | Redis 7 with append-only persistence in the `redisdata` volume. | internal only |
 
 ## Requirements
 
 - Docker with Docker Compose v2 (`docker compose`)
-- Go 1.25+ (only to run tests or services outside Docker)
+- Go 1.26+ (only to run tests or services outside Docker)
 - Optional: [golangci-lint](https://golangci-lint.run/) v2 to lint locally
 
 ## Start the system
@@ -83,7 +84,27 @@ go vet ./...
 golangci-lint run ./...
 ```
 
-Unit tests never contact live websites.
+Unit tests never contact live websites; they use saved HTML fixtures.
+
+### Integration tests
+
+Integration tests (build tag `integration`) need a **dedicated test database**: they wipe all of its data before each test. `TEST_DATABASE_URL` must point at it, and as a safeguard the tests refuse to run unless the database name ends in `_test` (for example `bgw_test`). Never point it at the Compose development database (`bgw`) or any database holding real data. Start a throwaway one:
+
+```bash
+docker run --rm -d --name bgw-test-pg -e POSTGRES_USER=bgw -e POSTGRES_PASSWORD=bgw_test -e POSTGRES_DB=bgw_test -p 127.0.0.1:55432:5432 postgres:17-alpine
+```
+
+Run them:
+
+```bash
+TEST_DATABASE_URL="postgres://bgw:bgw_test@127.0.0.1:55432/bgw_test?sslmode=disable" go test -race -tags integration ./...
+```
+
+Stop the database afterwards:
+
+```bash
+docker stop bgw-test-pg
+```
 
 ## Configuration
 
@@ -95,16 +116,23 @@ GitHub Actions ([.github/workflows/ci.yml](.github/workflows/ci.yml)) runs on ev
 
 - **Lint:** `gofmt` check, `go vet`, golangci-lint
 - **Unit tests:** `go test -race ./...`
+- **Integration tests:** `go test -race -tags integration ./...` against a PostgreSQL service container
 - **Container builds:** validates `docker-compose.yml` and builds every service image
 
 ## Project layout
 
 ```
-cmd/            entry points: api, web, worker, dispatcher
+cmd/            entry points: api, web, worker, dispatcher, migrate
 internal/
   config/       environment-variable configuration
   server/       logger and graceful HTTP server shared by the services
   api/          REST API handlers
   webui/        web UI handlers, templates and static files
-docs/           architecture brief and requirements checklist
+  migrations/   SQL schema migrations (goose), embedded in the binary
+  store/        PostgreSQL access (pgx, hand-written SQL)
+  urlnorm/      URL normalization (the deduplication key)
+  document/     document model, validation and content hash
+  clean/        generic HTML-to-blocks cleaning (goquery)
+  sites/bips/   BIPs site adapter test fixtures
+docs/           architecture, requirements and compliance
 ```

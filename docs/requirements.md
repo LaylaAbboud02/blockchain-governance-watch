@@ -43,7 +43,7 @@ Every requirement starts as **NOT STARTED**. Update the status only when the acc
 | GR-2 | **No LLM or AI-based extraction in Phase 1.** Parse and clean with conventional code (selectors, parsers, rules). | No LLM/AI calls anywhere in the scraping or cleaning path. | NOT STARTED |
 | GR-3 | No secrets in the repository; provide a `.env.example`. | `.env.example` exists and documents every setting; no credentials, tokens or passwords committed (checked in review). | IN PROGRESS |
 | GR-4 | The whole system starts from a clean checkout with one command (e.g. `docker compose up`). | Fresh clone + `docker compose up` brings up all services healthy, with no other setup step. A `.env` file is optional and only overrides the local-development defaults (D-15). | IN PROGRESS |
-| GR-5 | Keep the structure of each page (headings, tables, links, versions) instead of flattening it into one text blob. | Stored documents contain separate typed blocks, links and versions. | NOT STARTED |
+| GR-5 | Keep the structure of each page (headings, tables, links, versions) instead of flattening it into one text blob. | Stored documents contain separate typed blocks, links and versions. | IN PROGRESS |
 
 ## 2. Sites and compliance (PDF p.1–2)
 
@@ -70,10 +70,10 @@ Every requirement starts as **NOT STARTED**. Update the status only when the acc
 | T1-4 | **Containers:** each component runs in its own container. | Every component (API, worker, dispatcher, UI, DB, Redis, etc.) is a separate Compose service. | IN PROGRESS |
 | T1-5 | A `docker-compose.yml` starts everything and allows `docker compose up --scale worker=4`. | Command succeeds with 4 workers consuming jobs (no fixed container names/ports on the worker service). | IN PROGRESS |
 | T1-6 | Settings come from environment variables. | All configuration (DB/Redis URLs, rate limits, UA, crawl limits, credentials) read from env vars. | IN PROGRESS |
-| T1-7 | **Tests:** unit tests for URL normalization, using saved HTML files rather than live sites. | Tests exist and pass in CI; no network access. | NOT STARTED |
+| T1-7 | **Tests:** unit tests for URL normalization, using saved HTML files rather than live sites. | Tests exist and pass in CI; no network access. | IN PROGRESS |
 | T1-8 | Unit tests for robots.txt checks. | As above. | NOT STARTED |
-| T1-9 | Unit tests for change detection. | As above. | NOT STARTED |
-| T1-10 | Unit tests for HTML cleaning, using saved HTML fixtures. | As above; fixtures for each site stored in the repo. | NOT STARTED |
+| T1-9 | Unit tests for change detection. | As above. | IN PROGRESS |
+| T1-10 | Unit tests for HTML cleaning, using saved HTML fixtures. | As above; fixtures for each site stored in the repo. | IN PROGRESS |
 
 ## 4. Task 2 — Scraping module (PDF p.2–3) — *20 pts*
 
@@ -85,9 +85,9 @@ Every requirement starts as **NOT STARTED**. Update the status only when the acc
 | T2-2 | Support a headless browser for JavaScript pages. | JS-rendered content obtained via headless browser. | NOT STARTED |
 | T2-3 | Fetch method chosen **per site in configuration**. | Site config selects HTTP vs. browser. | NOT STARTED |
 | T2-4 | Do not render every page in a browser. | Only browser-configured sites use the headless browser. | NOT STARTED |
-| T2-5 | Parse with an HTML parsing library, not regex. | goquery (or similar) used; no regex-based HTML parsing. | NOT STARTED |
-| T2-6 | Normalize URLs. | Normalization covered by unit tests (T1-7). | NOT STARTED |
-| T2-7 | Keep a **"seen" set shared by all workers**. | Two workers never both enqueue/process the same normalized URL as new within a crawl (beyond tolerated at-least-once retries). | NOT STARTED |
+| T2-5 | Parse with an HTML parsing library, not regex. | goquery (or similar) used; no regex-based HTML parsing. | IN PROGRESS |
+| T2-6 | Normalize URLs. | Normalization covered by unit tests (T1-7). | IN PROGRESS |
+| T2-7 | Keep a **"seen" set shared by all workers**. | Two workers never both enqueue/process the same normalized URL as new within a crawl (beyond tolerated at-least-once retries). | IN PROGRESS |
 | T2-8 | Limit each crawl by **domain**. | Off-domain links are recorded but not crawled. | NOT STARTED |
 | T2-9 | Limit each crawl by **depth**. | Links beyond configured depth are not fetched. | NOT STARTED |
 | T2-10 | Limit each crawl by **page count**. | Crawl stops scheduling after the configured page count. | NOT STARTED |
@@ -105,8 +105,8 @@ Every requirement starts as **NOT STARTED**. Update the status only when the acc
 
 | ID | Requirement | Acceptance criteria | Status |
 |---|---|---|---|
-| DED-1 | Store a content hash for each page and skip content you already have. | Unchanged content is not re-stored as a new version. | NOT STARTED |
-| DED-2 | On a re-crawl, only pages whose content changed produce a new version. | Incremental re-crawl creates versions only for changed pages. | NOT STARTED |
+| DED-1 | Store a content hash for each page and skip content you already have. | Unchanged content is not re-stored as a new version. | IN PROGRESS |
+| DED-2 | On a re-crawl, only pages whose content changed produce a new version. | Incremental re-crawl creates versions only for changed pages. | IN PROGRESS |
 | DED-3 | Use `ETag` / `Last-Modified` where the site supports them; content hash otherwise. | Conditional requests sent when validators exist; 304 handled as unchanged. | NOT STARTED |
 | DED-4 | (Allowed approach) To show versioning, serve a copy of a few pages from a local test server and edit them between crawls. | Versioning demo possible via the local test server. | NOT STARTED |
 
@@ -119,7 +119,7 @@ Every requirement starts as **NOT STARTED**. Update the status only when the acc
 | T3-1 | Distribute crawl tasks through a job queue. | Crawl tasks flow through Asynq/Redis. | NOT STARTED |
 | T3-2 | Justify the queue against one alternative. | Report contains Asynq vs. one alternative with reasons. | NOT STARTED |
 | T3-3 | Workers are **separate, stateless containers** sharing only the queue, database and cache. Threads/processes inside one container do not count. | Worker service holds no local state; scaling to N containers works. | NOT STARTED |
-| T3-4 | Jobs may run more than once → database writes must be **idempotent** (running a job twice = running it once). | Test or demo: running the same job twice yields identical DB state (no duplicate versions/links). | NOT STARTED |
+| T3-4 | Jobs may run more than once → database writes must be **idempotent** (running a job twice = running it once). | Test or demo: running the same job twice yields identical DB state (no duplicate versions/links). | IN PROGRESS |
 | T3-5 | ⚠ Grading cap: workers as processes on one machine instead of separate containers score **at most 10 of 25** points. | Separate worker containers used. | NOT STARTED |
 
 ### 3.2 Failure scenarios — each must be demonstrated in the video
@@ -152,15 +152,15 @@ Every requirement starts as **NOT STARTED**. Update the status only when the acc
 
 | ID | Requirement | Acceptance criteria | Status |
 |---|---|---|---|
-| T4-1 | **Raw data:** store each fetched page's HTML, status code and fetch time. | Raw record per fetch with all three fields. | NOT STARTED |
-| T4-2 | **Cleaning:** remove scripts, styles, navigation, footers and ads. | Cleaned output contains none of these (fixture tests, T1-10). | NOT STARTED |
-| T4-3 | Keep the page's structure (title, headings, paragraphs, lists, tables) as **separate blocks**. | Documents store ordered, typed blocks. | NOT STARTED |
-| T4-4 | **Schema:** validate every cleaned document against a schema (e.g. Zod, Pydantic or DB constraints). | Validation runs before persistence. | NOT STARTED |
-| T4-5 | Reject invalid documents **with a logged reason**. | Invalid input produces a log entry stating why; nothing invalid is stored. | NOT STARTED |
-| T4-6 | A document has at least: **ID, URL, site, title, content blocks, content hash, crawl time, version**. | All fields present and required. | NOT STARTED |
+| T4-1 | **Raw data:** store each fetched page's HTML, status code and fetch time. | Raw record per fetch with all three fields. | IN PROGRESS |
+| T4-2 | **Cleaning:** remove scripts, styles, navigation, footers and ads. | Cleaned output contains none of these (fixture tests, T1-10). | IN PROGRESS |
+| T4-3 | Keep the page's structure (title, headings, paragraphs, lists, tables) as **separate blocks**. | Documents store ordered, typed blocks. | IN PROGRESS |
+| T4-4 | **Schema:** validate every cleaned document against a schema (e.g. Zod, Pydantic or DB constraints). | Validation runs before persistence. | IN PROGRESS |
+| T4-5 | Reject invalid documents **with a logged reason**. | Invalid input produces a log entry stating why; nothing invalid is stored. | IN PROGRESS |
+| T4-6 | A document has at least: **ID, URL, site, title, content blocks, content hash, crawl time, version**. | All fields present and required. | IN PROGRESS |
 | T4-7 | Add **site-specific fields** extracted with selectors where the site has clear structure. | E.g. BIP number/status/authors; governance action type/status; forum board/author/post date. | NOT STARTED |
-| T4-8 | **Content types:** besides text, handle at least one of tables (stored as rows and columns) or linked PDFs. **Decision: tables.** | Tables stored as rows and columns. | NOT STARTED |
-| T4-9 | **Versioning:** a re-crawl that changes a page creates a new version; old versions are kept. | Version history shows all versions. | NOT STARTED |
+| T4-8 | **Content types:** besides text, handle at least one of tables (stored as rows and columns) or linked PDFs. **Decision: tables.** | Tables stored as rows and columns. | IN PROGRESS |
+| T4-9 | **Versioning:** a re-crawl that changes a page creates a new version; old versions are kept. | Version history shows all versions. | IN PROGRESS |
 | T4-10 | Pages that disappear are **marked removed, not deleted**. | Removed page keeps its history and is flagged. | NOT STARTED |
 | T4-11 | **Links:** for each page store the links it contains (source page, target URL, link text). | Link records exist; "which pages link to which" can be shown. | NOT STARTED |
 

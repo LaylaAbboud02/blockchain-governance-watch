@@ -30,7 +30,7 @@ Each component runs in its own container, started by one `docker compose up` (re
 
 ```
                     ┌──────────────┐
-   Browser ───────▶ │  UI (React)  │
+   Browser ───────▶ │ Web UI (Go)  │
                     └──────┬───────┘
                            │ HTTP (auth)
                     ┌──────▼───────┐        ┌──────────────┐
@@ -59,7 +59,7 @@ Each component runs in its own container, started by one `docker compose up` (re
 | **Worker** (Go, stateless, horizontally scaled) | Executes crawl jobs: robots.txt check, shared rate limit, fetch (HTTP or headless), raw storage, site-adapter extraction, cleaning, validation, change detection, versioning, link storage, discovery of new URLs. | PLANNED |
 | **PostgreSQL** | Durable crawl state, raw HTML and fetch metadata, cleaned documents and blocks, versions, links, full-text index. | PLANNED |
 | **Redis** | Asynq queues, retries and archived (failed) tasks; shared per-domain rate-limit state; other temporary coordination. Not the source of truth. | PLANNED |
-| **UI** (React + Vite) | Login, live dashboard (polling), search with snippets and site filter, document page with version history. | PLANNED |
+| **Web UI** (Go, `html/template`, vanilla JS + CSS) | Separate Go service and container. Server-renders login, live dashboard (small vanilla JS polling), search with snippets and site filter, document page with version history. Gets its data from the REST API; the API does not depend on the UI (D-14). | PLANNED |
 | **Local test server** (Go) | Serves 500+ synthetic pages for the 1/2/4-worker benchmark (crawled with a permissive, explicitly configured rate limit — see §7); editable copies of a few pages for the versioning demo; delays, timeouts, 429 + `Retry-After` and always-failing URLs on demand for failure demos. Used for testing and demos only. | PLANNED (approved 2026-11-25) |
 
 ## 3. Technology choices
@@ -72,7 +72,7 @@ Each component runs in its own container, started by one `docker compose up` (re
 | HTML parsing | goquery | CSS selectors over a real HTML parser (assignment forbids regex parsing). | — |
 | JS rendering | chromedp | Drives headless Chrome from Go without a Node/Python sidecar. | To confirm (candidate: Playwright) |
 | API | chi | Lightweight, idiomatic `net/http` router with middleware for auth. | — |
-| Frontend | React + Vite | Familiar, fast dev setup; UI only needs four functional views. | — |
+| Web UI | Go `html/template`, minimal vanilla JavaScript, CSS — as a separate Go service | The assignment needs a small functional admin UI (four views), not an SPA. Server-rendered templates cover login, dashboard, search and document pages; a little JS handles dashboard polling. No Node.js toolchain or frontend build pipeline; one language across all services. | **Rejected: React + Vite** — richer client-side interactivity and component ecosystem, but adds a second language, Node.js build pipeline, extra CI steps and client-side state for a UI graded on function, not looks (D-14). |
 | Orchestration | Docker Compose | Required one-command start and `--scale worker=N`; no Kubernetes. | — |
 | CI | GitHub Actions | Repo is on GitHub; runs lint, unit tests and container builds on every push. | — |
 
@@ -167,7 +167,7 @@ No Phase 2 functionality is built in Phase 1.
 
 | # | Decision | Date |
 |---|---|---|
-| D-1 | Stack: Go, Asynq + Redis, PostgreSQL, goquery, chromedp, chi, React + Vite, Docker Compose, GitHub Actions. No Kubernetes, no MinIO/object storage, no extra infrastructure without discussion. | Before 2026-11-25 |
+| D-1 | Stack: Go, Asynq + Redis, PostgreSQL, goquery, chromedp, chi, ~~React + Vite~~ (superseded by D-14), Docker Compose, GitHub Actions. No Kubernetes, no MinIO/object storage, no extra infrastructure without discussion. | Before 2026-11-25 |
 | D-2 | Shared crawling infrastructure separated from per-site adapters; fetch method chosen per site. | Before 2026-11-25 |
 | D-3 | Conventional rule-based extraction only; no LLM extraction in Phase 1. | Before 2026-11-25 |
 | D-4 | Asynq/Redis distributes jobs to independent, stateless worker containers; at-least-once processing with idempotent writes; retries with exponential backoff + jitter; crash recovery; dead-letter handling. | Before 2026-11-25 |
@@ -180,6 +180,7 @@ No Phase 2 functionality is built in Phase 1.
 | D-11 | Extra content type: **tables** (rows and columns). Linked PDFs not planned. | 2026-11-25 |
 | D-12 | Keep gov.tools as provisional Site B; track theme coherence and feasibility as risks (R-1, R-2). | 2026-11-25 |
 | D-13 | **Shared seen set:** a PostgreSQL uniqueness constraint scoped to each crawl run (normalized URL unique per crawl) is the shared URL deduplication mechanism for all workers. No Redis-based deduplication initially. Detailed schema is left to its implementation milestone. | 2026-11-25 |
+| D-14 | **Web UI: server-rendered Go `html/template` + minimal vanilla JavaScript + CSS**, replacing React + Vite. The UI is its own Go service and container, separate from the API; the REST API stays independent of the UI. JS is limited to dashboard polling and small interactions. No HTMX or other frontend library without explicit approval. Rejected alternative: React + Vite (see §3). | 2026-11-26 |
 
 ## 11. Open decisions
 
@@ -194,8 +195,8 @@ To be decided with the user before the milestone that depends on them.
 | O-5 | **API authentication mechanism** (e.g. sessions vs. tokens) and how admin/viewer users are provisioned without committing secrets. | Must work for API and UI login. |
 | O-6 | **Full-text search implementation.** | Likely PostgreSQL full-text search (no new infrastructure) — to confirm. |
 | O-7 | **OpenAPI approach:** hand-written spec vs. generated from code. | Must stay in sync with endpoints. |
-| O-8 | **Linters** for Go and the frontend in CI. | — |
-| O-9 | **Rejected alternatives** for each main technology choice in the report — not only language (Go) and queue (Asynq), but also database, HTML parser, headless rendering, API framework, frontend, orchestration and CI. | Required by REP-6 ("each main technology choice with one alternative you rejected and why"), plus T1-1 and T3-2. Documented incrementally during development, as each technology is first used. |
+| O-8 | **Linters** for Go in CI (no separate frontend toolchain after D-14). | — |
+| O-9 | **Rejected alternatives** for each main technology choice in the report — not only language (Go) and queue (Asynq), but also database, HTML parser, headless rendering, API framework, web UI (React + Vite already rejected, D-14), orchestration and CI. | Required by REP-6 ("each main technology choice with one alternative you rejected and why"), plus T1-1 and T3-2. Documented incrementally during development, as each technology is first used. |
 | O-10 | **Sample data export format** (≥100 documents per site, ≥1 multi-version). | Deliverable DEL-3. |
 | O-11 | **Autoscaler design** (bonus): how a queue-length-driven scaler controls Compose workers. | Only after mandatory work. |
 

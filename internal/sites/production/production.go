@@ -9,19 +9,25 @@ import (
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/sites/bips"
 )
 
-// Demo fixture site (D-38): the Compose "fixture-server" service serves the
-// saved, licensed BIP fixtures on the internal Docker network. It is the only
-// site with fetching enabled, and only for this exact origin.
+// Demo fixture site (D-38): the Compose "fixture-server" service serves a
+// synthetic home page and the saved, licensed BIP fixtures on the internal
+// Docker network. It is the only site with fetching enabled, and only for
+// this exact origin.
 const (
 	DemoFixtureName   = "bips-fixtures"
 	DemoFixtureScheme = "http"
 	DemoFixtureHost   = "fixture-server:8080"
+	// DemoFixtureSeedURL is the practice run's seed, the counterpart of
+	// bips.SeedURL: the home page, from which the three BIPs are discovered.
+	DemoFixtureSeedURL = DemoFixtureScheme + "://" + DemoFixtureHost + "/"
 	// DemoFixtureRateInterval allows 20 requests per second to the local fixture server.
 	DemoFixtureRateInterval = 50 * time.Millisecond
 )
 
-// DemoFixtureSite returns the local demo site. It uses the BIPs adapter, so
-// its pages are extracted exactly like bips.dev pages.
+// DemoFixtureSite returns the local demo site: a practice copy of Site A. It
+// uses the BIPs adapter, link rules, listing home page and crawl limits, so a
+// crawl from DemoFixtureSeedURL behaves like a crawl from bips.SeedURL; only
+// the origin, the Local flag and the faster rate differ.
 func DemoFixtureSite() sites.Site {
 	return sites.Site{
 		Name:         DemoFixtureName,
@@ -34,10 +40,11 @@ func DemoFixtureSite() sites.Site {
 		Extract:   bips.Extract,
 		IsListing: bips.IsListing,
 		Links:     bips.Links,
-		// Seed URLs only by default: the fixture server serves just three
-		// BIPs, so following their links would only produce 404s. Pass
-		// -max-depth to crawlctl to see discovery.
-		Limits: sites.Limits{MaxPages: bips.DefaultMaxPages, MaxDepth: 0},
+		// Site A's limits: from the home page (depth 0) to the BIPs it
+		// links to (depth 1). The BIPs' own links are depth 2 and not
+		// crawled. Seeding a BIP page directly needs -max-depth 0, since
+		// the fixture server does not serve the BIPs it links to.
+		Limits: sites.Limits{MaxPages: bips.DefaultMaxPages, MaxDepth: bips.DefaultMaxDepth},
 		// A local container: fast, but still limited like every site.
 		RateInterval: DemoFixtureRateInterval,
 	}

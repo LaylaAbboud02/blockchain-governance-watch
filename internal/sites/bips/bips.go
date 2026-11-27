@@ -30,9 +30,10 @@ const (
 	Host = "bips.dev"
 )
 
-// Site returns the bips.dev site definition. Fetching stays disabled until
-// robots.txt enforcement, the shared rate limiter, a crawler contact and
-// 429/Retry-After handling exist and live crawling is authorized (D-27, D-32).
+// Site returns the bips.dev site definition. Its safeguards are in place
+// (robots.txt, the shared rate limiter, 429/Retry-After handling, the
+// required crawler contact), but fetching stays disabled until live crawling
+// is explicitly authorized, in its own reviewed change (D-32, D-49).
 func Site() sites.Site {
 	return sites.Site{
 		Name:         Name,

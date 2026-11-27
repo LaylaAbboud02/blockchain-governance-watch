@@ -3,7 +3,7 @@
 #   docker compose up --build                  # start everything
 #   docker compose up --build --scale worker=4 # start with 4 workers
 #   docker compose --profile demo up --build   # also start the local fixture server
-#   docker compose run --rm crawlctl submit http://fixture-server:8080/9/
+#   docker compose run --rm crawlctl submit http://fixture-server:8080/   # Site A practice crawl
 #
 # Every ${VAR:-default} below is a LOCAL-DEVELOPMENT-ONLY default so the stack
 # starts from a clean checkout with one command. Override any of them in a
@@ -149,8 +149,10 @@ services:
       migrate:
         condition: service_completed_successfully
 
-  # Local demo only (D-38): serves the saved, licensed BIP fixtures as the
-  # code-defined site http://fixture-server:8080. Started with --profile demo.
+  # Local demo only (D-38): serves a synthetic home page, the saved, licensed
+  # BIP fixtures and bips.dev's recorded robots.txt, with ETag/Last-Modified
+  # and 304 responses, as the code-defined site http://fixture-server:8080.
+  # Started with --profile demo.
   # No published port; only containers on this network can reach it.
   fixture-server:
     build:

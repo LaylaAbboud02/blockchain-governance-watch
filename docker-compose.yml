@@ -131,6 +131,22 @@ services:
     environment: *crawl-env
     depends_on: *depends-on-stores
 
+  # Submits crawls and shows their status (D-28). Not started by "up":
+  #   docker compose run --rm crawlctl submit URL [URL...]
+  #   docker compose run --rm crawlctl status CRAWL_ID
+  crawlctl:
+    build:
+      context: .
+      args:
+        SERVICE: crawlctl
+    profiles: ["tools"]
+    environment: *app-env
+    depends_on:
+      postgres:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+
 volumes:
   pgdata:
   redisdata:

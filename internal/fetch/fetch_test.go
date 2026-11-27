@@ -56,6 +56,10 @@ func newFetcher(t *testing.T, opts Options) *Fetcher {
 	if opts.Contact == "" {
 		opts.Contact = testContact
 	}
+	if opts.Stopper == nil {
+		// Test sites are not marked Local, so they need a site stop (D-51).
+		opts.Stopper = &fakeStopper{}
+	}
 	f, err := New(opts)
 	if err != nil {
 		t.Fatal(err)

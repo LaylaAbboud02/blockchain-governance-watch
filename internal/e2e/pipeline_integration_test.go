@@ -25,6 +25,15 @@ import (
 
 var bgctx = context.Background()
 
+// claim moves every pending row to queued, as the dispatcher does before it
+// enqueues their tasks, for tests that run the handler directly.
+func (p *pipeline) claim() {
+	p.t.Helper()
+	if _, err := p.store.ClaimPending(bgctx, 1000); err != nil {
+		p.t.Fatal(err)
+	}
+}
+
 func (p *pipeline) submit(paths ...string) (int64, []int64) {
 	p.t.Helper()
 	urls := make([]string, len(paths))
@@ -175,6 +184,7 @@ func TestDuplicateTaskRunsAreIdempotent(t *testing.T) {
 	p.fixtures.setPage("/1/", bipPage(1, "one"))
 	p.fixtures.setPage("/2/", bipPage(2, "two"))
 	_, ids := p.submit("/1/", "/2/")
+	p.claim() // a task acts only on a queued row (D-52)
 
 	task, _ := queue.NewTask(ids[0])
 	for range 2 {
@@ -213,7 +223,9 @@ func TestDuplicateTaskRunsAreIdempotent(t *testing.T) {
 }
 
 func TestRetryableFailureThenSuccess(t *testing.T) {
-	p := newPipeline(t, options{workers: 1, maxRetry: 3, dispatch: true})
+	// The retry machinery itself (D-37, D-39), without the site-wide stop, which
+	// would stop the site after two consecutive throttling responses (see sitestop_integration_test.go).
+	p := newPipeline(t, options{workers: 1, maxRetry: 3, dispatch: true, noStop: true})
 	p.fixtures.setPage("/1/", bipPage(1, "one"))
 	p.fixtures.setScript("/1/", reply{status: 503}, reply{status: 502})
 
@@ -236,7 +248,9 @@ func TestRetryableFailureThenSuccess(t *testing.T) {
 // MaxRetry 2 means exactly 3 runs, then PostgreSQL says failed and Asynq has
 // archived the task, and both agree.
 func TestRetriesAreExhaustedExactly(t *testing.T) {
-	p := newPipeline(t, options{workers: 2, maxRetry: 2, dispatch: true})
+	// The retry machinery itself (D-37, D-39), without the site-wide stop, which
+	// would stop the site after two consecutive throttling responses (see sitestop_integration_test.go).
+	p := newPipeline(t, options{workers: 2, maxRetry: 2, dispatch: true, noStop: true})
 	p.fixtures.setPage("/1/", bipPage(1, "never served"))
 	p.fixtures.setScript("/1/", reply{status: 503}, reply{status: 503}, reply{status: 503}, reply{status: 503}, reply{status: 503})
 
@@ -292,7 +306,9 @@ func TestRetryAfterIsHonored(t *testing.T) {
 // date, is never retried early; the row fails with the requested delay in its
 // reason, the response is kept, and the task is archived after one request (D-39).
 func TestRetryAfterLongerThanSixHours(t *testing.T) {
-	p := newPipeline(t, options{workers: 1, maxRetry: 3, dispatch: true})
+	// The D-39 fallback without the site-wide stop; with it, such a response
+	// stops the site (TestLongRetryAfterStopsTheSite).
+	p := newPipeline(t, options{workers: 1, maxRetry: 3, dispatch: true, noStop: true})
 	p.fixtures.setPage("/1/", bipPage(1, "one"))
 	p.fixtures.setPage("/2/", bipPage(2, "two"))
 	p.fixtures.setScript("/1/", reply{status: 429, retryAfter: "25200"}) // 7 hours

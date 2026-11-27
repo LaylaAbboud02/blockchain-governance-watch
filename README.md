@@ -2,7 +2,7 @@
 
 A distributed, fault-tolerant web crawler for blockchain governance proposals, improvement proposals and technical discussions, with an authenticated REST API and a server-rendered web UI. Built in Go.
 
-> **Status: Milestone 3 (polite, incremental crawling), Checkpoint D.** Crawl runs flow from `crawlctl` through the dispatcher, the Asynq queue and scalable workers (HTTP fetcher, BIPs adapter, cleaning, validation, versioning) into PostgreSQL, with link discovery and crawl limits, robots.txt enforcement, a per-domain rate limit shared by all workers, and conditional (incremental) re-crawls. Site A (bips.dev) is configured and ready, but the crawler does **not** fetch real websites yet: live crawling needs explicit authorization ([docs/compliance.md](docs/compliance.md)). Today it only crawls the local demo fixture server and test servers. Authentication, the crawl API and search are not implemented yet. See [docs/requirements.md](docs/requirements.md) for progress and [docs/architecture.md](docs/architecture.md) for the design.
+> **Status: Milestone 3 (polite, incremental crawling), Checkpoint E1.** Crawl runs flow from `crawlctl` through the dispatcher, the Asynq queue and scalable workers (HTTP fetcher, BIPs adapter, cleaning, validation, versioning) into PostgreSQL, with link discovery and crawl limits, robots.txt enforcement, a per-domain rate limit shared by all workers, conditional (incremental) re-crawls, and a site-wide stop on 403s, bot challenges or repeated throttling. Site A (bips.dev) is configured and ready, but the crawler does **not** fetch real websites yet: live crawling needs explicit authorization ([docs/compliance.md](docs/compliance.md)). Today it only crawls the local demo fixture server and test servers. Authentication, the crawl API and search are not implemented yet. See [docs/requirements.md](docs/requirements.md) for progress and [docs/architecture.md](docs/architecture.md) for the design.
 
 ## Services
 
@@ -12,7 +12,7 @@ A distributed, fault-tolerant web crawler for blockchain governance proposals, i
 | `web` | Web UI (Go `html/template`). Gets its data from the API. | http://localhost:8081 |
 | `worker` | Crawl worker (Asynq server): fetches, extracts and stores pages. Stateless; scale it horizontally. | — |
 | `dispatcher` | Moves pending crawl URLs from PostgreSQL into the queue and recovers missing or archived tasks. | — |
-| `crawlctl` | Command-line tool to submit crawls and show their status (`tools` profile, run on demand). | — |
+| `crawlctl` | Command-line tool to submit crawls, show their status, and stop or resume a site (`tools` profile, run on demand). | — |
 | `fixture-server` | Local demo only: serves a synthetic home page and the saved BIP fixtures as `http://fixture-server:8080`, with `ETag`/`Last-Modified` and 304 responses (`demo` profile). | internal only |
 | `migrate` | Applies database migrations once, then exits. Other services wait for it. | — |
 | `postgres` | PostgreSQL 17, data kept in the `pgdata` volume. | internal only |
@@ -134,11 +134,22 @@ Other things to try:
 
 - Seed a BIP page directly with `-max-depth 0`, for example `docker compose run --rm crawlctl submit -max-depth 0 http://fixture-server:8080/9/`. With the default depth 1, its links would lead to BIPs the fixture server does not have (recorded as failed with HTTP 404).
 - Submitting a real site is refused: `docker compose run --rm crawlctl submit https://bips.dev/` fails with "fetching is disabled for this site".
+- Stop a site by hand and resume it (D-51 to D-53). Stop it, then submit a crawl, which is refused while the site is stopped; a crawl that was already running keeps its waiting URLs as `pending`:
+
+  ```bash
+  docker compose run --rm crawlctl stop-site -reason "trying the stop" bips-fixtures
+  ```
+
+  ```bash
+  docker compose run --rm crawlctl resume-site -note "done trying" bips-fixtures
+  ```
+
+  The crawler also stops a site by itself on a 403, a bot challenge, a login or legal block, a `Retry-After` over 6 hours, or 2 consecutive 429/5xx responses. Only a person resumes it.
 - See which worker processed each page: `docker compose logs worker | grep "crawl URL done"`. With four tiny local pages, one or two worker containers usually process every task before the others poll the queue again (Asynq checks for new work about once a second when idle). That is expected; scaling across workers is measured properly in the 500+ page benchmark.
 
 ### Not implemented yet
 
-- **Live crawling is disabled.** No real website is fetched. Every safeguard on the live-crawl checklist in [docs/compliance.md](docs/compliance.md) is in place (robots.txt, the shared rate limit, 429/`Retry-After`, and a required `CRAWLER_CONTACT`); what remains is explicit authorization and the preflight checklist there.
+- **Live crawling is disabled.** No real website is fetched. Every safeguard on the live-crawl checklist in [docs/compliance.md](docs/compliance.md) is in place (robots.txt, the shared rate limit, 429/`Retry-After`, a required `CRAWLER_CONTACT`, and the automatic site-wide stop); what remains is enabling bips.dev in its own reviewed change, explicit authorization and the preflight checklist there.
 - **Full dead-letter queue administration:** failed tasks are kept in Asynq's archive and their rows are marked `failed`, but listing and admin retry are future work.
 - Authentication, the crawl API, search, and the web UI views.
 
@@ -227,6 +238,7 @@ internal/
   links/        generic link extraction from HTML
   robots/       robots.txt parser (RFC 9309) and the shared, Redis-cached checker
   ratelimit/    per-host request rate shared by all workers (Redis, Lua)
+  sitestop/     site-wide stop: stop rules, the PostgreSQL stop record, manual resume
   e2e/          end-to-end pipeline integration tests
   testenv/      safety checks and setup for integration tests
   sites/        code-defined site registry and live-fetch gate

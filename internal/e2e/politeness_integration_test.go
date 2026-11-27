@@ -85,7 +85,9 @@ func TestUnavailableRobotsDelaysPagesThenRecovers(t *testing.T) {
 // TestUnavailableRobotsExhaustsRetries: a robots.txt that never becomes
 // available blocks the site; each URL fails only after its last attempt.
 func TestUnavailableRobotsExhaustsRetries(t *testing.T) {
-	p := newPipeline(t, options{workers: 2, maxRetry: 2, dispatch: true})
+	// The retry machinery itself (D-37, D-39), without the site-wide stop, which
+	// would stop the site after two consecutive throttling responses (see sitestop_integration_test.go).
+	p := newPipeline(t, options{workers: 2, maxRetry: 2, dispatch: true, noStop: true})
 	var always []reply
 	for range 50 {
 		always = append(always, reply{status: 500})

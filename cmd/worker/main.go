@@ -24,6 +24,7 @@ import (
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/robots"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/server"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/sites/production"
+	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/sitestop"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/store"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/worker"
 )
@@ -72,18 +73,22 @@ func run() error {
 		return err
 	}
 	// Shared politeness state in Redis: the per-host rate limit (D-47) and
-	// the robots.txt cache (D-46).
+	// the robots.txt cache (D-46). The site-wide stop is in PostgreSQL, with
+	// its throttling state in Redis (D-51).
 	rdb := redis.NewClient(&redis.Options{Addr: cfg.RedisAddr, DB: queue.RedisDB})
 	defer func() { _ = rdb.Close() }()
 	limiter := ratelimit.New(rdb, ratelimit.DefaultMaxWait)
+	st := store.New(pool)
 
 	opts := fetch.Options{
 		Timeout:  cfg.FetchTimeout,
 		MaxBytes: cfg.FetchMaxBytes,
 		Contact:  cfg.CrawlerContact,
 		Limiter:  limiter,
+		Stopper:  sitestop.New(st, rdb, logger),
 	}
-	// robots.txt is fetched without the robots.txt gate, but rate-limited.
+	// robots.txt is fetched without the robots.txt gate, but rate-limited
+	// and under the site-wide stop.
 	robotsFetcher, err := fetch.New(opts)
 	if err != nil {
 		return fmt.Errorf("creating robots.txt fetcher: %w", err)
@@ -94,7 +99,7 @@ func run() error {
 		return fmt.Errorf("creating fetcher: %w", err)
 	}
 
-	handler := worker.NewHandler(store.New(pool), registry, fetcher, logger)
+	handler := worker.NewHandler(st, registry, fetcher, logger)
 	srv, mux := worker.NewServer(
 		asynq.RedisClientOpt{Addr: cfg.RedisAddr, DB: queue.RedisDB},
 		handler,

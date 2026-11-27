@@ -65,7 +65,12 @@ func (o Options) Resolve(site sites.Site, seeds int) (store.CrawlOptions, error)
 // Store is the part of *store.Store submission uses.
 type Store interface {
 	CreateCrawlWithURLs(ctx context.Context, site string, urls []string, opts store.CrawlOptions) (int64, []int64, error)
+	ActiveSiteStop(ctx context.Context, site string) (store.SiteStop, bool, error)
 }
+
+// ErrSiteStopped means the site has an active stop: no new crawl is
+// accepted until a person resumes it (D-51).
+var ErrSiteStopped = errors.New("site is stopped")
 
 // Validate normalizes the URLs and checks that they all belong to one site
 // whose fetching is enabled (D-27: submission refuses what the worker would
@@ -114,6 +119,14 @@ func Crawl(ctx context.Context, st Store, registry *sites.Registry, raw []string
 	opts, err := o.Resolve(site, len(urls))
 	if err != nil {
 		return 0, nil, sites.Site{}, store.CrawlOptions{}, err
+	}
+	stop, stopped, err := st.ActiveSiteStop(ctx, site.Name)
+	if err != nil {
+		return 0, nil, sites.Site{}, store.CrawlOptions{}, err
+	}
+	if stopped {
+		return 0, nil, sites.Site{}, store.CrawlOptions{}, fmt.Errorf("%w: %q since %s (%s): %s; resume it first",
+			ErrSiteStopped, site.Name, stop.StoppedAt.UTC().Format("2006-01-02T15:04:05Z"), stop.Kind, stop.Reason)
 	}
 	crawlID, ids, err := st.CreateCrawlWithURLs(ctx, site.Name, urls, opts)
 	if err != nil {

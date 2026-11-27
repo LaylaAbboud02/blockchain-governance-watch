@@ -86,8 +86,8 @@ type state string
 
 const (
 	stateRules       state = "rules"       // 2xx: parse and apply the body
-	stateAllowAll    state = "allow_all"   // 4xx (except 429): no restrictions (RFC 9309 §2.3.1.3)
-	stateUnavailable state = "unavailable" // 429, 5xx, network error: fetch nothing (§2.3.1.4)
+	stateAllowAll    state = "allow_all"   // 4xx except 401, 403 and 429: no restrictions (RFC 9309 §2.3.1.3)
+	stateUnavailable state = "unavailable" // 429, 5xx, network error: fetch nothing (§2.3.1.4); also 401 and 403 (D-53)
 )
 
 type entry struct {
@@ -135,10 +135,14 @@ func (c *Checker) Allow(ctx context.Context, site sites.Site, rawURL string) err
 
 func origin(site sites.Site) string { return site.Scheme + "://" + site.Host }
 
+// CacheKey is the Redis key of a site's cached robots.txt result. Resuming a
+// stopped site deletes it, so robots.txt is checked again first (D-53).
+func CacheKey(site sites.Site) string { return cachePrefix + origin(site) }
+
 // lookup returns the site's cached robots.txt result and its remaining
 // lifetime, fetching it if no worker has yet.
 func (c *Checker) lookup(ctx context.Context, site sites.Site) (entry, time.Duration, error) {
-	key, lock := cachePrefix+origin(site), lockPrefix+origin(site)
+	key, lock := CacheKey(site), lockPrefix+origin(site)
 	deadline := time.Now().Add(c.opts.MaxWait)
 	for {
 		e, ttl, found, err := c.cached(ctx, key)
@@ -207,7 +211,9 @@ func (c *Checker) cached(ctx context.Context, key string) (entry, time.Duration,
 
 // fetchAndStore fetches robots.txt, classifies the result per RFC 9309 and
 // caches it. Failures that say nothing about the site (our own rate limit,
-// shutdown, Redis) are returned without caching.
+// shutdown, Redis) are returned without caching, and so is a stopped site:
+// with the site-wide stop, a 401, 403 or bot challenge on robots.txt stops
+// the site (the fetcher returns KindStopped) and nothing is cached (D-53).
 func (c *Checker) fetchAndStore(ctx context.Context, site sites.Site, key string) (entry, time.Duration, error) {
 	e := entry{FetchedAt: time.Now().UTC()}
 	ttl := c.opts.TTL
@@ -215,7 +221,8 @@ func (c *Checker) fetchAndStore(ctx context.Context, site sites.Site, key string
 	switch {
 	case err != nil:
 		var fe *fetch.Error
-		if errors.As(err, &fe) && (fe.Kind == fetch.KindRateLimited || fe.Kind == fetch.KindCancelled || fe.Kind == fetch.KindPolicy) {
+		if errors.As(err, &fe) && (fe.Kind == fetch.KindRateLimited || fe.Kind == fetch.KindCancelled ||
+			fe.Kind == fetch.KindPolicy || fe.Kind == fetch.KindStopped) {
 			return entry{}, 0, err
 		}
 		// Network error, timeout, TLS, or a redirect off the site: unreachable.
@@ -227,6 +234,13 @@ func (c *Checker) fetchAndStore(ctx context.Context, site sites.Site, key string
 		e.Reason = fmt.Sprintf("HTTP %d for %s", res.StatusCode, res.URL)
 		// Never ask again before the server's Retry-After.
 		ttl = max(c.opts.UnavailableTTL, res.RetryAfter)
+	case res.StatusCode == http.StatusUnauthorized || res.StatusCode == http.StatusForbidden:
+		// Stricter than RFC 9309, which allows everything after any 4xx: a
+		// site that refuses robots.txt is not crawled (D-53). Only reached
+		// without the site-wide stop, which stops the site instead.
+		e.State, e.Status = stateUnavailable, res.StatusCode
+		e.Reason = fmt.Sprintf("HTTP %d for %s (robots.txt refused; not treated as allow-all)", res.StatusCode, res.URL)
+		ttl = c.opts.UnavailableTTL
 	case res.StatusCode >= 400:
 		e.State, e.Status = stateAllowAll, res.StatusCode
 	default: // 1xx, or a 3xx that could not be followed

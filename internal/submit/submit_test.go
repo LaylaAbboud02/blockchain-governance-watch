@@ -2,6 +2,7 @@ package submit
 
 import (
 	"context"
+	"errors"
 	"reflect"
 	"strings"
 	"testing"
@@ -67,6 +68,23 @@ type fakeStore struct {
 	urls  []string
 	opts  store.CrawlOptions
 	calls int
+	stop  *store.SiteStop
+}
+
+func (f *fakeStore) ActiveSiteStop(context.Context, string) (store.SiteStop, bool, error) {
+	if f.stop == nil {
+		return store.SiteStop{}, false, nil
+	}
+	return *f.stop, true, nil
+}
+
+// A stopped site accepts no new crawl until it is resumed (D-51).
+func TestCrawlRefusesAStoppedSite(t *testing.T) {
+	st := &fakeStore{stop: &store.SiteStop{Kind: store.StopForbidden, Reason: "HTTP 403"}}
+	_, _, _, _, err := Crawl(context.Background(), st, registry(t), []string{"http://127.0.0.1:1002/9/"}, Defaults())
+	if !errors.Is(err, ErrSiteStopped) || st.calls != 0 {
+		t.Errorf("Crawl() err = %v, %d crawls recorded; want ErrSiteStopped and none", err, st.calls)
+	}
 }
 
 func (f *fakeStore) CreateCrawlWithURLs(_ context.Context, site string, urls []string, opts store.CrawlOptions) (int64, []int64, error) {

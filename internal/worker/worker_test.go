@@ -36,9 +36,35 @@ type fakeStore struct {
 	failErr     error
 	failChanged bool
 
+	stop      *store.SiteStop // the site's active stop, if any
+	stopErr   error
+	parkErr   error
 	completed []store.Outcome
 	failed    []string
 	attempts  []string
+	parked    []int64
+}
+
+func (f *fakeStore) ActiveSiteStop(context.Context, string) (store.SiteStop, bool, error) {
+	if f.stopErr != nil {
+		return store.SiteStop{}, false, f.stopErr
+	}
+	if f.stop == nil {
+		return store.SiteStop{}, false, nil
+	}
+	return *f.stop, true, nil
+}
+
+func (f *fakeStore) ParkCrawlURL(_ context.Context, id int64) (bool, error) {
+	if f.parkErr != nil {
+		return false, f.parkErr
+	}
+	if f.row.State != store.StateQueued {
+		return false, nil
+	}
+	f.parked = append(f.parked, id)
+	f.row.State = store.StatePending
+	return true, nil
 }
 
 func (f *fakeStore) GetCrawlURL(_ context.Context, id int64) (store.CrawlURL, error) {

@@ -138,7 +138,8 @@ func (s *Store) CreateCrawlWithURLs(ctx context.Context, site string, urls []str
 // ClaimPending moves up to limit pending crawl URLs to queued and returns
 // their IDs in ascending order (D-24). The claim is a single statement with
 // FOR UPDATE SKIP LOCKED, so concurrent dispatchers never claim the same row
-// and a batch never exceeds limit.
+// and a batch never exceeds limit. Rows of a site with an active stop are
+// skipped (D-52).
 // The caller enqueues a task for each claimed row after this returns.
 func (s *Store) ClaimPending(ctx context.Context, limit int) ([]int64, error) {
 	// The MATERIALIZED CTE runs the locking SELECT exactly once; a plain
@@ -146,6 +147,10 @@ func (s *Store) ClaimPending(ctx context.Context, limit int) ([]int64, error) {
 	rows, err := s.pool.Query(ctx, `
 		WITH claimed AS MATERIALIZED (
 			SELECT id FROM crawl_urls WHERE state = 'pending'
+			-- A stopped site's URLs wait until a person resumes it (D-52).
+			AND NOT EXISTS (
+				SELECT 1 FROM crawls c JOIN site_stops s ON s.site = c.site AND s.cleared_at IS NULL
+				WHERE c.id = crawl_urls.crawl_id)
 			ORDER BY id LIMIT $1
 			FOR UPDATE SKIP LOCKED)
 		UPDATE crawl_urls cu SET state = 'queued', enqueued_at = now(), updated_at = now()

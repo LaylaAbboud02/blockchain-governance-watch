@@ -16,6 +16,12 @@
 //	Retry-After over 6 hours  -> failed (with the fetch); SkipRetry, task archived (never retried early)
 //	retryable, final attempt  -> failed (with the fetch if a response arrived); error returned, task archived
 //	database error            -> nothing marked; error returned, Asynq retries (never treated as permanent)
+//	site stopped (D-51, D-52) -> nothing sent; queued -> pending; task completes (no retry used, never archived);
+//	                             the dispatcher claims the row again once a person resumes the site
+//
+// A task acts only on a queued row. A pending row belongs to the dispatcher
+// (it was parked by a stop, or is about to be claimed); a task that finds
+// one does nothing, so a leftover task never fetches a parked URL (D-52).
 package worker
 
 import (
@@ -40,6 +46,8 @@ type Store interface {
 	CompleteCrawlURL(ctx context.Context, o store.Outcome) (store.Completion, error)
 	Fail(ctx context.Context, id int64, reason string) (bool, error)
 	RecordAttemptError(ctx context.Context, id int64, reason string) error
+	ActiveSiteStop(ctx context.Context, site string) (store.SiteStop, bool, error)
+	ParkCrawlURL(ctx context.Context, id int64) (bool, error)
 }
 
 // Fetcher is the part of *fetch.Fetcher the worker uses.
@@ -112,10 +120,23 @@ func (h *Handler) ProcessTask(ctx context.Context, t *asynq.Task) error {
 		log.Info("crawl URL already finished; duplicate task ignored", "state", cu.State)
 		return nil
 	}
+	if cu.State != store.StateQueued {
+		log.Info("crawl URL is not queued (waiting for the dispatcher); task ignored", "state", cu.State)
+		return nil
+	}
 
 	site, ok := h.registry.Lookup(cu.Site)
 	if !ok {
 		return h.failWithoutFetch(ctx, log, cu.ID, fmt.Sprintf("unknown site %q", cu.Site))
+	}
+	// Checked before any robots.txt or rate-limit work; the fetcher checks
+	// again immediately before each request.
+	stop, stopped, err := h.store.ActiveSiteStop(ctx, cu.Site)
+	if err != nil {
+		return fmt.Errorf("checking the stop of site %q: %w", cu.Site, err)
+	}
+	if stopped {
+		return h.park(ctx, log, cu.ID, fmt.Sprintf("%s (%s)", stop.Reason, stop.Kind))
 	}
 
 	// Incremental crawls validate against the page's latest successful fetch
@@ -150,6 +171,10 @@ func (h *Handler) fetchAndRecord(ctx context.Context, log *slog.Logger, site sit
 		var fe *fetch.Error
 		if !errors.As(err, &fe) {
 			return fmt.Errorf("fetching %s: %w", cu.URL, err)
+		}
+		if fe.Kind == fetch.KindStopped {
+			// Stopped before the request, or by its response (D-51).
+			return h.park(ctx, log, cu.ID, err.Error())
 		}
 		if !fe.Retryable {
 			// Including an explicit robots.txt Disallow: nothing was sent.
@@ -344,6 +369,23 @@ func (h *Handler) failWithoutFetch(ctx context.Context, log *slog.Logger, id int
 	}
 	log.Warn("crawl URL failed", "reason", reason, "permanent", true)
 	return fmt.Errorf("%s: %w", reason, asynq.SkipRetry)
+}
+
+// park moves a crawl URL of a stopped site back to pending and completes the
+// task: no retry is used and nothing is archived, and the dispatcher creates a
+// new task once the site is resumed (D-52). A row that is no longer queued
+// is left as it is.
+func (h *Handler) park(ctx context.Context, log *slog.Logger, id int64, reason string) error {
+	changed, err := h.store.ParkCrawlURL(ctx, id)
+	if err != nil {
+		return fmt.Errorf("parking crawl URL %d: %w", id, err)
+	}
+	if !changed {
+		log.Info("crawl URL no longer queued; nothing to park")
+		return nil
+	}
+	log.Warn("site stopped; crawl URL waits for the site to be resumed", "reason", reason)
+	return nil
 }
 
 // retryOrGiveUp handles a retryable failure. res is nil when no response arrived.

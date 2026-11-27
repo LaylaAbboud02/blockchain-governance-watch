@@ -232,7 +232,7 @@ At most **10 minutes, narrated**. It shows:
 |---|---|---|---|
 | DEL-1 | Repository link, **CI passing**. | Green CI on the submitted commit. | NOT STARTED |
 | DEL-2 | `README.md` with setup and how to scale workers. | Fresh reader can start the system and scale workers from the README alone. | IN PROGRESS |
-| DEL-3 | Sample data export: **at least 100 cleaned documents per site**, including **one with several versions**. | Export file(s) with ≥100 documents for each of A, B, C and ≥1 multi-version document. | NOT STARTED |
+| DEL-3 | Sample data export: **at least 100 cleaned documents per site**, including **one with several versions**. | Export file(s) with ≥100 documents for each of A, B, C and ≥1 multi-version document. Site A: 217 cleaned documents crawled on 2026-11-27 (Checkpoint E3, crawl 32); the export file, a multi-version document, and Sites B and C remain. | IN PROGRESS |
 | DEL-4 | Report (PDF). | Covers REP-1 to REP-8. | NOT STARTED |
 | DEL-5 | Video link. | Covers VID-1 to VID-6, ≤10 min, narrated. | NOT STARTED |
 

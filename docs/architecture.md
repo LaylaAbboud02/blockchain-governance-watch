@@ -1,6 +1,6 @@
 # Architecture Brief — Blockchain Governance Watch
 
-> **Status: updated 2026-11-27 (Milestone 3, Checkpoint E2).** Component status is shown in §2: **PLANNED** (nothing built), **SKELETON** (service runs but has no real functionality yet), **RUNNING** (infrastructure container configured), **IMPLEMENTED**.
+> **Status: updated 2026-11-27 (Milestone 3, Checkpoint E3).** Component status is shown in §2: **PLANNED** (nothing built), **SKELETON** (service runs but has no real functionality yet), **RUNNING** (infrastructure container configured), **IMPLEMENTED**.
 > As components land, mark them **IMPLEMENTED** in place and keep [requirements.md](requirements.md) in sync.
 > This is not a detailed specification: database schemas, API payloads and internal interfaces are decided per milestone.
 
@@ -160,7 +160,9 @@ Adapters use goquery selectors only — **no LLM/AI extraction in Phase 1**. Eac
 
 **Implemented (Milestone 3, Checkpoint E2):** bips.dev fetching is enabled in the production registry only (`production.SiteA`; `bips.Site()` stays disabled, so no test can reach bips.dev). Its 1 request/s shared limit, robots.txt enforcement, 250 pages / depth 1 and the site-wide stop are unchanged. Without `CRAWLER_CONTACT` the worker now starts with a warning and the fetcher refuses bips.dev before any network access; `crawlctl submit` refuses it too (D-54). No request was sent to bips.dev.
 
-**Still future work after Checkpoint E2:** the live crawl itself (Checkpoint E3) runs only after explicit authorization and follows the preflight checklist in [compliance.md](compliance.md); full dead-letter queue administration — listing and admin retry under D-31 (Milestone 4). In the Compose demo, one or two of four workers may handle all of the three fixture pages, because tasks take milliseconds and idle Asynq servers poll about once a second; scaling is verified with the 500+ page benchmark.
+**Completed (Milestone 3, Checkpoint E3):** one authorized live crawl of bips.dev on 2026-11-27 (crawl 32): 217 cleaned BIP documents, 2 extraction failures (BIPs 32 and 62, whose notices precede the preamble), no site stop. Details in [compliance.md](compliance.md).
+
+**Still future work after Checkpoint E3:** the BIPs adapter does not yet handle a notice before the preamble (BIPs 32 and 62); any further live crawl, including an incremental re-crawl to show several versions (DEL-3), needs its own authorization; full dead-letter queue administration — listing and admin retry under D-31 (Milestone 4). In the Compose demo, one or two of four workers may handle all of the three fixture pages, because tasks take milliseconds and idle Asynq servers poll about once a second; scaling is verified with the 500+ page benchmark.
 
 ## 6. Data storage and versioning (planned)
 

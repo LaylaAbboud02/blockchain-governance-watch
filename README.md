@@ -2,7 +2,7 @@
 
 A distributed, fault-tolerant web crawler for blockchain governance proposals, improvement proposals and technical discussions, with an authenticated REST API and a server-rendered web UI. Built in Go.
 
-> **Status: Milestone 3 (polite, incremental crawling), Checkpoint E2.** Crawl runs flow from `crawlctl` through the dispatcher, the Asynq queue and scalable workers (HTTP fetcher, BIPs adapter, cleaning, validation, versioning) into PostgreSQL, with link discovery and crawl limits, robots.txt enforcement, a per-domain rate limit shared by all workers, conditional (incremental) re-crawls, and a site-wide stop on 403s, bot challenges or repeated throttling. Site A (bips.dev) is configured and ready, but the crawler does **not** fetch real websites yet: live crawling needs explicit authorization ([docs/compliance.md](docs/compliance.md)). Today it only crawls the local demo fixture server and test servers. Authentication, the crawl API and search are not implemented yet. See [docs/requirements.md](docs/requirements.md) for progress and [docs/architecture.md](docs/architecture.md) for the design.
+> **Status: Milestone 3 (polite, incremental crawling), Checkpoint E3.** Crawl runs flow from `crawlctl` through the dispatcher, the Asynq queue and scalable workers (HTTP fetcher, BIPs adapter, cleaning, validation, versioning) into PostgreSQL, with link discovery and crawl limits, robots.txt enforcement, a per-domain rate limit shared by all workers, conditional (incremental) re-crawls, and a site-wide stop on 403s, bot challenges or repeated throttling. Site A (bips.dev) is enabled, and one explicitly authorized live crawl was run on 2026-11-27 (217 cleaned BIP documents); every further live crawl needs its own authorization ([docs/compliance.md](docs/compliance.md)). Day to day it crawls the local demo fixture server and test servers. Authentication, the crawl API and search are not implemented yet. See [docs/requirements.md](docs/requirements.md) for progress and [docs/architecture.md](docs/architecture.md) for the design.
 
 ## Services
 
@@ -149,7 +149,7 @@ Other things to try:
 
 ### Not implemented yet
 
-- **No live crawl has been run.** bips.dev fetching is enabled in code with every safeguard on the live-crawl checklist in [docs/compliance.md](docs/compliance.md) (robots.txt, the shared rate limit, 429/`Retry-After`, a required `CRAWLER_CONTACT`, and the automatic site-wide stop); the crawl itself needs explicit authorization and the preflight checklist there.
+- **One authorized live crawl of bips.dev has been run** (2026-11-27, crawl 32: 217 cleaned BIP documents; results in [docs/compliance.md](docs/compliance.md)). Every further live crawl needs its own explicit authorization and the preflight checklist there.
 - **Full dead-letter queue administration:** failed tasks are kept in Asynq's archive and their rows are marked `failed`, but listing and admin retry are future work.
 - Authentication, the crawl API, search, and the web UI views.
 

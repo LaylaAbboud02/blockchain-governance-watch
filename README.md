@@ -2,7 +2,7 @@
 
 A distributed, fault-tolerant web crawler for blockchain governance proposals, improvement proposals and technical discussions, with an authenticated REST API and a server-rendered web UI. Built in Go.
 
-> **Status: Milestone 2 (first working crawler).** Crawl runs flow from `crawlctl` through the dispatcher, the Asynq queue and scalable workers (HTTP fetcher, BIPs adapter, cleaning, validation, versioning) into PostgreSQL. The crawler does **not** fetch real websites yet: it only crawls the local demo fixture server and test servers. Link discovery, robots.txt, rate limiting, authentication and search are not implemented yet. See [docs/requirements.md](docs/requirements.md) for progress and [docs/architecture.md](docs/architecture.md) for the design.
+> **Status: Milestone 3 (polite, incremental crawling), Checkpoint D.** Crawl runs flow from `crawlctl` through the dispatcher, the Asynq queue and scalable workers (HTTP fetcher, BIPs adapter, cleaning, validation, versioning) into PostgreSQL, with link discovery and crawl limits, robots.txt enforcement, a per-domain rate limit shared by all workers, and conditional (incremental) re-crawls. Site A (bips.dev) is configured and ready, but the crawler does **not** fetch real websites yet: live crawling needs explicit authorization ([docs/compliance.md](docs/compliance.md)). Today it only crawls the local demo fixture server and test servers. Authentication, the crawl API and search are not implemented yet. See [docs/requirements.md](docs/requirements.md) for progress and [docs/architecture.md](docs/architecture.md) for the design.
 
 ## Services
 
@@ -13,7 +13,7 @@ A distributed, fault-tolerant web crawler for blockchain governance proposals, i
 | `worker` | Crawl worker (Asynq server): fetches, extracts and stores pages. Stateless; scale it horizontally. | — |
 | `dispatcher` | Moves pending crawl URLs from PostgreSQL into the queue and recovers missing or archived tasks. | — |
 | `crawlctl` | Command-line tool to submit crawls and show their status (`tools` profile, run on demand). | — |
-| `fixture-server` | Local demo only: serves the saved BIP fixtures as `http://fixture-server:8080` (`demo` profile). | internal only |
+| `fixture-server` | Local demo only: serves a synthetic home page and the saved BIP fixtures as `http://fixture-server:8080`, with `ETag`/`Last-Modified` and 304 responses (`demo` profile). | internal only |
 | `migrate` | Applies database migrations once, then exits. Other services wait for it. | — |
 | `postgres` | PostgreSQL 17, data kept in the `pgdata` volume. | internal only |
 | `redis` | Redis 7 with append-only persistence in the `redisdata` volume. | internal only |
@@ -68,47 +68,77 @@ List the worker containers:
 docker compose ps worker
 ```
 
-## Run a demo crawl (local fixtures only)
+## Run the Site A practice crawl (local fixtures only)
 
-The only site the crawler may fetch today is the local fixture server, which serves the three saved, licensed BIP pages (BIP 3, 9 and 173) on the Compose network. Real sites such as bips.dev are refused until live crawling is authorized ([docs/compliance.md](docs/compliance.md)).
+The only site the crawler may fetch today is the local fixture server on the Compose network. It is a practice copy of Site A: a **synthetic home page** (written for this project, not copied from bips.dev) links to the three saved, licensed BIP pages (BIP 3, 9 and 173), and the demo site uses the same adapter, link rules and limits as bips.dev (250 pages, depth 1). Every page has a weak `ETag` and a `Last-Modified` date, and the server answers matching conditional requests with 304. Real sites such as bips.dev are refused until live crawling is authorized ([docs/compliance.md](docs/compliance.md)). No `CRAWLER_CONTACT` is needed for the local demo.
 
-Start the stack with the fixture server and four workers:
+**1. Start** the stack with the fixture server and four workers:
 
 ```bash
 docker compose --profile demo up --build -d --scale worker=4
 ```
 
-Submit one crawl with the three pages. The demo site crawls only the URLs you give it by default, because it serves just these three BIPs; add `-max-depth 1` (before the URLs) to also follow their links, which here mostly lead to BIPs the fixture server does not have (recorded as failed with HTTP 404):
+`up --build` does not rebuild `crawlctl` (it is in the `tools` profile and not started by `up`), so build it too, or an older image may submit crawls with outdated site limits:
 
 ```bash
-docker compose run --rm crawlctl submit http://fixture-server:8080/3/ http://fixture-server:8080/9/ http://fixture-server:8080/173/
+docker compose --profile tools build crawlctl
 ```
 
-Re-crawl the same pages incrementally: each page is requested with `If-None-Match` / `If-Modified-Since` from its latest successful fetch, and an HTTP 304 stores no new version (the fixture server sends no validators, so there the content hash decides):
+**2. Full crawl from the home page.** Only the seed is given; the three BIPs are found through link discovery:
 
 ```bash
-docker compose run --rm crawlctl submit -mode incremental http://fixture-server:8080/3/ http://fixture-server:8080/9/ http://fixture-server:8080/173/
+docker compose run --rm crawlctl submit http://fixture-server:8080/
 ```
 
-Check its progress (use the crawl ID printed above):
+It prints the crawl ID, e.g. `crawl 21 (full) started for site bips-fixtures with 1 seed URL(s), max 250 pages, max depth 1`. Check it (use your crawl ID):
 
 ```bash
-docker compose run --rm crawlctl status 1
+docker compose run --rm crawlctl status 21
 ```
 
-See which worker processed each page:
+When it is finished it shows `done 4`: the home page (depth 0, stored with its links but no document) and the three BIPs (depth 1). The BIPs' own links are depth 2, beyond the limit, so they are recorded but not crawled. The fixture server's log shows four `"status":200` responses, and a robots.txt request unless the workers still have one cached from an earlier run (robots.txt results are kept in Redis for 24 hours):
 
 ```bash
-docker compose logs worker | grep "crawl URL done"
+docker compose logs fixture-server | grep -E 'fixture served|robots.txt served'
 ```
 
-Submitting a real site is refused, for example `docker compose run --rm crawlctl submit https://bips.dev/9/` fails with "fetching is disabled for this site".
+**3. Incremental crawl.** Each page is requested with `If-None-Match` / `If-Modified-Since` from its latest successful fetch:
 
-With only three tiny local pages, one or two worker containers usually process every task before the others poll the queue again (Asynq checks for new work about once a second when idle). That is expected; scaling across workers is measured properly in the 500+ page benchmark.
+```bash
+docker compose run --rm crawlctl submit -mode incremental http://fixture-server:8080/
+```
+
+Check it with `crawlctl status` as above (`done 4` again). This time every page answers **304**, no new document version is created, and the BIPs are still discovered from the home page's stored links:
+
+```bash
+docker compose logs fixture-server | grep '"status":304'
+```
+
+```bash
+docker compose logs worker | grep '"result":"not_modified"'
+```
+
+To count the responses per crawl in PostgreSQL (read-only; use your two crawl IDs):
+
+```bash
+docker compose exec postgres psql -U bgw -d bgw -c "SELECT cu.crawl_id, f.status_code, count(*) FROM fetches f JOIN crawl_urls cu ON cu.id = f.crawl_url_id WHERE cu.crawl_id IN (21, 22) GROUP BY 1, 2 ORDER BY 1, 2"
+```
+
+**4. Stop** the stack. This keeps the database and Redis volumes; never add `-v`, which deletes them:
+
+```bash
+docker compose --profile demo down
+```
+
+Other things to try:
+
+- Seed a BIP page directly with `-max-depth 0`, for example `docker compose run --rm crawlctl submit -max-depth 0 http://fixture-server:8080/9/`. With the default depth 1, its links would lead to BIPs the fixture server does not have (recorded as failed with HTTP 404).
+- Submitting a real site is refused: `docker compose run --rm crawlctl submit https://bips.dev/` fails with "fetching is disabled for this site".
+- See which worker processed each page: `docker compose logs worker | grep "crawl URL done"`. With four tiny local pages, one or two worker containers usually process every task before the others poll the queue again (Asynq checks for new work about once a second when idle). That is expected; scaling across workers is measured properly in the 500+ page benchmark.
 
 ### Not implemented yet
 
-- **Live crawling is disabled.** No real website is fetched; bips.dev is refused until every item of the live-crawl checklist in [docs/compliance.md](docs/compliance.md) holds (robots.txt enforcement and the shared rate limiter now exist; `CRAWLER_CONTACT` enforcement and explicit authorization do not yet).
+- **Live crawling is disabled.** No real website is fetched. Every safeguard on the live-crawl checklist in [docs/compliance.md](docs/compliance.md) is in place (robots.txt, the shared rate limit, 429/`Retry-After`, and a required `CRAWLER_CONTACT`); what remains is explicit authorization and the preflight checklist there.
 - **Full dead-letter queue administration:** failed tasks are kept in Asynq's archive and their rows are marked `failed`, but listing and admin retry are future work.
 - Authentication, the crawl API, search, and the web UI views.
 
@@ -200,7 +230,7 @@ internal/
   e2e/          end-to-end pipeline integration tests
   testenv/      safety checks and setup for integration tests
   sites/        code-defined site registry and live-fetch gate
-    bips/       Site A adapter (bips.dev) and its saved HTML fixtures
+    bips/       Site A adapter (bips.dev), its saved HTML fixtures and the synthetic home page
     production/ the sites the services know (bips.dev disabled, local demo fixture site)
 docs/           architecture, requirements and compliance
 ```

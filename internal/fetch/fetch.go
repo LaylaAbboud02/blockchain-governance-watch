@@ -6,8 +6,11 @@
 //
 // Before the first request and before every redirect it also asks the
 // optional Gate (robots.txt, D-45) and Limiter (shared per-host rate limit,
-// D-47). It sends conditional requests when asked (FetchWith, D-48) but
-// never retries; retries belong to the worker and the queue.
+// D-47), and immediately before sending each request (robots.txt and
+// redirects included) the optional Stopper (site-wide stop, D-51); every
+// response is reported back to the Stopper, which may stop the site. It
+// sends conditional requests when asked (FetchWith, D-48) but never
+// retries; retries belong to the worker and the queue.
 package fetch
 
 import (
@@ -73,6 +76,11 @@ type Options struct {
 	// robots.txt and each redirect, waits for a slot. With a limiter, a site
 	// without a rate (Site.RateInterval) is refused.
 	Limiter Limiter
+	// Stopper, if set, is asked immediately before every request (after the
+	// rate-limit wait) and told about every response (D-51). Without it,
+	// only local sites (Site.Local) are fetched: a real site is never
+	// contacted without the site-wide stop.
+	Stopper Stopper
 }
 
 // Gate decides whether a URL may be fetched. It returns nil, ErrDisallowed
@@ -87,6 +95,44 @@ type Gate interface {
 type Limiter interface {
 	Wait(ctx context.Context, host string, interval time.Duration) error
 }
+
+// Stopper is the site-wide stop shared by all workers (D-51).
+type Stopper interface {
+	// Authorize is called immediately before each request is sent. It
+	// returns an error wrapping ErrSiteStopped if the site is stopped, or
+	// another error if that cannot be checked; nothing is sent then.
+	Authorize(ctx context.Context, site sites.Site) (Ticket, error)
+	// Observe reports the response to the request t authorized. It returns
+	// an error wrapping ErrSiteStopped if the response stopped the site (or
+	// it already was), or another error if the stop rules could not be
+	// applied; the response is not used then.
+	Observe(ctx context.Context, site sites.Site, t Ticket, r Response) error
+}
+
+// Ticket identifies an authorized request. Seq increases with every
+// authorization for a site, so responses arriving out of order can be
+// put back in the order the requests were sent (D-51).
+type Ticket struct{ Seq int64 }
+
+// Response is what a Stopper is told about a completed request.
+type Response struct {
+	URL        string
+	StatusCode int
+	Header     http.Header
+	Body       []byte // nil if the body is not available
+	RetryAfter time.Duration
+}
+
+// ErrSiteStopped means the site has an active stop: nothing more is sent to
+// it until a person resumes it (D-51).
+var ErrSiteStopped = errors.New("site stopped")
+
+// ErrNoStopper means a real site was to be fetched without the site-wide stop.
+var ErrNoStopper = errors.New("no site-wide stop configured")
+
+// stopperTimeout bounds reporting a response to the Stopper. It is detached
+// from the caller's cancellation: a stop is recorded even during shutdown.
+const stopperTimeout = 10 * time.Second
 
 // ErrDisallowed means robots.txt disallows the URL for this crawler.
 var ErrDisallowed = errors.New("disallowed by robots.txt")
@@ -115,6 +161,7 @@ type retryAfterer interface{ RetryAfter() time.Duration }
 type Fetcher struct {
 	gate         Gate
 	limiter      Limiter
+	stopper      Stopper
 	transport    http.RoundTripper
 	timeout      time.Duration
 	maxBytes     int64
@@ -150,6 +197,7 @@ func New(opts Options) (*Fetcher, error) {
 	return &Fetcher{
 		gate:         opts.Gate,
 		limiter:      opts.Limiter,
+		stopper:      opts.Stopper,
 		transport:    transport,
 		timeout:      opts.Timeout,
 		maxBytes:     opts.MaxBytes,
@@ -234,7 +282,8 @@ const (
 	KindDisallowed  Kind = "disallowed"         // robots.txt disallows the URL; nothing was sent
 	KindUnavailable Kind = "robots_unavailable" // robots.txt could not be obtained; retried later
 	KindRateLimited Kind = "rate_limited"       // no request slot within the limiter's max wait; retried later
-	KindPolicy      Kind = "policy_error"       // robots.txt or the rate limit could not be checked; retried later
+	KindPolicy      Kind = "policy_error"       // robots.txt, the rate limit or the site stop could not be checked; retried later
+	KindStopped     Kind = "site_stopped"       // the site is stopped (D-51); nothing more is sent until it is resumed
 )
 
 // Errors that Error wraps, for errors.Is.
@@ -282,12 +331,14 @@ func (f *Fetcher) FetchWith(ctx context.Context, site sites.Site, rawURL string,
 	if err != nil {
 		return nil, err
 	}
-	// robots.txt and the rate limit are checked before the fetch timeout
-	// starts: waiting for a request slot is not part of the fetch.
-	if err := f.policies(ctx, site, requested, true); err != nil {
+	// robots.txt, the rate limit and the site stop are checked before the
+	// fetch timeout starts: waiting for a request slot is not part of the fetch.
+	ticket, err := f.policies(ctx, site, requested, true)
+	if err != nil {
 		return nil, policyError(requested, err)
 	}
 
+	parent := ctx
 	ctx, cancel := context.WithTimeout(ctx, f.timeout)
 	defer cancel()
 	extra := http.Header{}
@@ -301,7 +352,7 @@ func (f *Fetcher) FetchWith(ctx context.Context, site sites.Site, rawURL string,
 		extra.Set("Cache-Control", "no-cache")
 		extra.Set("Pragma", "no-cache")
 	}
-	resp, err := f.send(ctx, site, requested, true, "text/html,application/xhtml+xml", extra)
+	resp, ticket, err := f.send(ctx, site, requested, true, ticket, "text/html,application/xhtml+xml", extra)
 	if err != nil {
 		return nil, err
 	}
@@ -339,6 +390,9 @@ func (f *Fetcher) FetchWith(ctx context.Context, site sites.Site, rawURL string,
 	if r.Outcome == Retryable {
 		r.RetryAfter = parseRetryAfter(resp.Header.Get("Retry-After"), r.FetchedAt)
 	}
+	if err := f.observe(parent, site, ticket, final, resp, body, r.RetryAfter); err != nil {
+		return nil, err
+	}
 	return r, nil
 }
 
@@ -363,13 +417,15 @@ func (f *Fetcher) FetchRobots(ctx context.Context, site sites.Site) (*RobotsResu
 	if err != nil {
 		return nil, err
 	}
-	if err := f.policies(ctx, site, requested, false); err != nil {
+	ticket, err := f.policies(ctx, site, requested, false)
+	if err != nil {
 		return nil, policyError(requested, err)
 	}
 
+	parent := ctx
 	ctx, cancel := context.WithTimeout(ctx, f.timeout)
 	defer cancel()
-	resp, err := f.send(ctx, site, requested, false, "text/plain, */*;q=0.5", nil)
+	resp, ticket, err := f.send(ctx, site, requested, false, ticket, "text/plain, */*;q=0.5", nil)
 	if err != nil {
 		return nil, err
 	}
@@ -381,6 +437,10 @@ func (f *Fetcher) FetchRobots(ctx context.Context, site sites.Site) (*RobotsResu
 	r := &RobotsResult{URL: requested, StatusCode: resp.StatusCode, Body: body}
 	if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500 {
 		r.RetryAfter = parseRetryAfter(resp.Header.Get("Retry-After"), time.Now())
+	}
+	// A 401 or 403 here stops the site instead of allowing everything (D-53).
+	if err := f.observe(parent, site, ticket, requested, resp, body, r.RetryAfter); err != nil {
+		return nil, err
 	}
 	return r, nil
 }
@@ -400,31 +460,64 @@ func (f *Fetcher) checkSite(site sites.Site, rawURL string) (string, error) {
 		// in the User-Agent (D-33, D-50).
 		return "", &Error{Kind: KindRefused, URL: rawURL, Err: fmt.Errorf("%w: site %q", sites.ErrContactRequired, site.Name)}
 	}
+	if !site.Local && f.stopper == nil {
+		// Fail closed: a real site is never contacted without the site-wide stop (D-51).
+		return "", &Error{Kind: KindRefused, URL: rawURL, Err: fmt.Errorf("%w: site %q", ErrNoStopper, site.Name)}
+	}
 	if f.limiter != nil && site.RateInterval <= 0 {
 		return "", &Error{Kind: KindRefused, URL: rawURL, Err: fmt.Errorf("site %q has no rate limit", site.Name)}
 	}
 	return norm, nil
 }
 
-// policies asks the gate (when gated) and then waits for a request slot.
-func (f *Fetcher) policies(ctx context.Context, site sites.Site, target string, gated bool) error {
+// policies asks the gate (when gated), waits for a request slot and then,
+// immediately before the request is sent, checks the site stop (D-51).
+func (f *Fetcher) policies(ctx context.Context, site sites.Site, target string, gated bool) (Ticket, error) {
 	if gated && f.gate != nil {
 		if err := f.gate.Allow(ctx, site, target); err != nil {
-			return err
+			return Ticket{}, err
 		}
 	}
 	if f.limiter != nil {
-		return f.limiter.Wait(ctx, site.Host, site.RateInterval)
+		if err := f.limiter.Wait(ctx, site.Host, site.RateInterval); err != nil {
+			return Ticket{}, err
+		}
 	}
-	return nil
+	if f.stopper != nil {
+		return f.stopper.Authorize(ctx, site)
+	}
+	return Ticket{}, nil
 }
 
-// send performs a GET to an already checked URL. Every redirect target must
-// stay on the site and pass the same policies as the first request.
-func (f *Fetcher) send(ctx context.Context, site sites.Site, target string, gated bool, accept string, extra http.Header) (*http.Response, error) {
+// observe reports a response to the Stopper. A stop becomes a KindStopped
+// error, and a failure to apply the stop rules a KindPolicy error: the
+// response is not used either way (fail closed).
+func (f *Fetcher) observe(parent context.Context, site sites.Site, t Ticket, url string, resp *http.Response, body []byte, retryAfter time.Duration) error {
+	if f.stopper == nil {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(parent), stopperTimeout)
+	defer cancel()
+	err := f.stopper.Observe(ctx, site, t, Response{
+		URL: url, StatusCode: resp.StatusCode, Header: resp.Header, Body: body, RetryAfter: retryAfter})
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, ErrSiteStopped):
+		return &Error{Kind: KindStopped, Retryable: true, URL: url, Err: err}
+	default:
+		return &Error{Kind: KindPolicy, Retryable: true, URL: url, Err: fmt.Errorf("applying the site stop rules: %w", err)}
+	}
+}
+
+// send performs a GET to an already checked and authorized URL. Every
+// redirect target must stay on the site and pass the same policies as the
+// first request. It returns the ticket of the request that produced the
+// final response.
+func (f *Fetcher) send(ctx context.Context, site sites.Site, target string, gated bool, ticket Ticket, accept string, extra http.Header) (*http.Response, Ticket, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
 	if err != nil {
-		return nil, &Error{Kind: KindRefused, URL: target, Err: err}
+		return nil, ticket, &Error{Kind: KindRefused, URL: target, Err: err}
 	}
 	f.setHeaders(req, accept)
 	for k, v := range extra {
@@ -442,9 +535,11 @@ func (f *Fetcher) send(ctx context.Context, site sites.Site, target string, gate
 			if err != nil {
 				return fmt.Errorf("%w: %v", ErrRedirectNotAllowed, err)
 			}
-			if err := f.policies(next.Context(), site, norm, gated); err != nil {
+			t, err := f.policies(next.Context(), site, norm, gated)
+			if err != nil {
 				return err
 			}
+			ticket = t // redirects run one after another
 			f.setHeaders(next, accept)
 			for k, v := range extra { // same site: keep validators and no-cache
 				next.Header[k] = v
@@ -454,9 +549,9 @@ func (f *Fetcher) send(ctx context.Context, site sites.Site, target string, gate
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil, classifyTransportError(ctx, target, err)
+		return nil, ticket, classifyTransportError(ctx, target, err)
 	}
-	return resp, nil
+	return resp, ticket, nil
 }
 
 func (f *Fetcher) setHeaders(req *http.Request, accept string) {
@@ -470,6 +565,8 @@ func policyErrorKind(url string, err error) *Error {
 	var unavailable *UnavailableError
 	var ra retryAfterer
 	switch {
+	case errors.Is(err, ErrSiteStopped):
+		return &Error{Kind: KindStopped, Retryable: true, URL: url, Err: err}
 	case errors.Is(err, ErrDisallowed):
 		return &Error{Kind: KindDisallowed, URL: url, Err: err}
 	case errors.As(err, &unavailable):
@@ -487,8 +584,8 @@ func policyError(url string, err error) *Error {
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return &Error{Kind: KindCancelled, Retryable: true, URL: url, Err: err}
 	}
-	// For example Redis is unreachable: robots.txt or the rate limit cannot
-	// be checked, so nothing is fetched and the URL is retried.
+	// For example Redis is unreachable: robots.txt, the rate limit or the
+	// site stop cannot be checked, so nothing is fetched and the URL is retried.
 	return &Error{Kind: KindPolicy, Retryable: true, URL: url, Err: err}
 }
 

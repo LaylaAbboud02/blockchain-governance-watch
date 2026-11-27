@@ -8,7 +8,10 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"os"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -16,6 +19,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/redis/go-redis/v9"
 
+	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/document"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/fetch"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/robots"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/sites"
@@ -246,5 +250,56 @@ func TestResumeKeepsTheSiteStoppedIfRedisFails(t *testing.T) {
 	}
 	if s, ok := e.stopped(t); !ok || s.Kind != store.StopManual {
 		t.Errorf("stop = %+v, %v; want the manual stop still active", s, ok)
+	}
+}
+
+// Oversized or unreadable responses still stop the site with the real stop
+// and fetcher: the body error does not hide the status or headers (D-51).
+func TestOversizedResponsesStopTheSite(t *testing.T) {
+	big := strings.Repeat("x", 4096)
+	tests := map[string]struct {
+		header http.Header
+		status int
+		twice  bool // throttling needs two
+		kind   string
+	}{
+		"oversized 403":                   {nil, 403, false, store.StopForbidden},
+		"oversized 429s":                  {nil, 429, true, store.StopThrottled},
+		"challenge header, oversized 200": {http.Header{"Cf-Mitigated": {"challenge"}}, 200, false, store.StopChallenge},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t)
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				for k, v := range tt.header {
+					w.Header()[k] = v
+				}
+				w.Header().Set("Content-Type", "text/html")
+				w.WriteHeader(tt.status)
+				_, _ = w.Write([]byte(big))
+			}))
+			defer srv.Close()
+			u, _ := url.Parse(srv.URL)
+			local := sites.Site{Name: site.Name, Scheme: u.Scheme, Host: u.Host, Method: sites.FetchHTTP, FetchEnabled: true,
+				Extract: func(string, []byte) (document.Document, error) { return document.Document{}, nil }}
+			f, err := fetch.New(fetch.Options{Timeout: 5 * time.Second, MaxBytes: 1024, Contact: "test@example.org", Stopper: e.stops})
+			if err != nil {
+				t.Fatal(err)
+			}
+			n := 1
+			if tt.twice {
+				n = 2
+			}
+			var last error
+			for range n {
+				_, last = f.Fetch(context.Background(), local, srv.URL+"/9/")
+			}
+			if !errors.Is(last, fetch.ErrSiteStopped) {
+				t.Fatalf("Fetch() err = %v, want the site stopped", last)
+			}
+			if s, ok := e.stopped(t); !ok || s.Kind != tt.kind || s.StatusCode != tt.status {
+				t.Errorf("stop = %+v, %v; want %s with HTTP %d", s, ok, tt.kind, tt.status)
+			}
+		})
 	}
 }

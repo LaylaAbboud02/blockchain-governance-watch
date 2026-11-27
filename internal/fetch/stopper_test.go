@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -241,5 +243,125 @@ func TestRealSiteRequiresAStopper(t *testing.T) {
 	local.Local = true
 	if _, err := f.Fetch(context.Background(), local, srv.URL+"/9/"); err != nil {
 		t.Errorf("local site: %v", err)
+	}
+}
+
+// --- Responses whose body is rejected are still reported (D-51) ---
+
+// abortAfter writes a response that declares a longer body than it sends,
+// then breaks the connection: reading the body fails.
+func abortAfter(status int, header http.Header) http.HandlerFunc {
+	return func(w http.ResponseWriter, _ *http.Request) {
+		for k, v := range header {
+			w.Header()[k] = v
+		}
+		w.Header().Set("Content-Length", "100")
+		w.WriteHeader(status)
+		_, _ = w.Write([]byte("<p>partial"))
+		if fl, ok := w.(http.Flusher); ok {
+			fl.Flush()
+		}
+		panic(http.ErrAbortHandler)
+	}
+}
+
+// oversized serves a body larger than the fetcher's limit, with or without
+// a Content-Length.
+func oversized(status int, header http.Header, withLength bool) http.HandlerFunc {
+	return func(w http.ResponseWriter, _ *http.Request) {
+		for k, v := range header {
+			w.Header()[k] = v
+		}
+		body := strings.Repeat("x", 4096)
+		if withLength {
+			w.Header().Set("Content-Length", strconv.Itoa(len(body)))
+		}
+		w.WriteHeader(status)
+		_, _ = w.Write([]byte(body))
+	}
+}
+
+func TestRejectedBodiesAreStillObserved(t *testing.T) {
+	html := http.Header{"Content-Type": {"text/html"}}
+	challenge := http.Header{"Content-Type": {"text/html"}, "Cf-Mitigated": {"challenge"}}
+	throttled := http.Header{"Content-Type": {"text/html"}, "Retry-After": {"30"}}
+	tests := map[string]struct {
+		handler http.HandlerFunc
+		status  int
+		want    Kind // the error when the stopper does not stop the site
+	}{
+		"403 over Content-Length":         {oversized(403, html, true), 403, KindTooLarge},
+		"403 over the limit, no length":   {oversized(403, html, false), 403, KindTooLarge},
+		"429 over Content-Length":         {oversized(429, throttled, true), 429, KindTooLarge},
+		"503 over the limit, no length":   {oversized(503, throttled, false), 503, KindTooLarge},
+		"challenge header, oversized 200": {oversized(200, challenge, true), 200, KindTooLarge},
+		"403 body read fails":             {abortAfter(403, html), 403, KindNetwork},
+		"503 body read fails":             {abortAfter(503, throttled), 503, KindNetwork},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			srv := newCountingServer(t, tt.handler)
+			site := localSite(t, srv.URL)
+
+			// Not stopped: the original error is kept, and the response was
+			// reported exactly once with its status and headers.
+			st := &fakeStopper{}
+			_, err := newFetcher(t, Options{MaxBytes: 1024, Stopper: st}).Fetch(context.Background(), site, srv.URL+"/9/")
+			var fe *Error
+			if !errors.As(err, &fe) || fe.Kind != tt.want {
+				t.Fatalf("Fetch() err = %v, want %s", err, tt.want)
+			}
+			if len(st.observed) != 1 {
+				t.Fatalf("observed %d times, want exactly once", len(st.observed))
+			}
+			o := st.observed[0]
+			if o.StatusCode != tt.status || o.Header.Get("Content-Type") != "text/html" || len(o.Body) > 1024 {
+				t.Errorf("observed status %d, headers %v, %d body bytes", o.StatusCode, o.Header, len(o.Body))
+			}
+			if tt.status >= 500 || tt.status == 429 {
+				if o.RetryAfter != 30*time.Second {
+					t.Errorf("observed Retry-After %v, want 30s", o.RetryAfter)
+				}
+			}
+
+			// Stopped by that response: the stop wins over the body error.
+			stop := &fakeStopper{observe: func(Response) error { return errStopped }}
+			_, err = newFetcher(t, Options{MaxBytes: 1024, Stopper: stop}).Fetch(context.Background(), site, srv.URL+"/9/")
+			if !errors.As(err, &fe) || fe.Kind != KindStopped || len(stop.observed) != 1 {
+				t.Errorf("stopping response: err = %v, observed %d; want KindStopped, once", err, len(stop.observed))
+			}
+		})
+	}
+}
+
+// robots.txt: a 403 or 503 whose body cannot be read is still reported once.
+func TestRobotsReadFailureIsStillObserved(t *testing.T) {
+	for _, status := range []int{403, 503} {
+		srv := newCountingServer(t, abortAfter(status, http.Header{"Content-Type": {"text/plain"}}))
+		site := localSite(t, srv.URL)
+		st := &fakeStopper{}
+		_, err := newFetcher(t, Options{Stopper: st}).FetchRobots(context.Background(), site)
+		var fe *Error
+		if !errors.As(err, &fe) || fe.Kind != KindNetwork || len(st.observed) != 1 || st.observed[0].StatusCode != status {
+			t.Errorf("HTTP %d: err = %v, observed %d; want KindNetwork, observed once", status, err, len(st.observed))
+		}
+		stop := &fakeStopper{observe: func(Response) error { return errStopped }}
+		_, err = newFetcher(t, Options{Stopper: stop}).FetchRobots(context.Background(), site)
+		if !errors.As(err, &fe) || fe.Kind != KindStopped {
+			t.Errorf("HTTP %d stopping: err = %v, want KindStopped", status, err)
+		}
+	}
+}
+
+// A normal page is still reported once, with its full body.
+func TestSuccessIsObservedOnce(t *testing.T) {
+	srv := newCountingServer(t, htmlHandler(page))
+	st := &fakeStopper{}
+	r, err := newFetcher(t, Options{Stopper: st}).Fetch(context.Background(), localSite(t, srv.URL), srv.URL+"/9/")
+	if err != nil || r.Outcome != OK {
+		t.Fatalf("Fetch() = %v, %v", r, err)
+	}
+	if len(st.observed) != 1 || string(st.observed[0].Body) != page {
+		t.Errorf("observed %d responses, want once with the full body", len(st.observed))
 	}
 }

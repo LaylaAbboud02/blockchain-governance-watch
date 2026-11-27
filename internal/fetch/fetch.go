@@ -119,7 +119,9 @@ type Response struct {
 	URL        string
 	StatusCode int
 	Header     http.Header
-	Body       []byte // nil if the body is not available
+	// Body is nil when it was not read (Content-Length over the limit),
+	// and may be incomplete when it was too large or could not be read.
+	Body       []byte
 	RetryAfter time.Duration
 }
 
@@ -358,21 +360,27 @@ func (f *Fetcher) FetchWith(ctx context.Context, site sites.Site, rawURL string,
 	}
 	defer func() { _ = resp.Body.Close() }()
 
-	final, err := urlnorm.Normalize(resp.Request.URL.String())
-	if err != nil {
-		return nil, &Error{Kind: KindRefused, URL: requested, Err: fmt.Errorf("final URL: %w", err)}
+	final, finalErr := urlnorm.Normalize(resp.Request.URL.String())
+	observed := final
+	if finalErr != nil {
+		observed = requested
 	}
-
-	if resp.ContentLength > f.maxBytes {
-		return nil, &Error{Kind: KindTooLarge, URL: final,
-			Err: fmt.Errorf("%w: Content-Length %d exceeds %d bytes", ErrTooLarge, resp.ContentLength, f.maxBytes)}
+	var retryAfter time.Duration
+	if outcome, _ := classifyStatus(resp.StatusCode, resp.Header.Get("Content-Type")); outcome == Retryable {
+		retryAfter = parseRetryAfter(resp.Header.Get("Retry-After"), time.Now().UTC())
 	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, f.maxBytes+1))
-	if err != nil {
-		return nil, classifyTransportError(ctx, final, err)
+	body, bodyErr := f.readBody(ctx, resp, observed)
+	// Every response is reported to the stop rules exactly once, before any
+	// error about its URL or body: an oversized or unreadable 403, 429/5xx
+	// or challenge still stops the site (D-51). body may be incomplete then.
+	if err := f.observe(parent, site, ticket, observed, resp, body, retryAfter); err != nil {
+		return nil, err
 	}
-	if int64(len(body)) > f.maxBytes {
-		return nil, &Error{Kind: KindTooLarge, URL: final, Err: fmt.Errorf("%w: body exceeds %d bytes", ErrTooLarge, f.maxBytes)}
+	if finalErr != nil {
+		return nil, &Error{Kind: KindRefused, URL: requested, Err: fmt.Errorf("final URL: %w", finalErr)}
+	}
+	if bodyErr != nil {
+		return nil, bodyErr
 	}
 
 	r := &Result{
@@ -388,12 +396,26 @@ func (f *Fetcher) FetchWith(ctx context.Context, site sites.Site, rawURL string,
 	}
 	r.Outcome, r.Reason = classifyStatus(resp.StatusCode, r.ContentType)
 	if r.Outcome == Retryable {
-		r.RetryAfter = parseRetryAfter(resp.Header.Get("Retry-After"), r.FetchedAt)
-	}
-	if err := f.observe(parent, site, ticket, final, resp, body, r.RetryAfter); err != nil {
-		return nil, err
+		r.RetryAfter = retryAfter
 	}
 	return r, nil
+}
+
+// readBody reads a page body within MaxBytes. On an error it returns what
+// was read (at most MaxBytes), so the stop rules can still see it.
+func (f *Fetcher) readBody(ctx context.Context, resp *http.Response, url string) ([]byte, error) {
+	if resp.ContentLength > f.maxBytes {
+		return nil, &Error{Kind: KindTooLarge, URL: url,
+			Err: fmt.Errorf("%w: Content-Length %d exceeds %d bytes", ErrTooLarge, resp.ContentLength, f.maxBytes)}
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, f.maxBytes+1))
+	if int64(len(body)) > f.maxBytes {
+		return body[:f.maxBytes], &Error{Kind: KindTooLarge, URL: url, Err: fmt.Errorf("%w: body exceeds %d bytes", ErrTooLarge, f.maxBytes)}
+	}
+	if err != nil {
+		return body, classifyTransportError(ctx, url, err)
+	}
+	return body, nil
 }
 
 // MaxRobotsBytes is how much of a robots.txt file is read (RFC 9309 requires
@@ -430,17 +452,18 @@ func (f *Fetcher) FetchRobots(ctx context.Context, site sites.Site) (*RobotsResu
 		return nil, err
 	}
 	defer func() { _ = resp.Body.Close() }()
-	body, err := io.ReadAll(io.LimitReader(resp.Body, MaxRobotsBytes))
-	if err != nil {
-		return nil, classifyTransportError(ctx, requested, err)
-	}
+	body, readErr := io.ReadAll(io.LimitReader(resp.Body, MaxRobotsBytes))
 	r := &RobotsResult{URL: requested, StatusCode: resp.StatusCode, Body: body}
 	if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500 {
 		r.RetryAfter = parseRetryAfter(resp.Header.Get("Retry-After"), time.Now())
 	}
-	// A 401 or 403 here stops the site instead of allowing everything (D-53).
+	// Reported exactly once, even if the body could not be read: a 401 or
+	// 403 here stops the site instead of allowing everything (D-53).
 	if err := f.observe(parent, site, ticket, requested, resp, body, r.RetryAfter); err != nil {
 		return nil, err
+	}
+	if readErr != nil {
+		return nil, classifyTransportError(ctx, requested, readErr)
 	}
 	return r, nil
 }

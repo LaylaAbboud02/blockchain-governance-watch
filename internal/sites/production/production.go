@@ -1,5 +1,5 @@
-// Package production lists the real sites the crawler knows (D-26). It is
-// the only registry the services use; test servers are never added to it.
+// Package production lists the sites the services know (D-26). It is the
+// only registry the worker and crawlctl use; tests build their own.
 package production
 
 import (
@@ -7,8 +7,31 @@ import (
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/sites/bips"
 )
 
-// Registry returns the production site registry. Sites B and C are added
-// with their adapters.
+// Demo fixture site (D-38): the Compose "fixture-server" service serves the
+// saved, licensed BIP fixtures on the internal Docker network. It is the only
+// site with fetching enabled, and only for this exact origin.
+const (
+	DemoFixtureName   = "bips-fixtures"
+	DemoFixtureScheme = "http"
+	DemoFixtureHost   = "fixture-server:8080"
+)
+
+// DemoFixtureSite returns the local demo site. It uses the BIPs adapter, so
+// its pages are extracted exactly like bips.dev pages.
+func DemoFixtureSite() sites.Site {
+	return sites.Site{
+		Name:         DemoFixtureName,
+		Scheme:       DemoFixtureScheme,
+		Host:         DemoFixtureHost,
+		Method:       sites.FetchHTTP,
+		FetchEnabled: true,
+		Extract:      bips.Extract,
+	}
+}
+
+// Registry returns the production site registry: bips.dev (fetching
+// disabled until live crawling is authorized, D-27) and the local demo
+// fixture site. Sites B and C are added with their adapters.
 func Registry() (*sites.Registry, error) {
-	return sites.NewRegistry(bips.Site())
+	return sites.NewRegistry(bips.Site(), DemoFixtureSite())
 }

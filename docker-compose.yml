@@ -14,6 +14,21 @@ x-app-env: &app-env
   DATABASE_URL: *database-url
   REDIS_ADDR: redis:6379
 
+# Crawl settings for the worker and dispatcher (see .env.example).
+x-crawl-env: &crawl-env
+  LOG_LEVEL: ${LOG_LEVEL:-info}
+  DATABASE_URL: *database-url
+  REDIS_ADDR: redis:6379
+  FETCH_TIMEOUT: ${FETCH_TIMEOUT:-30s}
+  FETCH_MAX_BYTES: ${FETCH_MAX_BYTES:-5242880}
+  CRAWLER_CONTACT: ${CRAWLER_CONTACT:-}
+  WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-4}
+  CRAWL_MAX_RETRY: ${CRAWL_MAX_RETRY:-3}
+  RETRY_BASE_DELAY: ${RETRY_BASE_DELAY:-10s}
+  DISPATCH_INTERVAL: ${DISPATCH_INTERVAL:-2s}
+  DISPATCH_STALE_AFTER: ${DISPATCH_STALE_AFTER:-5m}
+  DISPATCH_BATCH: ${DISPATCH_BATCH:-100}
+
 # Services that use the database start only after migrations succeed (D-21).
 x-depends-on-stores: &depends-on-stores
   postgres:
@@ -105,7 +120,7 @@ services:
       context: .
       args:
         SERVICE: worker
-    environment: *app-env
+    environment: *crawl-env
     depends_on: *depends-on-stores
 
   dispatcher:

@@ -1,0 +1,234 @@
+// Package worker processes crawl tasks: it loads the crawl URL from
+// PostgreSQL, fetches it through the site's fetcher, extracts a document with
+// the site adapter and records the outcome (T3-1, T3-3, T3-4).
+//
+// Processing is at-least-once and idempotent: a duplicate or concurrent run
+// finds the row already done or failed and writes nothing (D-25). Outcomes
+// map to the queue like this (D-24, D-37):
+//
+//	success                   -> done; task completes
+//	permanent failure         -> failed (with the fetch if a response arrived); SkipRetry, task archived
+//	retryable, attempts left  -> last_error recorded; error returned, Asynq retries with backoff
+//	retryable, final attempt  -> failed (with the fetch if a response arrived); error returned, task archived
+//	database error            -> nothing marked; error returned, Asynq retries (never treated as permanent)
+package worker
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"time"
+
+	"github.com/hibiken/asynq"
+
+	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/document"
+	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/fetch"
+	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/queue"
+	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/sites"
+	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/store"
+)
+
+// Store is the part of *store.Store the worker uses.
+type Store interface {
+	GetCrawlURL(ctx context.Context, id int64) (store.CrawlURL, error)
+	CompleteCrawlURL(ctx context.Context, o store.Outcome) (store.Completion, error)
+	Fail(ctx context.Context, id int64, reason string) (bool, error)
+	RecordAttemptError(ctx context.Context, id int64, reason string) error
+}
+
+// Fetcher is the part of *fetch.Fetcher the worker uses.
+type Fetcher interface {
+	Fetch(ctx context.Context, site sites.Site, rawURL string) (*fetch.Result, error)
+}
+
+// Attempt describes the current run of a task in Asynq's terms: Asynq runs a
+// task at most MaxRetry+1 times, and the run with Retried == MaxRetry is the last.
+type Attempt struct {
+	Retried  int // retries before this run (asynq.GetRetryCount)
+	MaxRetry int // asynq.GetMaxRetry
+}
+
+// Number is the 1-based attempt number.
+func (a Attempt) Number() int { return a.Retried + 1 }
+
+// Max is the total number of attempts allowed.
+func (a Attempt) Max() int { return a.MaxRetry + 1 }
+
+// Last reports whether Asynq archives the task if this run returns an error.
+func (a Attempt) Last() bool { return a.Retried >= a.MaxRetry }
+
+// attemptFromContext reads Asynq's retry counters. Outside Asynq (no
+// counters) a run is treated as the last one, so nothing is retried forever.
+func attemptFromContext(ctx context.Context) Attempt {
+	retried, ok1 := asynq.GetRetryCount(ctx)
+	maxRetry, ok2 := asynq.GetMaxRetry(ctx)
+	if !ok1 || !ok2 {
+		return Attempt{}
+	}
+	return Attempt{Retried: retried, MaxRetry: maxRetry}
+}
+
+// Handler processes crawl tasks. It is safe for concurrent use.
+type Handler struct {
+	store    Store
+	registry *sites.Registry
+	fetcher  Fetcher
+	logger   *slog.Logger
+	attempt  func(context.Context) Attempt
+}
+
+// NewHandler returns a crawl task handler. registry must be the production
+// registry in the services; tests pass registries with local test sites.
+func NewHandler(st Store, registry *sites.Registry, fetcher Fetcher, logger *slog.Logger) *Handler {
+	return &Handler{store: st, registry: registry, fetcher: fetcher, logger: logger, attempt: attemptFromContext}
+}
+
+// ProcessTask implements asynq.Handler.
+func (h *Handler) ProcessTask(ctx context.Context, t *asynq.Task) error {
+	id, err := queue.ParseTask(t)
+	if err != nil {
+		h.logger.Error("discarding malformed crawl task", "error", err)
+		return fmt.Errorf("%v: %w", err, asynq.SkipRetry)
+	}
+	a := h.attempt(ctx)
+	log := h.logger.With("crawl_url_id", id, "attempt", a.Number(), "max_attempts", a.Max())
+
+	cu, err := h.store.GetCrawlURL(ctx, id)
+	if errors.Is(err, store.ErrNotFound) {
+		log.Warn("crawl URL no longer exists; nothing to do")
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("loading crawl URL %d: %w", id, err)
+	}
+	log = log.With("url", cu.URL, "site", cu.Site)
+	if cu.State == store.StateDone || cu.State == store.StateFailed {
+		log.Info("crawl URL already finished; duplicate task ignored", "state", cu.State)
+		return nil
+	}
+
+	site, ok := h.registry.Lookup(cu.Site)
+	if !ok {
+		return h.failWithoutFetch(ctx, log, cu.ID, fmt.Sprintf("unknown site %q", cu.Site))
+	}
+
+	start := time.Now()
+	res, err := h.fetcher.Fetch(ctx, site, cu.URL)
+	if err != nil {
+		var fe *fetch.Error
+		if !errors.As(err, &fe) {
+			return fmt.Errorf("fetching %s: %w", cu.URL, err)
+		}
+		if !fe.Retryable {
+			return h.failWithoutFetch(ctx, log, cu.ID, err.Error())
+		}
+		return h.retryOrGiveUp(ctx, log, cu.ID, a, nil, err.Error(), 0)
+	}
+	log = log.With("status", res.StatusCode, "final_url", res.FinalURL, "fetch_ms", time.Since(start).Milliseconds())
+
+	switch res.Outcome {
+	case fetch.OK:
+		doc, err := site.Extract(res.RequestedURL, res.Body)
+		if err != nil {
+			// The page was fetched but is not a valid document (T4-5).
+			return h.completeFailed(ctx, log, cu.ID, res, "invalid document: "+err.Error(), true)
+		}
+		return h.completeOK(ctx, log, cu.ID, res, doc)
+	case fetch.Permanent:
+		return h.completeFailed(ctx, log, cu.ID, res, res.Reason, true)
+	case fetch.Retryable:
+		return h.retryOrGiveUp(ctx, log, cu.ID, a, res, res.Reason, res.RetryAfter)
+	default:
+		return fmt.Errorf("unexpected fetch outcome %q", res.Outcome)
+	}
+}
+
+func toFetch(r *fetch.Result) store.Fetch {
+	return store.Fetch{
+		StatusCode:   r.StatusCode,
+		FetchedAt:    r.FetchedAt,
+		ContentType:  r.ContentType,
+		ETag:         r.ETag,
+		LastModified: r.LastModified,
+		Body:         r.Body,
+	}
+}
+
+func (h *Handler) completeOK(ctx context.Context, log *slog.Logger, id int64, res *fetch.Result, doc document.Document) error {
+	c, err := h.store.CompleteCrawlURL(ctx, store.Outcome{CrawlURLID: id, Fetch: toFetch(res), Document: &doc})
+	if err != nil {
+		return fmt.Errorf("storing crawl URL %d: %w", id, err)
+	}
+	if c.Result == store.ResultAlreadyTerminal {
+		log.Info("crawl URL finished by another run; nothing written")
+		return nil
+	}
+	log.Info("crawl URL done", "result", c.Result, "page_id", c.PageID, "version", c.Version)
+	return nil
+}
+
+// completeFailed stores the response as the failed fetch and marks the row
+// failed. permanent selects SkipRetry; otherwise this is the final attempt
+// and a plain error lets Asynq archive the exhausted task.
+func (h *Handler) completeFailed(ctx context.Context, log *slog.Logger, id int64, res *fetch.Result, reason string, permanent bool) error {
+	c, err := h.store.CompleteCrawlURL(ctx, store.Outcome{CrawlURLID: id, Fetch: toFetch(res), FailureReason: reason})
+	if err != nil {
+		return fmt.Errorf("storing failed crawl URL %d: %w", id, err)
+	}
+	if c.Result == store.ResultAlreadyTerminal {
+		log.Info("crawl URL finished by another run; nothing written")
+		return nil
+	}
+	log.Warn("crawl URL failed", "reason", reason, "permanent", permanent)
+	if permanent {
+		return fmt.Errorf("%s: %w", reason, asynq.SkipRetry)
+	}
+	return errors.New(reason)
+}
+
+// failWithoutFetch marks the row failed when no response was received, and
+// archives the task immediately.
+func (h *Handler) failWithoutFetch(ctx context.Context, log *slog.Logger, id int64, reason string) error {
+	changed, err := h.store.Fail(ctx, id, reason)
+	if err != nil {
+		return fmt.Errorf("failing crawl URL %d: %w", id, err)
+	}
+	if !changed {
+		log.Info("crawl URL finished by another run; nothing written")
+		return nil
+	}
+	log.Warn("crawl URL failed", "reason", reason, "permanent", true)
+	return fmt.Errorf("%s: %w", reason, asynq.SkipRetry)
+}
+
+// retryOrGiveUp handles a retryable failure. res is nil when no response arrived.
+func (h *Handler) retryOrGiveUp(ctx context.Context, log *slog.Logger, id int64, a Attempt, res *fetch.Result, reason string, retryAfter time.Duration) error {
+	if a.Last() {
+		final := fmt.Sprintf("gave up after %d attempts: %s", a.Number(), reason)
+		if res != nil {
+			return h.completeFailed(ctx, log, id, res, final, false)
+		}
+		changed, err := h.store.Fail(ctx, id, final)
+		if err != nil {
+			return fmt.Errorf("failing crawl URL %d: %w", id, err)
+		}
+		if !changed {
+			log.Info("crawl URL finished by another run; nothing written")
+			return nil
+		}
+		log.Warn("crawl URL failed", "reason", final, "permanent", false)
+		return errors.New(final)
+	}
+
+	if err := h.store.RecordAttemptError(ctx, id, reason); err != nil {
+		// The retry still happens; only the diagnostic is lost.
+		log.Error("recording attempt error", "error", err)
+	}
+	log.Info("crawl URL attempt failed; will retry", "reason", reason, "retry_after", retryAfter)
+	err := errors.New(reason)
+	if retryAfter > 0 {
+		return &queue.RetryAfterError{Err: err, After: retryAfter}
+	}
+	return err
+}

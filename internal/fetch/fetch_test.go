@@ -21,7 +21,10 @@ import (
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/sites"
 )
 
-const testUA = "BlockchainGovernanceWatch/0.1 (+https://github.com/LaylaAbboud02/blockchain-governance-watch; test@example.org)"
+const (
+	testContact = "test@example.org"
+	testUA      = "BlockchainGovernanceWatch/0.1 (+https://github.com/LaylaAbboud02/blockchain-governance-watch; test@example.org)"
+)
 
 const page = "<html><head><title>T</title></head><body><p>hello</p></body></html>"
 
@@ -50,8 +53,8 @@ func newFetcher(t *testing.T, opts Options) *Fetcher {
 	if opts.MaxBytes == 0 {
 		opts.MaxBytes = 1 << 20
 	}
-	if opts.UserAgent == "" {
-		opts.UserAgent = testUA
+	if opts.Contact == "" {
+		opts.Contact = testContact
 	}
 	f, err := New(opts)
 	if err != nil {
@@ -92,10 +95,9 @@ func TestUserAgent(t *testing.T) {
 
 func TestNewRejectsInvalidOptions(t *testing.T) {
 	for name, opts := range map[string]Options{
-		"no timeout":         {MaxBytes: 1, UserAgent: "x"},
-		"no max bytes":       {Timeout: time.Second, UserAgent: "x"},
-		"no user agent":      {Timeout: time.Second, MaxBytes: 1},
-		"negative redirects": {Timeout: time.Second, MaxBytes: 1, UserAgent: "x", MaxRedirects: -1},
+		"no timeout":         {MaxBytes: 1},
+		"no max bytes":       {Timeout: time.Second},
+		"negative redirects": {Timeout: time.Second, MaxBytes: 1, MaxRedirects: -1},
 	} {
 		if _, err := New(opts); err == nil {
 			t.Errorf("%s: New() error = nil", name)
@@ -528,4 +530,51 @@ func TestFetchConnectionRefused(t *testing.T) {
 
 	_, err = newFetcher(t, Options{}).Fetch(context.Background(), localSite(t, addr), addr+"/")
 	wantFetchError(t, err, KindNetwork, true)
+}
+
+// TestContactRequiredForRealSites: without CRAWLER_CONTACT the fetcher
+// contacts only local sites; any other site, robots.txt included, is refused
+// before a request is sent (D-33, D-50).
+func TestContactRequiredForRealSites(t *testing.T) {
+	var hits atomic.Int32
+	var gotUA atomic.Value
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		gotUA.Store(r.UserAgent())
+		htmlHandler(page)(w, r)
+	}))
+	defer srv.Close()
+	remote := localSite(t, srv.URL) // not marked Local: treated as a real site
+	noContact, err := New(Options{Timeout: 5 * time.Second, MaxBytes: 1 << 20})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_, err = noContact.Fetch(context.Background(), remote, srv.URL+"/9/")
+	wantFetchError(t, err, KindRefused, false)
+	if !errors.Is(err, sites.ErrContactRequired) {
+		t.Errorf("page: err = %v, want ErrContactRequired", err)
+	}
+	if _, err := noContact.FetchRobots(context.Background(), remote); !errors.Is(err, sites.ErrContactRequired) {
+		t.Errorf("robots.txt: err = %v, want ErrContactRequired", err)
+	}
+	if n := hits.Load(); n != 0 {
+		t.Fatalf("%d requests reached the server without a contact", n)
+	}
+
+	local := remote
+	local.Local = true
+	if _, err := noContact.Fetch(context.Background(), local, srv.URL+"/9/"); err != nil {
+		t.Errorf("local site without a contact: %v", err)
+	}
+	if ua := gotUA.Load(); ua != UserAgent("") {
+		t.Errorf("local site User-Agent = %v", ua)
+	}
+
+	if _, err := newFetcher(t, Options{}).Fetch(context.Background(), remote, srv.URL+"/9/"); err != nil {
+		t.Errorf("remote site with a contact: %v", err)
+	}
+	if ua := gotUA.Load(); ua != testUA {
+		t.Errorf("User-Agent = %v, want the contact in it", ua)
+	}
 }

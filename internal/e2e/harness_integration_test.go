@@ -279,7 +279,7 @@ func newPipeline(t *testing.T, opts options) *pipeline {
 	// robots.txt checker (with its own, ungated fetcher) as the page gate.
 	rdb := redis.NewClient(&redis.Options{Addr: p.redis.Addr, DB: p.redis.DB})
 	t.Cleanup(func() { _ = rdb.Close() })
-	fopts := fetch.Options{Timeout: 5 * time.Second, MaxBytes: 5 << 20, UserAgent: fetch.UserAgent("e2e@example.org"),
+	fopts := fetch.Options{Timeout: 5 * time.Second, MaxBytes: 5 << 20, Contact: "e2e@example.org",
 		Limiter: ratelimit.New(rdb, 10*time.Second)}
 	robotsFetcher, err := fetch.New(fopts)
 	if err != nil {

@@ -2,6 +2,7 @@ package sites
 
 import (
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/document"
@@ -128,5 +129,56 @@ func TestNewRegistryRejectsConflicts(t *testing.T) {
 	}
 	if _, err := NewRegistry(testSite("", "https", "a.example", false)); err == nil {
 		t.Error("invalid site accepted")
+	}
+}
+
+func TestLocalOnlyForLocalHosts(t *testing.T) {
+	for _, host := range []string{"fixture-server:8080", "127.0.0.1:54321", "[::1]:8080", "localhost:8080", "robots.test:8080", "app.localhost"} {
+		s := testSite("x", "http", host, true)
+		s.Local = true
+		if err := s.Validate(); err != nil {
+			t.Errorf("local site on %s: Validate() = %v", host, err)
+		}
+	}
+	for _, host := range []string{"bips.dev", "www.example.org", "10.0.0.1", "192.168.1.10:8080", "bips.dev.evil.com"} {
+		s := testSite("x", "https", host, true)
+		s.Local = true
+		if err := s.Validate(); err == nil {
+			t.Errorf("local site on public host %s accepted", host)
+		}
+	}
+}
+
+// TestRequireContact: the worker's startup check fails closed when a real
+// site can be fetched without a crawler contact (D-33, D-50).
+func TestRequireContact(t *testing.T) {
+	local := testSite("demo", "http", "fixture-server:8080", true)
+	local.Local = true
+	disabled := testSite("bips", "https", "bips.dev", false)
+	enabled := testSite("live", "https", "example.org", true)
+
+	safe, err := NewRegistry(disabled, local)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := safe.RequireContact(""); err != nil {
+		t.Errorf("disabled real site and a local site: %v, want nil", err)
+	}
+
+	live, err := NewRegistry(disabled, local, enabled)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, contact := range []string{"", "   "} {
+		err := live.RequireContact(contact)
+		if !errors.Is(err, ErrContactRequired) || !strings.Contains(err.Error(), "live (https://example.org)") {
+			t.Errorf("RequireContact(%q) = %v, want ErrContactRequired naming the site", contact, err)
+		}
+	}
+	if err := live.RequireContact("crawler@example.org"); err != nil {
+		t.Errorf("with a contact: %v", err)
+	}
+	if !enabled.NeedsContact() || local.NeedsContact() || disabled.NeedsContact() {
+		t.Error("NeedsContact: want true only for the enabled real site")
 	}
 }

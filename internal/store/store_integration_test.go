@@ -101,7 +101,7 @@ func TestCreateCrawlAndGetCrawlURL(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetCrawlURL() error = %v", err)
 	}
-	want := CrawlURL{ID: cuID, CrawlID: crawlID, Site: "bips", URL: "https://bips.dev/9/", State: StatePending}
+	want := CrawlURL{ID: cuID, CrawlID: crawlID, Site: "bips", Mode: ModeFull, URL: "https://bips.dev/9/", State: StatePending}
 	if cu != want {
 		t.Errorf("GetCrawlURL() = %+v, want %+v", cu, want)
 	}
@@ -887,5 +887,264 @@ func TestCompleteRejectsInvalidDiscoveryOutcomes(t *testing.T) {
 		if _, _, err := s.CreateCrawlWithURLs(ctx, "bips", []string{"https://bips.dev/1/"}, opts); err == nil {
 			t.Errorf("%s: accepted", name)
 		}
+	}
+}
+
+// --- Milestone 3, Checkpoint C: incremental crawls and HTTP 304 ---
+
+func fetchWith(body, etag, lastModified string, status int) Fetch {
+	f := testFetch(body)
+	f.StatusCode, f.ETag, f.LastModified = status, etag, lastModified
+	return f
+}
+
+func TestLatestRepresentation(t *testing.T) {
+	s, _ := newTestStore(t)
+	ctx := context.Background()
+	const page = "https://bips.dev/9/"
+
+	if _, ok, err := s.LatestRepresentation(ctx, page); ok || err != nil {
+		t.Fatalf("unknown page: ok %v, err %v", ok, err)
+	}
+
+	// Crawl 1: a successful fetch with validators and two links.
+	_, c1 := crawlWith(t, s, []string{page}, CrawlOptions{Mode: ModeFull, MaxPages: 1, MaxDepth: 0})
+	first, err := s.CompleteCrawlURL(ctx, Outcome{CrawlURLID: c1[0], Fetch: fetchWith("v1", `W/"v1"`, "Thu, 26 Nov 2026 05:46:21 GMT", 200),
+		Document: testDoc("v1"), Links: []Link{
+			{TargetURL: "https://bips.dev/34/", Text: "BIP 34", Internal: true, Follow: 1},
+			{TargetURL: "https://github.com/", Text: "GitHub"},
+		}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Later failed fetches of the same page are not representations.
+	_, c2 := crawlWith(t, s, []string{page}, SeedOnly(1))
+	if _, err := s.CompleteCrawlURL(ctx, Outcome{CrawlURLID: c2[0], Fetch: fetchWith("oops", `W/"bad"`, "", 200), FailureReason: "invalid document"}); err != nil {
+		t.Fatal(err)
+	}
+	_, c3 := crawlWith(t, s, []string{page}, SeedOnly(1))
+	if _, err := s.CompleteCrawlURL(ctx, Outcome{CrawlURLID: c3[0], Fetch: fetchWith("", `W/"gone"`, "", 404), FailureReason: "HTTP 404"}); err != nil {
+		t.Fatal(err)
+	}
+
+	r, ok, err := s.LatestRepresentation(ctx, page)
+	if err != nil || !ok || r.FetchID != first.FetchID || r.ETag != `W/"v1"` || r.LastModified != "Thu, 26 Nov 2026 05:46:21 GMT" || !r.HasVersion {
+		t.Fatalf("representation = %+v, %v, %v; want crawl 1's fetch", r, ok, err)
+	}
+	if len(r.Links) != 2 || r.Links[0] != (Link{TargetURL: "https://bips.dev/34/", Text: "BIP 34", Internal: true, Follow: 1}) {
+		t.Errorf("links = %+v", r.Links)
+	}
+
+	// Crawl 4 (an earlier run's page, a new run): the latest successful fetch wins,
+	// even without validators, and its link set replaces the old one.
+	_, c4 := crawlWith(t, s, []string{page}, SeedOnly(1))
+	latest, err := s.CompleteCrawlURL(ctx, Outcome{CrawlURLID: c4[0], Fetch: fetchWith("v2", "", "", 200),
+		Document: testDoc("v2"), Links: []Link{{TargetURL: "https://bips.dev/65/", Text: "BIP 65", Internal: true, Follow: 1}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, _, _ = s.LatestRepresentation(ctx, page)
+	if r.FetchID != latest.FetchID || r.ETag != "" || r.LastModified != "" {
+		t.Errorf("representation = %+v, want crawl 4's fetch with no validators", r)
+	}
+	if len(r.Links) != 1 || r.Links[0].TargetURL != "https://bips.dev/65/" {
+		t.Errorf("latest link set = %+v, want only BIP 65 (not every historical link)", r.Links)
+	}
+
+	// A page whose latest fetch saw no links has an empty link set.
+	_, c5 := crawlWith(t, s, []string{page}, SeedOnly(1))
+	if _, err := s.CompleteCrawlURL(ctx, Outcome{CrawlURLID: c5[0], Fetch: fetchWith("v3", "", "", 200), Document: testDoc("v3")}); err != nil {
+		t.Fatal(err)
+	}
+	if r, _, _ := s.LatestRepresentation(ctx, page); len(r.Links) != 0 {
+		t.Errorf("links = %+v, want none", r.Links)
+	}
+}
+
+func TestCompleteNotModified(t *testing.T) {
+	s, pool := newTestStore(t)
+	ctx := context.Background()
+	const page = "https://bips.dev/9/"
+	links := []Link{
+		{TargetURL: "https://bips.dev/34/", Text: "BIP 34", Internal: true, Follow: 1},
+		{TargetURL: "https://bips.dev/list/2/", Text: "next", Internal: true, Follow: 2},
+	}
+	_, c1 := crawlWith(t, s, []string{page}, SeedOnly(1))
+	first, err := s.CompleteCrawlURL(ctx, Outcome{CrawlURLID: c1[0], Fetch: fetchWith("v1", `"e1"`, "", 200), Document: testDoc("v1"), Links: links})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	crawl2, c2 := crawlWith(t, s, []string{page}, CrawlOptions{Mode: ModeIncremental, MaxPages: 10, MaxDepth: 1})
+	rep, _, _ := s.LatestRepresentation(ctx, page)
+	c, err := s.CompleteCrawlURL(ctx, Outcome{CrawlURLID: c2[0], Fetch: fetchWith("", `"e1"`, "", 304),
+		NotModified: &NotModified{RepresentationFetchID: rep.FetchID}, Links: rep.Links,
+		Children: []Child{{URL: "https://bips.dev/34/", Depth: 1}, {URL: "https://bips.dev/list/2/", Depth: 0}}})
+	if err != nil {
+		t.Fatalf("CompleteCrawlURL(304) = %v", err)
+	}
+	if c.Result != ResultNotModified || c.Version != 1 || c.ChildrenAdded != 2 || c.LinksStored != 2 {
+		t.Errorf("completion = %+v", c)
+	}
+	if cu, _ := s.GetCrawlURL(ctx, c2[0]); cu.State != StateDone || cu.Mode != ModeIncremental {
+		t.Errorf("row = %+v", cu)
+	}
+	if n := count(t, pool, `SELECT count(*) FROM document_versions`); n != 1 {
+		t.Errorf("versions = %d, want 1 (304 creates none)", n)
+	}
+	if n := count(t, pool, `SELECT count(*) FROM fetches WHERE id = $1 AND status_code = 304 AND body = '' AND etag = '"e1"'`, c.FetchID); n != 1 {
+		t.Errorf("304 fetch metadata not stored")
+	}
+	if n := count(t, pool, `SELECT count(*) FROM crawl_urls WHERE crawl_id = $1`, crawl2); n != 3 {
+		t.Errorf("crawl URLs = %d, want the seed and 2 children", n)
+	}
+	// The link set moves to the 304 fetch, so the next 304 finds it again.
+	if rep2, _, _ := s.LatestRepresentation(ctx, page); rep2.FetchID != c.FetchID || len(rep2.Links) != 2 || rep2.ETag != `"e1"` {
+		t.Errorf("representation after the 304 = %+v", rep2)
+	}
+	if n := count(t, pool, `SELECT count(*) FROM page_links WHERE first_seen_fetch_id = $1 AND last_seen_fetch_id = $2`, first.FetchID, c.FetchID); n != 2 {
+		t.Errorf("links not re-stamped with the 304 fetch")
+	}
+}
+
+func TestNotModifiedNeedsAValidRepresentation(t *testing.T) {
+	s, pool := newTestStore(t)
+	ctx := context.Background()
+	// A listing page: a representation without a version.
+	_, l1 := crawlWith(t, s, []string{"https://bips.dev/"}, SeedOnly(1))
+	listing, err := s.CompleteCrawlURL(ctx, Outcome{CrawlURLID: l1[0], Fetch: fetchWith("index", `"i1"`, "", 200), Listing: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A failed fetch of a document page.
+	_, d1 := crawlWith(t, s, []string{"https://bips.dev/9/"}, SeedOnly(1))
+	failed, err := s.CompleteCrawlURL(ctx, Outcome{CrawlURLID: d1[0], Fetch: fetchWith("x", `"d1"`, "", 200), FailureReason: "invalid document"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	tests := map[string]struct {
+		url string
+		nm  NotModified
+	}{
+		"document page without a version":    {"https://bips.dev/", NotModified{RepresentationFetchID: listing.FetchID}},
+		"failed fetch as the representation": {"https://bips.dev/9/", NotModified{RepresentationFetchID: failed.FetchID}},
+		"another page's fetch":               {"https://bips.dev/9/", NotModified{RepresentationFetchID: listing.FetchID, Listing: true}},
+		"unknown fetch":                      {"https://bips.dev/", NotModified{RepresentationFetchID: 9999, Listing: true}},
+	}
+	for name, tt := range tests {
+		_, ids := crawlWith(t, s, []string{tt.url}, SeedOnly(1))
+		fetchesBefore := count(t, pool, `SELECT count(*) FROM fetches`)
+		nm := tt.nm
+		_, err := s.CompleteCrawlURL(ctx, Outcome{CrawlURLID: ids[0], Fetch: fetchWith("", "", "", 304), NotModified: &nm})
+		if !errors.Is(err, ErrNoRepresentation) {
+			t.Errorf("%s: err = %v, want ErrNoRepresentation", name, err)
+		}
+		if cu, _ := s.GetCrawlURL(ctx, ids[0]); cu.State != StatePending {
+			t.Errorf("%s: row state = %s, want unchanged", name, cu.State)
+		}
+		if n := count(t, pool, `SELECT count(*) FROM fetches`); n != fetchesBefore {
+			t.Errorf("%s: a fetch was written", name)
+		}
+	}
+
+	// The listing page's own 304 is valid.
+	_, l2 := crawlWith(t, s, []string{"https://bips.dev/"}, SeedOnly(1))
+	if c, err := s.CompleteCrawlURL(ctx, Outcome{CrawlURLID: l2[0], Fetch: fetchWith("", `"i1"`, "", 304),
+		NotModified: &NotModified{RepresentationFetchID: listing.FetchID, Listing: true}}); err != nil || c.Result != ResultNotModified {
+		t.Errorf("listing 304 = %+v, %v", c, err)
+	}
+	// Outcome validation.
+	if _, err := s.CompleteCrawlURL(ctx, Outcome{CrawlURLID: l2[0], Fetch: testFetch("x"), Listing: true,
+		NotModified: &NotModified{RepresentationFetchID: listing.FetchID}}); err == nil {
+		t.Error("listing and not-modified together accepted")
+	}
+	if _, err := s.CompleteCrawlURL(ctx, Outcome{CrawlURLID: l2[0], Fetch: testFetch("x"), Document: testDoc("x"),
+		Links: []Link{{TargetURL: "https://bips.dev/1/", Follow: 7}}}); err == nil {
+		t.Error("invalid follow kind accepted")
+	}
+}
+
+// An incremental crawl loads representation A, then another crawl stores a
+// newer fetch B before the 304 is recorded. A's links and validators are
+// stale: the 304 is rejected (the worker then fetches unconditionally) and B
+// stays the latest representation (D-48).
+func TestNotModifiedAgainstASupersededRepresentation(t *testing.T) {
+	s, pool := newTestStore(t)
+	ctx := context.Background()
+	const page = "https://bips.dev/9/"
+	linksA := []Link{{TargetURL: "https://bips.dev/34/", Text: "BIP 34", Internal: true, Follow: 1}}
+	linksB := []Link{{TargetURL: "https://bips.dev/65/", Text: "BIP 65", Internal: true, Follow: 1}}
+	incremental := CrawlOptions{Mode: ModeIncremental, MaxPages: 10, MaxDepth: 1}
+	notModified := func(crawlURLID int64, rep Representation) error {
+		_, err := s.CompleteCrawlURL(ctx, Outcome{CrawlURLID: crawlURLID, Fetch: fetchWith("", rep.ETag, "", 304),
+			NotModified: &NotModified{RepresentationFetchID: rep.FetchID}, Links: rep.Links,
+			Children: []Child{{URL: rep.Links[0].TargetURL, Depth: 1}}})
+		return err
+	}
+
+	_, a := crawlWith(t, s, []string{page}, SeedOnly(1))
+	mustComplete(t, s, Outcome{CrawlURLID: a[0], Fetch: fetchWith("v1", `"a"`, "", 200), Document: testDoc("v1"), Links: linksA})
+	_, inc := crawlWith(t, s, []string{page}, incremental)
+	repA, _, _ := s.LatestRepresentation(ctx, page)
+	_, b := crawlWith(t, s, []string{page}, SeedOnly(1))
+	fetchB := mustComplete(t, s, Outcome{CrawlURLID: b[0], Fetch: fetchWith("v2", `"b"`, "", 200), Document: testDoc("v2"), Links: linksB}).FetchID
+
+	fetchesBefore := count(t, pool, `SELECT count(*) FROM fetches`)
+	if err := notModified(inc[0], repA); !errors.Is(err, ErrNoRepresentation) {
+		t.Fatalf("304 against superseded representation: err = %v, want ErrNoRepresentation", err)
+	}
+	if cu, _ := s.GetCrawlURL(ctx, inc[0]); cu.State != StatePending {
+		t.Errorf("row state = %s, want unchanged", cu.State)
+	}
+	if n := count(t, pool, `SELECT count(*) FROM fetches`); n != fetchesBefore {
+		t.Error("a fetch was written")
+	}
+	repB, _, _ := s.LatestRepresentation(ctx, page)
+	if repB.FetchID != fetchB || repB.ETag != `"b"` || len(repB.Links) != 1 || repB.Links[0].TargetURL != "https://bips.dev/65/" {
+		t.Errorf("latest representation = %+v, want B with its own links", repB)
+	}
+	// A 304 against the current representation is accepted.
+	if err := notModified(inc[0], repB); err != nil {
+		t.Fatalf("304 against the latest representation: %v", err)
+	}
+
+	// The newer fetch still in flight: its transaction holds the page row,
+	// so the 304 waits for it to commit and then sees it.
+	_, inc2 := crawlWith(t, s, []string{page}, incremental)
+	repC, _, _ := s.LatestRepresentation(ctx, page)
+	_, d := crawlWith(t, s, []string{page}, SeedOnly(1))
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	var pageID int64
+	if err := tx.QueryRow(ctx, `INSERT INTO pages (site, url) VALUES ('bips', $1)
+		ON CONFLICT (url) DO UPDATE SET last_crawled_at = now() RETURNING id`, page).Scan(&pageID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO fetches (crawl_url_id, page_id, status_code, fetched_at, body)
+		VALUES ($1, $2, 200, now(), 'v3')`, d[0], pageID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(ctx, `UPDATE crawl_urls SET state = 'done' WHERE id = $1`, d[0]); err != nil {
+		t.Fatal(err)
+	}
+	errc := make(chan error, 1)
+	go func() { errc <- notModified(inc2[0], repC) }()
+	deadline := time.Now().Add(5 * time.Second)
+	for count(t, pool, `SELECT count(*) FROM pg_stat_activity
+		WHERE datname = current_database() AND wait_event_type = 'Lock'`) == 0 {
+		if time.Now().After(deadline) {
+			t.Fatal("the 304 did not wait for the in-flight fetch's page lock")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-errc; !errors.Is(err, ErrNoRepresentation) {
+		t.Errorf("304 after a concurrent newer fetch: err = %v, want ErrNoRepresentation", err)
 	}
 }

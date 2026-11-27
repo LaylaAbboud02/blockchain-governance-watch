@@ -1,11 +1,13 @@
 // Command crawlctl submits crawl runs and shows their progress, until the
 // authenticated API's POST /crawls exists (D-28).
 //
-//	crawlctl submit [-max-pages N] [-max-depth N] URL [URL...]
+//	crawlctl submit [-mode full|incremental] [-max-pages N] [-max-depth N] URL [URL...]
 //	                               start one crawl run with these seed URLs (one site)
 //	crawlctl status CRAWL_ID       show a crawl run's status, limits and URL counts
 //
-// Without flags a crawl uses its site's limits (bips.dev: 250 pages, depth 1).
+// Without flags a crawl is a full crawl with its site's limits (bips.dev: 250
+// pages, depth 1). An incremental crawl sends If-None-Match/If-Modified-Since
+// from each page's latest successful fetch, and a 304 creates no new version.
 //
 // In Docker Compose (tools profile):
 //
@@ -34,9 +36,10 @@ import (
 )
 
 const usage = `usage:
-  crawlctl submit [-max-pages N] [-max-depth N] URL [URL...]
+  crawlctl submit [-mode full|incremental] [-max-pages N] [-max-depth N] URL [URL...]
                                  start one crawl run with these seed URLs (one site);
-                                 limits default to the site's (bips.dev: 250 pages, depth 1)
+                                 mode defaults to full; limits default to the site's
+                                 (bips.dev: 250 pages, depth 1)
   crawlctl status CRAWL_ID       show a crawl run's status, limits and URL counts
 `
 
@@ -62,6 +65,7 @@ func run(args []string, out io.Writer) error {
 	if args[0] == "submit" {
 		fs := flag.NewFlagSet("submit", flag.ContinueOnError)
 		fs.SetOutput(io.Discard)
+		fs.StringVar(&opts.Mode, "mode", store.ModeFull, "full, or incremental (conditional requests)")
 		fs.IntVar(&opts.MaxPages, "max-pages", submit.SiteDefault, "most crawl URLs in the run, seeds included")
 		fs.IntVar(&opts.MaxDepth, "max-depth", submit.SiteDefault, "deepest link level to follow; seeds are 0")
 		if err := fs.Parse(args[1:]); err != nil {
@@ -99,8 +103,8 @@ func run(args []string, out io.Writer) error {
 		if err != nil {
 			return err
 		}
-		_, err = fmt.Fprintf(out, "crawl %d started for site %s with %d seed URL(s), max %d pages, max depth %d\n",
-			crawlID, site.Name, len(ids), co.MaxPages, co.MaxDepth)
+		_, err = fmt.Fprintf(out, "crawl %d (%s) started for site %s with %d seed URL(s), max %d pages, max depth %d\n",
+			crawlID, co.Mode, site.Name, len(ids), co.MaxPages, co.MaxDepth)
 		return err
 	default: // status
 		crawlID, err := strconv.ParseInt(args[1], 10, 64)

@@ -84,6 +84,12 @@ Submit one crawl with the three pages. The demo site crawls only the URLs you gi
 docker compose run --rm crawlctl submit http://fixture-server:8080/3/ http://fixture-server:8080/9/ http://fixture-server:8080/173/
 ```
 
+Re-crawl the same pages incrementally: each page is requested with `If-None-Match` / `If-Modified-Since` from its latest successful fetch, and an HTTP 304 stores no new version (the fixture server sends no validators, so there the content hash decides):
+
+```bash
+docker compose run --rm crawlctl submit -mode incremental http://fixture-server:8080/3/ http://fixture-server:8080/9/ http://fixture-server:8080/173/
+```
+
 Check its progress (use the crawl ID printed above):
 
 ```bash

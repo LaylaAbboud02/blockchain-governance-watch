@@ -6,8 +6,8 @@
 //
 // Before the first request and before every redirect it also asks the
 // optional Gate (robots.txt, D-45) and Limiter (shared per-host rate limit,
-// D-47). It does not send conditional requests or retry; retries belong to
-// the worker and the queue.
+// D-47). It sends conditional requests when asked (FetchWith, D-48) but
+// never retries; retries belong to the worker and the queue.
 package fetch
 
 import (
@@ -167,7 +167,29 @@ const (
 	Retryable Outcome = "retryable"
 	// Permanent: retrying will not help (404, 410, 403, other 4xx, non-HTML, ...).
 	Permanent Outcome = "permanent"
+	// NotModified: HTTP 304. Meaningful only for a conditional request
+	// (Result.Conditional); the worker decides what to do otherwise (D-48).
+	NotModified Outcome = "not_modified"
 )
+
+// Conditional holds the validators of a previously stored representation,
+// sent as If-None-Match and If-Modified-Since (DED-3, D-48).
+type Conditional struct {
+	ETag         string
+	LastModified string
+}
+
+// IsSet reports whether there is at least one validator to send.
+func (c Conditional) IsSet() bool { return c.ETag != "" || c.LastModified != "" }
+
+// FetchOptions adjust one request.
+type FetchOptions struct {
+	// Conditional makes the request conditional when set.
+	Conditional Conditional
+	// NoCache asks intermediaries for a fresh response (Cache-Control and
+	// Pragma no-cache). Used to recover from an unexpected 304.
+	NoCache bool
+}
 
 // Result is a completed HTTP exchange: a response arrived and its body was
 // read within the limits. It is returned for every status code, so permanent
@@ -187,8 +209,10 @@ type Result struct {
 	Body         []byte
 
 	Outcome Outcome
-	// Reason explains a Retryable or Permanent outcome.
+	// Reason explains a Retryable, Permanent or NotModified outcome.
 	Reason string
+	// Conditional reports whether validators were sent with the request.
+	Conditional bool
 	// RetryAfter is the server's Retry-After delay, when it sent a valid one.
 	// Honoring it is the retry policy's job (Milestone 4; required before live crawling, D-36).
 	RetryAfter time.Duration
@@ -245,6 +269,13 @@ func IsRetryable(err error) bool {
 // HTTP exchange, or an *Error when the fetch was refused or failed before a
 // complete response was read.
 func (f *Fetcher) Fetch(ctx context.Context, site sites.Site, rawURL string) (*Result, error) {
+	return f.FetchWith(ctx, site, rawURL, FetchOptions{})
+}
+
+// FetchWith is Fetch with request options: conditional validators, or
+// no-cache for a recovery request. robots.txt and the rate limit apply as
+// for every request.
+func (f *Fetcher) FetchWith(ctx context.Context, site sites.Site, rawURL string, o FetchOptions) (*Result, error) {
 	requested, err := f.checkSite(site, rawURL)
 	if err != nil {
 		return nil, err
@@ -257,7 +288,18 @@ func (f *Fetcher) Fetch(ctx context.Context, site sites.Site, rawURL string) (*R
 
 	ctx, cancel := context.WithTimeout(ctx, f.timeout)
 	defer cancel()
-	resp, err := f.send(ctx, site, requested, true, "text/html,application/xhtml+xml")
+	extra := http.Header{}
+	if o.Conditional.ETag != "" {
+		extra.Set("If-None-Match", o.Conditional.ETag)
+	}
+	if o.Conditional.LastModified != "" {
+		extra.Set("If-Modified-Since", o.Conditional.LastModified)
+	}
+	if o.NoCache {
+		extra.Set("Cache-Control", "no-cache")
+		extra.Set("Pragma", "no-cache")
+	}
+	resp, err := f.send(ctx, site, requested, true, "text/html,application/xhtml+xml", extra)
 	if err != nil {
 		return nil, err
 	}
@@ -289,6 +331,7 @@ func (f *Fetcher) Fetch(ctx context.Context, site sites.Site, rawURL string) (*R
 		ETag:         resp.Header.Get("ETag"),
 		LastModified: resp.Header.Get("Last-Modified"),
 		Body:         body,
+		Conditional:  o.Conditional.IsSet(),
 	}
 	r.Outcome, r.Reason = classifyStatus(resp.StatusCode, r.ContentType)
 	if r.Outcome == Retryable {
@@ -324,7 +367,7 @@ func (f *Fetcher) FetchRobots(ctx context.Context, site sites.Site) (*RobotsResu
 
 	ctx, cancel := context.WithTimeout(ctx, f.timeout)
 	defer cancel()
-	resp, err := f.send(ctx, site, requested, false, "text/plain, */*;q=0.5")
+	resp, err := f.send(ctx, site, requested, false, "text/plain, */*;q=0.5", nil)
 	if err != nil {
 		return nil, err
 	}
@@ -371,12 +414,15 @@ func (f *Fetcher) policies(ctx context.Context, site sites.Site, target string, 
 
 // send performs a GET to an already checked URL. Every redirect target must
 // stay on the site and pass the same policies as the first request.
-func (f *Fetcher) send(ctx context.Context, site sites.Site, target string, gated bool, accept string) (*http.Response, error) {
+func (f *Fetcher) send(ctx context.Context, site sites.Site, target string, gated bool, accept string, extra http.Header) (*http.Response, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
 	if err != nil {
 		return nil, &Error{Kind: KindRefused, URL: target, Err: err}
 	}
 	f.setHeaders(req, accept)
+	for k, v := range extra {
+		req.Header[k] = v
+	}
 
 	// A per-call client shares the transport but checks redirects against this site.
 	client := &http.Client{
@@ -393,6 +439,9 @@ func (f *Fetcher) send(ctx context.Context, site sites.Site, target string, gate
 				return err
 			}
 			f.setHeaders(next, accept)
+			for k, v := range extra { // same site: keep validators and no-cache
+				next.Header[k] = v
+			}
 			return nil
 		},
 	}
@@ -439,6 +488,8 @@ func policyError(url string, err error) *Error {
 // classifyStatus maps a status code and content type to an outcome (POL-3 lists 429 and 503).
 func classifyStatus(status int, contentType string) (Outcome, string) {
 	switch status {
+	case http.StatusNotModified:
+		return NotModified, "HTTP 304"
 	case http.StatusOK:
 		if !isHTML(contentType) {
 			return Permanent, fmt.Sprintf("unsupported content type %q", contentType)

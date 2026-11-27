@@ -289,6 +289,7 @@ type CrawlURL struct {
 	ID        int64
 	CrawlID   int64
 	Site      string
+	Mode      string // the crawl run's mode: ModeFull or ModeIncremental
 	URL       string
 	Depth     int
 	State     string
@@ -299,10 +300,10 @@ type CrawlURL struct {
 func (s *Store) GetCrawlURL(ctx context.Context, id int64) (CrawlURL, error) {
 	var cu CrawlURL
 	err := s.pool.QueryRow(ctx, `
-		SELECT cu.id, cu.crawl_id, c.site, cu.url, cu.depth, cu.state, COALESCE(cu.last_error, '')
+		SELECT cu.id, cu.crawl_id, c.site, c.mode, cu.url, cu.depth, cu.state, COALESCE(cu.last_error, '')
 		FROM crawl_urls cu JOIN crawls c ON c.id = cu.crawl_id
 		WHERE cu.id = $1`, id,
-	).Scan(&cu.ID, &cu.CrawlID, &cu.Site, &cu.URL, &cu.Depth, &cu.State, &cu.LastError)
+	).Scan(&cu.ID, &cu.CrawlID, &cu.Site, &cu.Mode, &cu.URL, &cu.Depth, &cu.State, &cu.LastError)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return CrawlURL{}, fmt.Errorf("crawl URL %d: %w", id, ErrNotFound)
 	}
@@ -352,6 +353,9 @@ type Link struct {
 	TargetURL string // normalized
 	Text      string
 	Internal  bool
+	// Follow is the site adapter's decision when the link was found, as
+	// sites.FollowKind: 0 record only, 1 follow, 2 follow at the same depth.
+	Follow int
 }
 
 // Child is a discovered URL to add to the crawl run (D-42). URL must be
@@ -361,16 +365,35 @@ type Child struct {
 	Depth int
 }
 
+// NotModified describes an HTTP 304 to a conditional request (D-48).
+type NotModified struct {
+	// RepresentationFetchID is the fetch whose validators were sent: the
+	// page's latest successful fetch when the request was made.
+	RepresentationFetchID int64
+	// Listing is true for a listing page, which needs no document version.
+	Listing bool
+}
+
+// ErrNoRepresentation means a 304 cannot be accepted: the stored
+// representation it refers to is not a successful fetch of the page (or, for
+// a document page, the page has no version), or it is no longer the page's
+// latest one because another crawl stored a newer fetch in the meantime.
+// Nothing was written; the caller fetches the page again unconditionally
+// (D-48).
+var ErrNoRepresentation = errors.New("no valid, current stored representation for HTTP 304")
+
 // Outcome is the terminal result of processing a crawl URL. Exactly one of
-// Document, Listing and FailureReason must be set: a valid Document or a
-// listing page (links only, no document, D-44) completes the URL; a
-// FailureReason (for example HTTP 404 or a schema validation error) fails
-// it. Links and Children are only stored for successful outcomes.
+// Document, Listing, NotModified and FailureReason must be set: a valid
+// Document, a listing page (links only, no document, D-44) or a 304 to a
+// conditional request completes the URL; a FailureReason (for example HTTP
+// 404 or a schema validation error) fails it. Links and Children are only
+// stored for successful outcomes.
 type Outcome struct {
 	CrawlURLID    int64
 	Fetch         Fetch
 	Document      *document.Document
 	Listing       bool
+	NotModified   *NotModified
 	FailureReason string
 	Links         []Link
 	Children      []Child
@@ -393,6 +416,9 @@ const (
 	// ResultListing: a listing page was stored with its fetch and links,
 	// without a document version.
 	ResultListing Result = "listing"
+	// ResultNotModified: HTTP 304; the fetch metadata was stored, no version
+	// was created, and discovery used the page's latest link set.
+	ResultNotModified Result = "not_modified"
 )
 
 // Completion describes what CompleteCrawlURL wrote.
@@ -430,13 +456,13 @@ type Completion struct {
 // discovered URLs exist, so the dispatcher cannot finish it early.
 func (s *Store) CompleteCrawlURL(ctx context.Context, o Outcome) (Completion, error) {
 	kinds := 0
-	for _, set := range []bool{o.Document != nil, o.Listing, o.FailureReason != ""} {
+	for _, set := range []bool{o.Document != nil, o.Listing, o.NotModified != nil, o.FailureReason != ""} {
 		if set {
 			kinds++
 		}
 	}
 	if kinds != 1 {
-		return Completion{}, errors.New("outcome needs exactly one of Document, Listing and FailureReason")
+		return Completion{}, errors.New("outcome needs exactly one of Document, Listing, NotModified and FailureReason")
 	}
 	if o.FailureReason != "" && (len(o.Links) > 0 || len(o.Children) > 0) {
 		return Completion{}, errors.New("a failed outcome has no links or children")
@@ -444,6 +470,9 @@ func (s *Store) CompleteCrawlURL(ctx context.Context, o Outcome) (Completion, er
 	for _, l := range o.Links {
 		if l.TargetURL == "" {
 			return Completion{}, errors.New("link without a target URL")
+		}
+		if l.Follow < 0 || l.Follow > 2 {
+			return Completion{}, fmt.Errorf("link %q has invalid follow kind %d", l.TargetURL, l.Follow)
 		}
 	}
 	for _, ch := range o.Children {
@@ -495,6 +524,33 @@ func (s *Store) CompleteCrawlURL(ctx context.Context, o Outcome) (Completion, er
 			return fmt.Errorf("upserting page: %w", err)
 		}
 
+		if o.NotModified != nil {
+			// The 304 is only meaningful against a stored representation: a
+			// successful fetch of this page (and, for a document, a version)
+			// that is still the page's latest. If another crawl stored a newer
+			// fetch after this worker loaded the representation, its links and
+			// validators are stale and must not become the latest again.
+			// The page upsert above locks the page row until commit, so
+			// completions of the same page are serialized and this check sees
+			// every fetch committed before it.
+			var valid bool
+			if err := tx.QueryRow(ctx, `
+				SELECT EXISTS (
+					SELECT 1 FROM fetches f JOIN crawl_urls cu ON cu.id = f.crawl_url_id
+					WHERE f.id = $1 AND f.page_id = $2 AND f.status_code IN (200, 304) AND cu.state = 'done')
+				AND ($3 OR EXISTS (SELECT 1 FROM document_versions WHERE page_id = $2))
+				AND NOT EXISTS (
+					SELECT 1 FROM fetches f JOIN crawl_urls cu ON cu.id = f.crawl_url_id
+					WHERE f.page_id = $2 AND f.id > $1 AND f.status_code IN (200, 304) AND cu.state = 'done')`,
+				o.NotModified.RepresentationFetchID, c.PageID, o.NotModified.Listing,
+			).Scan(&valid); err != nil {
+				return fmt.Errorf("checking the stored representation: %w", err)
+			}
+			if !valid {
+				return ErrNoRepresentation
+			}
+		}
+
 		f := o.Fetch
 		if err := tx.QueryRow(ctx, `
 			INSERT INTO fetches (crawl_url_id, page_id, status_code, fetched_at, content_type, etag, last_modified, body)
@@ -515,8 +571,11 @@ func (s *Store) CompleteCrawlURL(ctx context.Context, o Outcome) (Completion, er
 			c.Result = ResultFailed
 			return setTerminalState(ctx, tx, o.CrawlURLID, StateFailed, o.FailureReason)
 		}
-		if o.Listing {
+		if o.Listing || o.NotModified != nil {
 			c.Result = ResultListing
+			if o.NotModified != nil {
+				c.Result = ResultNotModified
+			}
 			if err := discover(ctx, tx, &c, crawlID, o); err != nil {
 				return err
 			}
@@ -555,6 +614,58 @@ func (s *Store) CompleteCrawlURL(ctx context.Context, o Outcome) (Completion, er
 	return c, nil
 }
 
+// Representation is a page's latest successful fetch: the one an incremental
+// crawl validates against (D-48).
+type Representation struct {
+	FetchID      int64
+	ETag         string
+	LastModified string
+	// HasVersion reports whether the page has a document version.
+	HasVersion bool
+	// Links is the page's latest link set: the links that fetch saw.
+	Links []Link
+}
+
+// LatestRepresentation returns the latest successful fetch of a page, from
+// any crawl run: the newest fetch with status 200 or 304 whose crawl URL is
+// done. Only this fetch's validators are usable: an older fetch's would
+// validate an older representation. ok is false if the page has none.
+func (s *Store) LatestRepresentation(ctx context.Context, pageURL string) (Representation, bool, error) {
+	var r Representation
+	var pageID int64
+	err := s.pool.QueryRow(ctx, `
+		SELECT f.id, p.id, COALESCE(f.etag, ''), COALESCE(f.last_modified, ''),
+		       EXISTS (SELECT 1 FROM document_versions dv WHERE dv.page_id = p.id)
+		FROM pages p
+		JOIN fetches f ON f.page_id = p.id
+		JOIN crawl_urls cu ON cu.id = f.crawl_url_id
+		WHERE p.url = $1 AND f.status_code IN (200, 304) AND cu.state = 'done'
+		ORDER BY f.id DESC LIMIT 1`, pageURL,
+	).Scan(&r.FetchID, &pageID, &r.ETag, &r.LastModified, &r.HasVersion)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Representation{}, false, nil
+	}
+	if err != nil {
+		return Representation{}, false, fmt.Errorf("loading the latest representation of %q: %w", pageURL, err)
+	}
+	rows, err := s.pool.Query(ctx, `
+		SELECT target_url, link_text, internal, follow FROM page_links
+		WHERE source_page_id = $1 AND last_seen_fetch_id = $2
+		ORDER BY id`, pageID, r.FetchID)
+	if err != nil {
+		return Representation{}, false, fmt.Errorf("loading the links of %q: %w", pageURL, err)
+	}
+	r.Links, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (Link, error) {
+		var l Link
+		err := row.Scan(&l.TargetURL, &l.Text, &l.Internal, &l.Follow)
+		return l, err
+	})
+	if err != nil {
+		return Representation{}, false, fmt.Errorf("loading the links of %q: %w", pageURL, err)
+	}
+	return r, true, nil
+}
+
 // discover stores the page's links and adds its discovered URLs to the crawl
 // run, inside CompleteCrawlURL's transaction.
 func discover(ctx context.Context, tx pgx.Tx, c *Completion, crawlID int64, o Outcome) error {
@@ -568,11 +679,11 @@ func discover(ctx context.Context, tx pgx.Tx, c *Completion, crawlID int64, o Ou
 			seen[l] = true
 			// Re-crawls only move last_seen_fetch_id: a repeated job never adds rows.
 			batch.Queue(`
-				INSERT INTO page_links (source_page_id, target_url, link_text, internal, first_seen_fetch_id, last_seen_fetch_id)
-				VALUES ($1, $2, $3, $4, $5, $5)
+				INSERT INTO page_links (source_page_id, target_url, link_text, internal, follow, first_seen_fetch_id, last_seen_fetch_id)
+				VALUES ($1, $2, $3, $4, $5, $6, $6)
 				ON CONFLICT (source_page_id, target_url, link_text)
-				DO UPDATE SET last_seen_fetch_id = EXCLUDED.last_seen_fetch_id, internal = EXCLUDED.internal`,
-				c.PageID, l.TargetURL, l.Text, l.Internal, c.FetchID)
+				DO UPDATE SET last_seen_fetch_id = EXCLUDED.last_seen_fetch_id, internal = EXCLUDED.internal, follow = EXCLUDED.follow`,
+				c.PageID, l.TargetURL, l.Text, l.Internal, l.Follow, c.FetchID)
 		}
 		if err := tx.SendBatch(ctx, batch).Close(); err != nil {
 			return fmt.Errorf("storing links: %w", err)

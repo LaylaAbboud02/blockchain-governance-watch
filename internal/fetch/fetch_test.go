@@ -185,7 +185,7 @@ func TestFetchStatusClassification(t *testing.T) {
 		{200, "application/json", Permanent},
 		{200, "", Permanent},
 		{204, "text/html", Permanent},
-		{304, "text/html", Permanent},
+		{304, "text/html", NotModified},
 		{400, "text/html", Permanent},
 		{401, "text/html", Permanent},
 		{403, "text/html", Permanent},

@@ -7,6 +7,8 @@
 // map to the queue like this (D-24, D-37):
 //
 //	success                   -> done (document or listing page, links, discovered URLs); task completes
+//	304 to a conditional req. -> done, unchanged: fetch metadata, no version, discovery from the latest link set
+//	unusable 304              -> one unconditional no-cache request; a second 304 fails the URL
 //	permanent failure         -> failed (with the fetch if a response arrived); SkipRetry, task archived
 //	                             (includes an explicit robots.txt Disallow: no request is sent)
 //	retryable, attempts left  -> last_error recorded; error returned, Asynq retries with backoff
@@ -34,6 +36,7 @@ import (
 // Store is the part of *store.Store the worker uses.
 type Store interface {
 	GetCrawlURL(ctx context.Context, id int64) (store.CrawlURL, error)
+	LatestRepresentation(ctx context.Context, pageURL string) (store.Representation, bool, error)
 	CompleteCrawlURL(ctx context.Context, o store.Outcome) (store.Completion, error)
 	Fail(ctx context.Context, id int64, reason string) (bool, error)
 	RecordAttemptError(ctx context.Context, id int64, reason string) error
@@ -41,7 +44,7 @@ type Store interface {
 
 // Fetcher is the part of *fetch.Fetcher the worker uses.
 type Fetcher interface {
-	Fetch(ctx context.Context, site sites.Site, rawURL string) (*fetch.Result, error)
+	FetchWith(ctx context.Context, site sites.Site, rawURL string, o fetch.FetchOptions) (*fetch.Result, error)
 }
 
 // Attempt describes the current run of a task in Asynq's terms: Asynq runs a
@@ -115,8 +118,34 @@ func (h *Handler) ProcessTask(ctx context.Context, t *asynq.Task) error {
 		return h.failWithoutFetch(ctx, log, cu.ID, fmt.Sprintf("unknown site %q", cu.Site))
 	}
 
+	// Incremental crawls validate against the page's latest successful fetch
+	// from any crawl run, if it has validators and is a usable
+	// representation (a document page needs a version) (D-48).
+	var rep *store.Representation
+	listing := site.IsListing != nil && site.IsListing(cu.URL)
+	if cu.Mode == store.ModeIncremental {
+		r, ok, err := h.store.LatestRepresentation(ctx, cu.URL)
+		if err != nil {
+			return fmt.Errorf("loading the stored representation of %s: %w", cu.URL, err)
+		}
+		if ok && (listing || r.HasVersion) && (r.ETag != "" || r.LastModified != "") {
+			rep = &r
+		}
+	}
+	opts := fetch.FetchOptions{}
+	if rep != nil {
+		opts.Conditional = fetch.Conditional{ETag: rep.ETag, LastModified: rep.LastModified}
+	}
+	return h.fetchAndRecord(ctx, log, site, cu, a, listing, rep, opts, false)
+}
+
+// fetchAndRecord fetches the page (robots.txt and the rate limit apply to
+// every request, recovery requests included) and records the outcome.
+// recovering is true for the unconditional request after an unusable 304.
+func (h *Handler) fetchAndRecord(ctx context.Context, log *slog.Logger, site sites.Site, cu store.CrawlURL, a Attempt,
+	listing bool, rep *store.Representation, opts fetch.FetchOptions, recovering bool) error {
 	start := time.Now()
-	res, err := h.fetcher.Fetch(ctx, site, cu.URL)
+	res, err := h.fetcher.FetchWith(ctx, site, cu.URL, opts)
 	if err != nil {
 		var fe *fetch.Error
 		if !errors.As(err, &fe) {
@@ -130,11 +159,11 @@ func (h *Handler) ProcessTask(ctx context.Context, t *asynq.Task) error {
 		// nothing was sent, and the retry waits at least fe.RetryAfter (D-45).
 		return h.retryOrGiveUp(ctx, log, cu.ID, a, nil, err.Error(), fe.RetryAfter)
 	}
-	log = log.With("status", res.StatusCode, "final_url", res.FinalURL, "fetch_ms", time.Since(start).Milliseconds())
+	log = log.With("status", res.StatusCode, "final_url", res.FinalURL, "fetch_ms", time.Since(start).Milliseconds(),
+		"conditional", res.Conditional)
 
 	switch res.Outcome {
 	case fetch.OK:
-		listing := site.IsListing != nil && site.IsListing(res.RequestedURL)
 		found, children, err := discoverLinks(site, cu, res)
 		if err != nil {
 			return h.completeFailed(ctx, log, cu.ID, res, "invalid page: "+err.Error(), true)
@@ -152,6 +181,22 @@ func (h *Handler) ProcessTask(ctx context.Context, t *asynq.Task) error {
 			out.Document = &doc
 		}
 		return h.completeOK(ctx, log, out)
+	case fetch.NotModified:
+		if res.Conditional && rep != nil {
+			err := h.completeNotModified(ctx, log, site, cu, listing, rep, res)
+			if !errors.Is(err, store.ErrNoRepresentation) {
+				return err
+			}
+		}
+		// A 304 with nothing usable to compare against: an unconditional
+		// request, or a representation that is no longer valid. Never mark
+		// it done; fetch once more, unconditionally and bypassing caches.
+		if recovering {
+			return h.completeFailed(ctx, log, cu.ID, res,
+				"HTTP 304 without a usable stored version, even after an unconditional request", true)
+		}
+		log.Warn("unexpected HTTP 304; fetching again unconditionally")
+		return h.fetchAndRecord(ctx, log, site, cu, a, listing, nil, fetch.FetchOptions{NoCache: true}, true)
 	case fetch.Permanent:
 		return h.completeFailed(ctx, log, cu.ID, res, res.Reason, true)
 	case fetch.Retryable:
@@ -159,6 +204,43 @@ func (h *Handler) ProcessTask(ctx context.Context, t *asynq.Task) error {
 	default:
 		return fmt.Errorf("unexpected fetch outcome %q", res.Outcome)
 	}
+}
+
+// completeNotModified records a 304 to a conditional request: the fetch
+// metadata, no new version, and discovery from the page's latest link set
+// (D-48). It returns store.ErrNoRepresentation if that representation is no
+// longer valid; nothing is written then.
+func (h *Handler) completeNotModified(ctx context.Context, log *slog.Logger, site sites.Site, cu store.CrawlURL,
+	listing bool, rep *store.Representation, res *fetch.Result) error {
+	f := toFetch(res)
+	// A 304 may omit validators; it confirms the ones that were sent.
+	if f.ETag == "" {
+		f.ETag = rep.ETag
+	}
+	if f.LastModified == "" {
+		f.LastModified = rep.LastModified
+	}
+	c, err := h.store.CompleteCrawlURL(ctx, store.Outcome{
+		CrawlURLID:  cu.ID,
+		Fetch:       f,
+		NotModified: &store.NotModified{RepresentationFetchID: rep.FetchID, Listing: listing},
+		Links:       rep.Links,
+		Children:    children(site, cu, rep.Links),
+	})
+	if errors.Is(err, store.ErrNoRepresentation) {
+		return err
+	}
+	if err != nil {
+		return fmt.Errorf("storing crawl URL %d: %w", cu.ID, err)
+	}
+	if c.Result == store.ResultAlreadyTerminal {
+		log.Info("crawl URL finished by another run; nothing written")
+		return nil
+	}
+	log.Info("crawl URL done", "result", c.Result, "page_id", c.PageID, "version", c.Version,
+		"links", c.LinksStored, "children_added", c.ChildrenAdded,
+		"children_too_deep", c.ChildrenTooDeep, "children_over_limit", c.ChildrenOverLimit)
+	return nil
 }
 
 func toFetch(r *fetch.Result) store.Fetch {
@@ -186,23 +268,33 @@ func discoverLinks(site sites.Site, cu store.CrawlURL, res *fetch.Result) ([]sto
 		return nil, nil, err
 	}
 	out := make([]store.Link, 0, len(found))
-	var children []store.Child
 	for _, l := range found {
-		out = append(out, store.Link{TargetURL: l.URL, Text: l.Text, Internal: l.Internal})
-		if l.Follow == sites.RecordOnly || !l.Internal {
+		out = append(out, store.Link{TargetURL: l.URL, Text: l.Text, Internal: l.Internal, Follow: int(l.Follow)})
+	}
+	return out, children(site, cu, out), nil
+}
+
+// children returns the crawl URLs to add for a page's links: followed
+// internal links on the site's own origin, one level deeper, or at the same
+// depth for pagination. Used for fetched pages and for 304s alike.
+func children(site sites.Site, cu store.CrawlURL, links []store.Link) []store.Child {
+	var out []store.Child
+	for _, l := range links {
+		follow := sites.FollowKind(l.Follow)
+		if follow == sites.RecordOnly || !l.Internal {
 			continue
 		}
-		norm, err := site.CheckURL(l.URL)
+		norm, err := site.CheckURL(l.TargetURL)
 		if err != nil {
 			continue // not on the site's origin: recorded, never crawled
 		}
 		depth := cu.Depth + 1
-		if l.Follow == sites.FollowSameDepth {
+		if follow == sites.FollowSameDepth {
 			depth = cu.Depth
 		}
-		children = append(children, store.Child{URL: norm, Depth: depth})
+		out = append(out, store.Child{URL: norm, Depth: depth})
 	}
-	return out, children, nil
+	return out
 }
 
 func (h *Handler) completeOK(ctx context.Context, log *slog.Logger, o store.Outcome) error {

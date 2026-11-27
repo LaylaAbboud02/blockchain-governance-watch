@@ -41,6 +41,9 @@ func Site() sites.Site {
 		Method:       sites.FetchHTTP,
 		FetchEnabled: false,
 		Extract:      Extract,
+		IsListing:    IsListing,
+		Links:        Links,
+		Limits:       sites.Limits{MaxPages: DefaultMaxPages, MaxDepth: DefaultMaxDepth},
 	}
 }
 

@@ -23,6 +23,40 @@ const FetchHTTP FetchMethod = "http"
 // normalized URL the page was requested with.
 type Extractor func(pageURL string, body []byte) (document.Document, error)
 
+// FollowKind says whether a discovered link is crawled (D-42).
+type FollowKind int
+
+const (
+	// RecordOnly links are stored but not crawled (external links, pages
+	// the site adapter does not crawl).
+	RecordOnly FollowKind = iota
+	// Follow links are crawled one level deeper than the page they are on.
+	Follow
+	// FollowSameDepth links are crawled at the same depth, for pagination,
+	// so following "next page" links does not use up the depth limit.
+	FollowSameDepth
+)
+
+// Link is a link found on a page, as decided by the site adapter.
+type Link struct {
+	URL      string // normalized, and in the site's canonical form when internal
+	Text     string
+	Internal bool // same scheme and host as the page
+	Follow   FollowKind
+}
+
+// LinkExtractor returns the links of a page and decides which to follow.
+// pageURL is the normalized requested URL; baseURL is the URL the page was
+// served from after redirects, which relative links resolve against.
+type LinkExtractor func(pageURL, baseURL string, body []byte) ([]Link, error)
+
+// Limits bound a crawl run (T2-9, T2-10): the most crawl URLs it may hold,
+// seeds included, and the deepest level it follows links to (seeds are 0).
+type Limits struct {
+	MaxPages int
+	MaxDepth int
+}
+
 // Errors returned by Site.CheckURL and Site.CheckFetch.
 var (
 	ErrURLNotAllowed = errors.New("URL does not belong to the site")
@@ -47,6 +81,15 @@ type Site struct {
 	FetchEnabled bool
 	// Extract turns a fetched page into a document.
 	Extract Extractor
+	// IsListing reports pages that only lead to other pages, such as an
+	// index or a pagination page. They are stored with their raw response
+	// and links but no document version (D-44). nil means no listing pages.
+	IsListing func(pageURL string) bool
+	// Links extracts a page's links. nil means links are neither stored nor followed.
+	Links LinkExtractor
+	// Limits apply when a submission gives none. Zero values fall back to
+	// the submission defaults.
+	Limits Limits
 }
 
 // Validate checks that the site definition is complete and consistent.
@@ -70,6 +113,12 @@ func (s Site) Validate() error {
 	}
 	if s.Extract == nil {
 		errs = append(errs, errors.New("extractor is missing"))
+	}
+	if s.IsListing != nil && s.Links == nil {
+		errs = append(errs, errors.New("listing pages need a link extractor"))
+	}
+	if s.Limits.MaxPages < 0 || s.Limits.MaxDepth < 0 {
+		errs = append(errs, fmt.Errorf("negative limits %+v", s.Limits))
 	}
 	if err := errors.Join(errs...); err != nil {
 		return fmt.Errorf("site %q: %w", s.Name, err)

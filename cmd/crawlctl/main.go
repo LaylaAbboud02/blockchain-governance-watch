@@ -4,6 +4,10 @@
 //	crawlctl submit [-mode full|incremental] [-max-pages N] [-max-depth N] URL [URL...]
 //	                               start one crawl run with these seed URLs (one site)
 //	crawlctl status CRAWL_ID       show a crawl run's status, limits and URL counts
+//	crawlctl stop-site -reason TEXT SITE
+//	                               stop every request to a site, from every worker (D-51)
+//	crawlctl resume-site -note TEXT SITE
+//	                               resume a stopped site (D-53); only a person does this
 //
 // Without flags a crawl is a full crawl with its site's limits (bips.dev: 250
 // pages, depth 1). An incremental crawl sends If-None-Match/If-Modified-Since
@@ -20,6 +24,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"os/signal"
 	"slices"
@@ -28,9 +33,12 @@ import (
 	"syscall"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/redis/go-redis/v9"
 
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/config"
+	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/queue"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/sites/production"
+	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/sitestop"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/store"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/submit"
 )
@@ -40,7 +48,14 @@ const usage = `usage:
                                  start one crawl run with these seed URLs (one site);
                                  mode defaults to full; limits default to the site's
                                  (bips.dev: 250 pages, depth 1)
-  crawlctl status CRAWL_ID       show a crawl run's status, limits and URL counts
+  crawlctl status CRAWL_ID       show a crawl run's status, limits and URL counts,
+                                 and its site's stop if it has one
+  crawlctl stop-site -reason TEXT SITE
+                                 stop every request to SITE (for example bips) from every
+                                 worker; its crawl URLs wait until it is resumed
+  crawlctl resume-site -note TEXT SITE
+                                 resume a stopped site after the cause is understood;
+                                 robots.txt is fetched again before any page
 `
 
 // errUsage reports invalid arguments; main prints the usage text.
@@ -57,12 +72,29 @@ func main() {
 }
 
 func run(args []string, out io.Writer) error {
-	if len(args) < 2 || (args[0] != "submit" && args[0] != "status") ||
-		(args[0] == "status" && len(args) != 2) {
+	if len(args) < 2 {
 		return errUsage
 	}
 	opts := submit.Defaults()
-	if args[0] == "submit" {
+	var text string // stop-site reason or resume-site note
+	switch args[0] {
+	case "status":
+		if len(args) != 2 {
+			return errUsage
+		}
+	case "stop-site", "resume-site":
+		name := map[string]string{"stop-site": "reason", "resume-site": "note"}[args[0]]
+		fs := flag.NewFlagSet(args[0], flag.ContinueOnError)
+		fs.SetOutput(io.Discard)
+		fs.StringVar(&text, name, "", "why (required)")
+		if err := fs.Parse(args[1:]); err != nil {
+			return fmt.Errorf("%w: %v", errUsage, err)
+		}
+		if fs.NArg() != 1 || strings.TrimSpace(text) == "" {
+			return fmt.Errorf("%w: %s needs -%s and one site name", errUsage, args[0], name)
+		}
+		args = append(args[:1], fs.Args()...)
+	case "submit":
 		fs := flag.NewFlagSet("submit", flag.ContinueOnError)
 		fs.SetOutput(io.Discard)
 		fs.StringVar(&opts.Mode, "mode", store.ModeFull, "full, or incremental (conditional requests)")
@@ -75,6 +107,8 @@ func run(args []string, out io.Writer) error {
 			return errUsage
 		}
 		args = append(args[:1], fs.Args()...)
+	default:
+		return errUsage
 	}
 	cfg, err := config.Load(os.Getenv)
 	if err != nil {
@@ -94,6 +128,8 @@ func run(args []string, out io.Writer) error {
 	st := store.New(pool)
 
 	switch args[0] {
+	case "stop-site", "resume-site":
+		return siteCommand(ctx, args[0], args[1], text, cfg.RedisAddr, st, out)
 	case "submit":
 		registry, err := production.Registry()
 		if err != nil {
@@ -126,7 +162,71 @@ func run(args []string, out io.Writer) error {
 		for _, s := range states {
 			fmt.Fprintf(&b, "  %-8s %d\n", s, sum.States[s])
 		}
+		stop, stopped, err := st.ActiveSiteStop(ctx, sum.Site)
+		if err != nil {
+			return err
+		}
+		if stopped {
+			writeStop(&b, stop)
+			if sum.States[store.StatePending] > 0 {
+				b.WriteString("  pending URLs wait until the site is resumed (crawlctl resume-site)\n")
+			}
+		}
 		_, err = io.WriteString(out, b.String())
 		return err
 	}
+}
+
+func writeStop(b *strings.Builder, s store.SiteStop) {
+	fmt.Fprintf(b, "  SITE STOPPED since %s (%s): %s\n", s.StoppedAt.UTC().Format("2006-01-02T15:04:05Z"), s.Kind, s.Reason)
+	if s.URL != "" {
+		fmt.Fprintf(b, "    triggered by %s (HTTP %d)\n", s.URL, s.StatusCode)
+	}
+	keys := make([]string, 0, len(s.Evidence))
+	for k := range s.Evidence {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+	for _, k := range keys {
+		fmt.Fprintf(b, "    %s: %s\n", k, s.Evidence[k])
+	}
+}
+
+// siteCommand stops or resumes a site by name.
+func siteCommand(ctx context.Context, cmd, name, text, redisAddr string, st *store.Store, out io.Writer) error {
+	registry, err := production.Registry()
+	if err != nil {
+		return err
+	}
+	site, ok := registry.Lookup(name)
+	if !ok {
+		return fmt.Errorf("unknown site %q", name)
+	}
+	if redisAddr == "" {
+		return errors.New("REDIS_ADDR is required")
+	}
+	rdb := redis.NewClient(&redis.Options{Addr: redisAddr, DB: queue.RedisDB})
+	defer func() { _ = rdb.Close() }()
+	stops := sitestop.New(st, rdb, slog.New(slog.NewTextHandler(io.Discard, nil)))
+
+	var b strings.Builder
+	if cmd == "stop-site" {
+		stop, created, err := stops.Stop(ctx, site.Name, text)
+		if err != nil {
+			return err
+		}
+		if !created {
+			b.WriteString("site was already stopped; its existing stop is kept:\n")
+		} else {
+			fmt.Fprintf(&b, "site %s stopped\n", site.Name)
+		}
+		writeStop(&b, stop)
+	} else {
+		if err := stops.Resume(ctx, site, text); err != nil {
+			return err
+		}
+		fmt.Fprintf(&b, "site %s resumed; its waiting crawl URLs are queued again by the dispatcher\n", site.Name)
+	}
+	_, err = io.WriteString(out, b.String())
+	return err
 }

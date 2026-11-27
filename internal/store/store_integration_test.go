@@ -14,6 +14,7 @@ import (
 	"database/sql"
 	"errors"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -445,3 +446,203 @@ func TestSchemaConstraintsRejectInvalidRows(t *testing.T) {
 	}
 }
 
+func TestCreateCrawlWithURLsIsAtomic(t *testing.T) {
+	s, pool := newTestStore(t)
+	ctx := context.Background()
+
+	urls := []string{"https://bips.dev/3/", "https://bips.dev/9/", "https://bips.dev/173/"}
+	crawlID, ids, err := s.CreateCrawlWithURLs(ctx, "bips", urls)
+	if err != nil {
+		t.Fatalf("CreateCrawlWithURLs() error = %v", err)
+	}
+	if len(ids) != 3 {
+		t.Fatalf("ids = %v", ids)
+	}
+	for i, id := range ids {
+		cu, err := s.GetCrawlURL(ctx, id)
+		if err != nil || cu.URL != urls[i] || cu.CrawlID != crawlID || cu.State != StatePending {
+			t.Errorf("crawl URL %d = %+v, %v", id, cu, err)
+		}
+	}
+
+	// A duplicate is rejected before anything is written.
+	if _, _, err := s.CreateCrawlWithURLs(ctx, "bips", []string{"https://bips.dev/3/", "https://bips.dev/3/"}); err == nil {
+		t.Error("duplicate URLs accepted")
+	}
+	if _, _, err := s.CreateCrawlWithURLs(ctx, "bips", nil); err == nil {
+		t.Error("empty URL list accepted")
+	}
+	// A failing insert rolls back the crawl and every URL already inserted.
+	if _, _, err := s.CreateCrawlWithURLs(ctx, "bips", []string{"https://bips.dev/1/", ""}); err == nil {
+		t.Error("empty URL accepted by the schema")
+	}
+	if n := count(t, pool, `SELECT count(*) FROM crawls`); n != 1 {
+		t.Errorf("crawls = %d, want 1 (failed submissions leave nothing behind)", n)
+	}
+	if n := count(t, pool, `SELECT count(*) FROM crawl_urls`); n != 3 {
+		t.Errorf("crawl_urls = %d, want 3", n)
+	}
+}
+
+func TestClaimPending(t *testing.T) {
+	s, pool := newTestStore(t)
+	ctx := context.Background()
+	_, ids, _ := s.CreateCrawlWithURLs(ctx, "bips", []string{"https://bips.dev/1/", "https://bips.dev/2/", "https://bips.dev/3/"})
+	_, doneID, _ := s.CreateCrawl(ctx, "bips", "https://bips.dev/4/")
+	if _, err := s.CompleteCrawlURL(ctx, Outcome{CrawlURLID: doneID, Fetch: testFetch("a"), Document: testDoc("a")}); err != nil {
+		t.Fatal(err)
+	}
+
+	first, err := s.ClaimPending(ctx, 2)
+	if err != nil {
+		t.Fatalf("ClaimPending() error = %v", err)
+	}
+	if len(first) != 2 || first[0] != ids[0] || first[1] != ids[1] {
+		t.Errorf("first claim = %v, want %v", first, ids[:2])
+	}
+	rest, _ := s.ClaimPending(ctx, 10)
+	if len(rest) != 1 || rest[0] != ids[2] {
+		t.Errorf("second claim = %v, want [%d] (done rows are never claimed)", rest, ids[2])
+	}
+	if again, _ := s.ClaimPending(ctx, 10); len(again) != 0 {
+		t.Errorf("third claim = %v, want none", again)
+	}
+	if n := count(t, pool, `SELECT count(*) FROM crawl_urls WHERE state = 'queued' AND enqueued_at IS NOT NULL`); n != 3 {
+		t.Errorf("queued rows with enqueued_at = %d, want 3", n)
+	}
+	if cu, _ := s.GetCrawlURL(ctx, doneID); cu.State != StateDone {
+		t.Errorf("done row state = %s", cu.State)
+	}
+}
+
+func TestConcurrentClaimsAreDisjoint(t *testing.T) {
+	s, _ := newTestStore(t)
+	ctx := context.Background()
+	urls := make([]string, 200)
+	for i := range urls {
+		urls[i] = "https://bips.dev/" + strconv.Itoa(i+1) + "/"
+	}
+	if _, _, err := s.CreateCrawlWithURLs(ctx, "bips", urls); err != nil {
+		t.Fatal(err)
+	}
+
+	var mu sync.Mutex
+	claimed := map[int64]int{}
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for {
+				ids, err := s.ClaimPending(ctx, 7)
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				if len(ids) == 0 {
+					return
+				}
+				mu.Lock()
+				for _, id := range ids {
+					claimed[id]++
+				}
+				mu.Unlock()
+			}
+		}()
+	}
+	wg.Wait()
+	if len(claimed) != 200 {
+		t.Errorf("claimed %d distinct rows, want 200", len(claimed))
+	}
+	for id, n := range claimed {
+		if n != 1 {
+			t.Errorf("row %d claimed %d times", id, n)
+		}
+	}
+}
+
+func TestStaleQueuedRefreshAndFailQueued(t *testing.T) {
+	s, pool := newTestStore(t)
+	ctx := context.Background()
+	_, ids, _ := s.CreateCrawlWithURLs(ctx, "bips", []string{"https://bips.dev/1/", "https://bips.dev/2/", "https://bips.dev/3/"})
+	if _, err := s.ClaimPending(ctx, 10); err != nil {
+		t.Fatal(err)
+	}
+	if stale, _ := s.StaleQueued(ctx, time.Minute, 10); len(stale) != 0 {
+		t.Errorf("fresh rows reported stale: %v", stale)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE crawl_urls SET enqueued_at = now() - interval '10 minutes'`); err != nil {
+		t.Fatal(err)
+	}
+	stale, err := s.StaleQueued(ctx, time.Minute, 2)
+	if err != nil || len(stale) != 2 {
+		t.Fatalf("StaleQueued() = %v, %v; want 2 rows (limit)", stale, err)
+	}
+
+	if ok, err := s.RefreshQueued(ctx, ids[0]); !ok || err != nil {
+		t.Errorf("RefreshQueued() = %v, %v", ok, err)
+	}
+	if ok, err := s.FailQueued(ctx, ids[1], "task archived"); !ok || err != nil {
+		t.Errorf("FailQueued() = %v, %v", ok, err)
+	}
+	if stale, _ := s.StaleQueued(ctx, time.Minute, 10); len(stale) != 1 || stale[0] != ids[2] {
+		t.Errorf("after refresh and fail, stale = %v, want [%d]", stale, ids[2])
+	}
+
+	// Neither touches a row that is no longer queued: done never regresses.
+	if _, err := s.CompleteCrawlURL(ctx, Outcome{CrawlURLID: ids[2], Fetch: testFetch("a"), Document: testDoc("a")}); err != nil {
+		t.Fatal(err)
+	}
+	if ok, _ := s.RefreshQueued(ctx, ids[2]); ok {
+		t.Error("RefreshQueued() changed a done row")
+	}
+	if ok, _ := s.FailQueued(ctx, ids[2], "late archive"); ok {
+		t.Error("FailQueued() changed a done row")
+	}
+	if ok, _ := s.FailQueued(ctx, ids[1], "again"); ok {
+		t.Error("FailQueued() changed a failed row")
+	}
+	if cu, _ := s.GetCrawlURL(ctx, ids[2]); cu.State != StateDone || cu.LastError != "" {
+		t.Errorf("done row = %+v", cu)
+	}
+	if cu, _ := s.GetCrawlURL(ctx, ids[1]); cu.State != StateFailed || cu.LastError != "task archived" {
+		t.Errorf("failed row = %+v", cu)
+	}
+}
+
+func TestFinishCrawlsAndSummary(t *testing.T) {
+	s, _ := newTestStore(t)
+	ctx := context.Background()
+	crawlID, ids, _ := s.CreateCrawlWithURLs(ctx, "bips", []string{"https://bips.dev/1/", "https://bips.dev/2/"})
+
+	if n, err := s.FinishCrawls(ctx); err != nil || n != 0 {
+		t.Errorf("FinishCrawls() with pending rows = %d, %v", n, err)
+	}
+	if _, err := s.CompleteCrawlURL(ctx, Outcome{CrawlURLID: ids[0], Fetch: testFetch("a"), Document: testDoc("a")}); err != nil {
+		t.Fatal(err)
+	}
+	if n, _ := s.FinishCrawls(ctx); n != 0 {
+		t.Errorf("FinishCrawls() with one pending row = %d", n)
+	}
+	sum, err := s.GetCrawlSummary(ctx, crawlID)
+	if err != nil || sum.Status != "running" || sum.Site != "bips" || sum.States[StateDone] != 1 || sum.States[StatePending] != 1 {
+		t.Errorf("summary = %+v, %v", sum, err)
+	}
+
+	if _, err := s.Fail(ctx, ids[1], "HTTP 404"); err != nil {
+		t.Fatal(err)
+	}
+	if n, _ := s.FinishCrawls(ctx); n != 1 {
+		t.Errorf("FinishCrawls() = %d, want 1", n)
+	}
+	if n, _ := s.FinishCrawls(ctx); n != 0 {
+		t.Errorf("second FinishCrawls() = %d, want 0", n)
+	}
+	sum, _ = s.GetCrawlSummary(ctx, crawlID)
+	if sum.Status != "finished" || sum.States[StateDone] != 1 || sum.States[StateFailed] != 1 {
+		t.Errorf("summary = %+v", sum)
+	}
+	if _, err := s.GetCrawlSummary(ctx, 9999); !errors.Is(err, ErrNotFound) {
+		t.Errorf("GetCrawlSummary(missing) error = %v, want ErrNotFound", err)
+	}
+}

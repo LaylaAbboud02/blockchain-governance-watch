@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -22,6 +23,7 @@ import (
 //
 //	pending -> queued -> done | failed
 //	pending -> done | failed            (a worker may finish a row before it is marked queued)
+//	queued  -> queued                   (the dispatcher refreshes or re-enqueues a stale row)
 //
 // done and failed are terminal: nothing in the crawler moves a row out of
 // them. Admin retry of failed rows arrives with the dead-letter queue in
@@ -49,20 +51,178 @@ func New(pool *pgxpool.Pool) *Store {
 // CreateCrawl starts a crawl run for site with one seed URL and returns the
 // IDs of the crawl and of its crawl URL. url must already be normalized.
 func (s *Store) CreateCrawl(ctx context.Context, site, url string) (crawlID, crawlURLID int64, err error) {
+	crawlID, ids, err := s.CreateCrawlWithURLs(ctx, site, []string{url})
+	if err != nil {
+		return 0, 0, err
+	}
+	return crawlID, ids[0], nil
+}
+
+// CreateCrawlWithURLs starts a crawl run for site with one or more seed URLs
+// and returns the crawl ID and the crawl URL IDs in input order. The crawl and
+// all its URLs are inserted in one transaction, so the dispatcher can never
+// see (or finish) a partially submitted crawl. URLs must already be
+// normalized, belong to site, and be distinct.
+func (s *Store) CreateCrawlWithURLs(ctx context.Context, site string, urls []string) (crawlID int64, ids []int64, err error) {
+	if len(urls) == 0 {
+		return 0, nil, errors.New("a crawl needs at least one URL")
+	}
+	seen := make(map[string]bool, len(urls))
+	for _, u := range urls {
+		if seen[u] {
+			return 0, nil, fmt.Errorf("duplicate URL %q", u)
+		}
+		seen[u] = true
+	}
+
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		if err := tx.QueryRow(ctx,
 			`INSERT INTO crawls (site) VALUES ($1) RETURNING id`, site,
 		).Scan(&crawlID); err != nil {
 			return fmt.Errorf("inserting crawl: %w", err)
 		}
-		if err := tx.QueryRow(ctx,
-			`INSERT INTO crawl_urls (crawl_id, url) VALUES ($1, $2) RETURNING id`, crawlID, url,
-		).Scan(&crawlURLID); err != nil {
-			return fmt.Errorf("inserting crawl URL: %w", err)
+		ids = make([]int64, len(urls))
+		for i, u := range urls {
+			if err := tx.QueryRow(ctx,
+				`INSERT INTO crawl_urls (crawl_id, url) VALUES ($1, $2) RETURNING id`, crawlID, u,
+			).Scan(&ids[i]); err != nil {
+				return fmt.Errorf("inserting crawl URL %q: %w", u, err)
+			}
 		}
 		return nil
 	})
-	return crawlID, crawlURLID, err
+	if err != nil {
+		return 0, nil, err
+	}
+	return crawlID, ids, nil
+}
+
+// ClaimPending moves up to limit pending crawl URLs to queued and returns
+// their IDs in ascending order (D-24). The claim is a single statement with
+// FOR UPDATE SKIP LOCKED, so concurrent dispatchers never claim the same row
+// and a batch never exceeds limit.
+// The caller enqueues a task for each claimed row after this returns.
+func (s *Store) ClaimPending(ctx context.Context, limit int) ([]int64, error) {
+	// The MATERIALIZED CTE runs the locking SELECT exactly once; a plain
+	// "id IN (SELECT ... LIMIT n)" may be re-evaluated and claim more than n rows.
+	rows, err := s.pool.Query(ctx, `
+		WITH claimed AS MATERIALIZED (
+			SELECT id FROM crawl_urls WHERE state = 'pending'
+			ORDER BY id LIMIT $1
+			FOR UPDATE SKIP LOCKED)
+		UPDATE crawl_urls cu SET state = 'queued', enqueued_at = now(), updated_at = now()
+		FROM claimed WHERE cu.id = claimed.id
+		RETURNING cu.id`, limit)
+	if err != nil {
+		return nil, fmt.Errorf("claiming pending crawl URLs: %w", err)
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[int64])
+	if err != nil {
+		return nil, fmt.Errorf("claiming pending crawl URLs: %w", err)
+	}
+	slices.Sort(ids)
+	return ids, nil
+}
+
+// StaleQueued returns up to limit crawl URLs that have been queued for longer
+// than olderThan, oldest first. Their tasks are checked in the queue by the
+// dispatcher's reconciliation.
+func (s *Store) StaleQueued(ctx context.Context, olderThan time.Duration, limit int) ([]int64, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT id FROM crawl_urls
+		WHERE state = 'queued' AND enqueued_at < now() - ($1 * interval '1 millisecond')
+		ORDER BY enqueued_at, id LIMIT $2`, olderThan.Milliseconds(), limit)
+	if err != nil {
+		return nil, fmt.Errorf("listing stale queued crawl URLs: %w", err)
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[int64])
+	if err != nil {
+		return nil, fmt.Errorf("listing stale queued crawl URLs: %w", err)
+	}
+	return ids, nil
+}
+
+// RefreshQueued resets enqueued_at of a queued crawl URL whose task exists or
+// was just re-enqueued. It returns false, changing nothing, if the row is no
+// longer queued (for example a worker completed it meanwhile).
+func (s *Store) RefreshQueued(ctx context.Context, id int64) (bool, error) {
+	tag, err := s.pool.Exec(ctx, `
+		UPDATE crawl_urls SET enqueued_at = now(), updated_at = now()
+		WHERE id = $1 AND state = 'queued'`, id)
+	if err != nil {
+		return false, fmt.Errorf("refreshing crawl URL %d: %w", id, err)
+	}
+	return tag.RowsAffected() == 1, nil
+}
+
+// FailQueued marks a queued crawl URL failed without storing a fetch, for a
+// task the queue archived (D-24). It returns false, changing nothing, unless
+// the row is still queued.
+func (s *Store) FailQueued(ctx context.Context, id int64, reason string) (bool, error) {
+	tag, err := s.pool.Exec(ctx, `
+		UPDATE crawl_urls SET state = 'failed', last_error = $2, updated_at = now()
+		WHERE id = $1 AND state = 'queued'`, id, reason)
+	if err != nil {
+		return false, fmt.Errorf("failing queued crawl URL %d: %w", id, err)
+	}
+	return tag.RowsAffected() == 1, nil
+}
+
+// FinishCrawls marks running crawls finished once none of their URLs is
+// pending or queued, and returns how many it marked. Because a crawl and its
+// seed URLs are created in one transaction, a crawl is never finished before
+// all its URLs exist.
+func (s *Store) FinishCrawls(ctx context.Context) (int64, error) {
+	tag, err := s.pool.Exec(ctx, `
+		UPDATE crawls c SET status = 'finished'
+		WHERE c.status = 'running' AND NOT EXISTS (
+			SELECT 1 FROM crawl_urls cu
+			WHERE cu.crawl_id = c.id AND cu.state IN ('pending', 'queued'))`)
+	if err != nil {
+		return 0, fmt.Errorf("finishing crawls: %w", err)
+	}
+	return tag.RowsAffected(), nil
+}
+
+// CrawlSummary is a crawl run's status and how many of its URLs are in each state.
+type CrawlSummary struct {
+	ID        int64
+	Site      string
+	Status    string
+	CreatedAt time.Time
+	States    map[string]int
+}
+
+// GetCrawlSummary returns the summary of a crawl run, or ErrNotFound.
+func (s *Store) GetCrawlSummary(ctx context.Context, crawlID int64) (CrawlSummary, error) {
+	sum := CrawlSummary{ID: crawlID, States: map[string]int{}}
+	err := s.pool.QueryRow(ctx,
+		`SELECT site, status, created_at FROM crawls WHERE id = $1`, crawlID,
+	).Scan(&sum.Site, &sum.Status, &sum.CreatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return CrawlSummary{}, fmt.Errorf("crawl %d: %w", crawlID, ErrNotFound)
+	}
+	if err != nil {
+		return CrawlSummary{}, fmt.Errorf("loading crawl %d: %w", crawlID, err)
+	}
+	rows, err := s.pool.Query(ctx,
+		`SELECT state, count(*) FROM crawl_urls WHERE crawl_id = $1 GROUP BY state`, crawlID)
+	if err != nil {
+		return CrawlSummary{}, fmt.Errorf("counting crawl %d URLs: %w", crawlID, err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var state string
+		var n int
+		if err := rows.Scan(&state, &n); err != nil {
+			return CrawlSummary{}, fmt.Errorf("counting crawl %d URLs: %w", crawlID, err)
+		}
+		sum.States[state] = n
+	}
+	if err := rows.Err(); err != nil {
+		return CrawlSummary{}, fmt.Errorf("counting crawl %d URLs: %w", crawlID, err)
+	}
+	return sum, nil
 }
 
 // AddCrawlURL adds url to a crawl run unless the run has already seen it

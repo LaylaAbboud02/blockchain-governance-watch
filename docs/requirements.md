@@ -57,8 +57,8 @@ Every requirement starts as **NOT STARTED**. Update the status only when the acc
 | COMP-1 | Honor each site's `robots.txt`. | See POL-1; documented per site in the report. Per-site record: [compliance.md](compliance.md) (Site A reviewed; B and C pending). | IN PROGRESS |
 | COMP-2 | Honor each site's terms of service; if the terms forbid crawling, pick another site. | ToS reviewed and recorded for each site before its adapter is built. Site A reviewed 2026-11-26 in [compliance.md](compliance.md); B and C pending. | IN PROGRESS |
 | COMP-3 | Use a descriptive `User-Agent` with a contact address. | All requests (HTTP and headless) send the configured UA; contact address comes from configuration, not hardcoded. HTTP: done, and since Milestone 3 Checkpoint D a real site is never fetched without `CRAWLER_CONTACT` (D-50). Headless requests come with Site B. | IN PROGRESS |
-| COMP-4 | Do not crawl behind logins, paywalls or CAPTCHAs. | Crawl boundaries exclude such pages. | NOT STARTED |
-| COMP-5 | Do not try to bypass bot detection. | No evasion techniques (UA spoofing, fingerprint evasion, CAPTCHA solving). | IN PROGRESS |
+| COMP-4 | Do not crawl behind logins, paywalls or CAPTCHAs. | Crawl boundaries exclude such pages. Since Milestone 3 Checkpoint E1 a 401, 407 or 511, a CAPTCHA or a bot challenge stops the whole site until a person resumes it (D-51). Paywall detection and Sites B and C are still to come. | IN PROGRESS |
+| COMP-5 | Do not try to bypass bot detection. | No evasion techniques (UA spoofing, fingerprint evasion, CAPTCHA solving). Since Milestone 3 Checkpoint E1 a detected challenge stops the site instead of being retried (D-51). | IN PROGRESS |
 
 ## 3. Task 1 — Environment setup (PDF p.2) — *Environment and CI, 10 pts*
 
@@ -98,7 +98,7 @@ Every requirement starts as **NOT STARTED**. Update the status only when the acc
 |---|---|---|---|
 | POL-1 | Check **every** URL against the site's `robots.txt` before fetching. | Disallowed URLs are never fetched; covered by unit tests (T1-8). | DONE |
 | POL-2 | **Rate-limit per domain (host name), shared by all workers.** With 8 workers and 1 req/s, the site gets at most 1 req/s in total. A per-worker delay does not satisfy this; use a shared store (e.g. Redis token bucket). | Measured request rate to a host stays at the limit regardless of worker count (demonstrable against the local test server). | DONE |
-| POL-3 | On **429, 503 or connection errors**, retry with **exponential backoff and jitter**. | Retries observed with growing, jittered delays. | IN PROGRESS |
+| POL-3 | On **429, 503 or connection errors**, retry with **exponential backoff and jitter**. | Retries observed with growing, jittered delays. Since Milestone 3 Checkpoint E1, 2 consecutive 429/5xx responses stop the site instead (D-51); isolated ones and connection errors are still retried. | IN PROGRESS |
 | POL-4 | Honor `Retry-After`. | Next attempt is not earlier than `Retry-After`. **Must be handled, together with 429, before any live crawling (D-36).** | IN PROGRESS |
 
 ### 2.3 Deduplication and re-crawls

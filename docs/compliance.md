@@ -11,8 +11,9 @@ Live fetching stays disabled in code (`FetchEnabled: false`, D-32) until **all**
 1. robots.txt is fetched and enforced for every URL (POL-1). **Implemented in Milestone 3, Checkpoint B** (D-45, D-46).
 2. The per-domain rate limit is shared by all workers through Redis (POL-2). **Implemented in Milestone 3, Checkpoint B** (D-47).
 3. `CRAWLER_CONTACT` is set; the crawler refuses live fetching without it (D-33). **Enforced in code in Milestone 3, Checkpoint D** (D-50): the fetcher refuses any non-local site without a contact before sending a request, and the worker refuses to start while a real site is enabled without one.
-4. HTTP 429 and `Retry-After` are handled: no attempt before the server's delay, and backoff on repeated throttling (D-36). **In place since Milestone 2** (D-39: exponential backoff with jitter, never sooner than `Retry-After`; a delay over 6 h fails the URL explicitly; covered by end-to-end tests). The failure demo is Milestone 4.
-5. The site's section below is complete, and the user has explicitly authorized live crawling of that site.
+4. HTTP 429 and `Retry-After` are handled: no attempt before the server's delay, and backoff on repeated throttling (D-36). **In place since Milestone 2** (D-39: exponential backoff with jitter, never sooner than `Retry-After`; covered by end-to-end tests). The failure demo is Milestone 4.
+5. The crawler stops a site by itself on a 403, a bot challenge, an authentication or legal block, a `Retry-After` over 6 h, or 2 consecutive 429/5xx responses, and only a person resumes it (D-51 to D-53). **Implemented in Milestone 3, Checkpoint E1.**
+6. The site's section below is complete, and the user has explicitly authorized live crawling of that site.
 
 ---
 
@@ -130,12 +131,19 @@ Run through this list, in order, on the day of the crawl. Stop at the first "no"
 - **HTTP 429**, or repeated 5xx responses, more than once in a row.
 - A robots.txt change that disallows our crawler, or any other compliance concern (a terms page, a complaint or a request from the site owner to the contact address).
 
+The crawler **stops the site by itself** on the first three (and on 401, 407, 451, 511 and a `Retry-After` over 6 h; D-51). It logs `site stopped` at WARN, and `crawlctl status <crawl ID>` shows `SITE STOPPED` with the reason, the URL and the response headers kept as evidence. "HTML that is not a BIP page" is not detected automatically unless it carries a challenge marker: such a page fails as an invalid document, so watch for `invalid document` failures. The last item always needs a person.
+
 **How to stop (non-destructive)**
 
-- `docker compose stop worker dispatcher`. Workers stop taking tasks at once; a request already in flight may finish within the 10 s shutdown window, and nothing new is sent. Crawl URLs and queued tasks stay as they are in PostgreSQL and Redis; nothing is deleted.
-- Keep the workers stopped: starting them again **resumes** the crawl from the queued tasks.
+- **Site stop (preferred):** `docker compose run --rm crawlctl stop-site -reason "<why>" bips`. Every worker checks the stop immediately before each request, so nothing new is sent once it is recorded; a request already authorized a moment before may still complete (D-51). Waiting crawl URLs move back to `pending` without using retries; nothing is deleted.
+- **Emergency brake, in addition:** `docker compose stop worker dispatcher`. Workers stop taking tasks at once; a request already in flight may finish within the 10 s shutdown window. Crawl URLs and queued tasks stay as they are in PostgreSQL and Redis.
 - **Never** run `docker compose down -v`, delete volumes, or reset the database to "clean up" after a stop.
-- Record the time, the reason, the last status counts and the relevant log lines here. Do not restart the crawl until the cause is understood and the user authorizes it again.
+- Record the time, the reason, the last status counts and the relevant log lines here. Do not resume until the cause is understood and the user authorizes it again.
+
+**How to resume (only after that authorization)**
+
+- `docker compose run --rm crawlctl resume-site -note "<what was checked>" bips`. It clears the cached robots.txt result and the throttling state first, then the stop; if that fails, the site stays stopped. The dispatcher then queues the waiting URLs again, and robots.txt is fetched again before any page. If the cause is still there, the site stops again on the first bad response.
+- If the workers were stopped too, start them again: `docker compose start worker dispatcher`.
 
 
 ---

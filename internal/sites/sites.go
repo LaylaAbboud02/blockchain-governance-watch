@@ -236,8 +236,8 @@ func NewRegistry(list ...Site) (*Registry, error) {
 var ErrContactRequired = errors.New("CRAWLER_CONTACT is required to fetch a real site (D-33)")
 
 // RequireContact fails closed when any site that is not local has fetching
-// enabled and contact is empty. The worker calls it at startup and refuses
-// to run, so a real site is never fetched without a contact (D-50).
+// enabled and contact is empty. The worker calls it at startup and logs a
+// warning; the fetcher refuses every request to such a site (D-50, D-54).
 func (r *Registry) RequireContact(contact string) error {
 	if strings.TrimSpace(contact) != "" {
 		return nil

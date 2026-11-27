@@ -1,7 +1,9 @@
 package production
 
 import (
+	"context"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -37,46 +39,92 @@ func TestRegistry(t *testing.T) {
 	}
 }
 
-// TestOnlyTheDemoFixtureSiteCanBeFetched guards D-27, D-38 and D-49. The
-// safeguards for live crawling now exist (robots.txt, the shared rate
-// limiter, 429/Retry-After handling and the required crawler contact), but
-// every real site keeps refusing fetches until live crawling is explicitly
-// authorized (Checkpoint E). The single exception is the demo fixture site
-// at exactly http://fixture-server:8080, the only site marked Local.
-// Enabling any other site must be a deliberate, reviewed change to this test.
-func TestOnlyTheDemoFixtureSiteCanBeFetched(t *testing.T) {
+// TestOnlyApprovedSitesCanBeFetched guards D-27, D-38, D-49 and D-54.
+// Exactly two sites can be fetched: bips.dev (enabled in Checkpoint E2,
+// a real site that needs CRAWLER_CONTACT) and the demo fixture site at
+// exactly http://fixture-server:8080, the only site marked Local. Enabling
+// any other site must be a deliberate, reviewed change to this test.
+func TestOnlyApprovedSitesCanBeFetched(t *testing.T) {
 	r, err := Registry()
 	if err != nil {
 		t.Fatalf("Registry() error = %v", err)
 	}
 	for _, s := range r.Sites() {
 		isDemo := s.Name == DemoFixtureName && s.Scheme == "http" && s.Host == "fixture-server:8080"
-		if s.FetchEnabled && !isDemo {
-			t.Errorf("site %q (%s://%s) has fetching enabled; real-site fetching is not allowed yet (D-27)", s.Name, s.Scheme, s.Host)
+		isSiteA := s.Name == bips.Name && s.Scheme == "https" && s.Host == bips.Host
+		if s.FetchEnabled && !isDemo && !isSiteA {
+			t.Errorf("site %q (%s://%s) has fetching enabled; only bips.dev and the demo site may (D-49)", s.Name, s.Scheme, s.Host)
 		}
-		if isDemo && !s.FetchEnabled {
-			t.Errorf("demo fixture site has fetching disabled")
+		if (isDemo || isSiteA) && !s.FetchEnabled {
+			t.Errorf("site %q has fetching disabled", s.Name)
 		}
 		if s.Name == DemoFixtureName && !isDemo {
 			t.Errorf("demo fixture site has origin %s://%s, want exactly http://fixture-server:8080 (D-38)", s.Scheme, s.Host)
+		}
+		if s.Name == bips.Name && !isSiteA {
+			t.Errorf("site A has origin %s://%s, want exactly https://bips.dev", s.Scheme, s.Host)
 		}
 		if s.Local != isDemo {
 			t.Errorf("site %q: Local = %v; only the demo fixture site may skip CRAWLER_CONTACT (D-50)", s.Name, s.Local)
 		}
 	}
-	// The worker starts without a contact today, because no real site can
-	// be fetched yet.
-	if err := r.RequireContact(""); err != nil {
-		t.Errorf("RequireContact(\"\") = %v", err)
+	// bips.dev needs a contact: without one, real sites are refused (the
+	// worker warns at startup, D-54); with one, the registry is complete.
+	if err := r.RequireContact(""); !errors.Is(err, sites.ErrContactRequired) {
+		t.Errorf("RequireContact(\"\") = %v, want ErrContactRequired", err)
 	}
+	if err := r.RequireContact("crawler@example.org"); err != nil {
+		t.Errorf("RequireContact(contact) = %v", err)
+	}
+	// The shared definition in package bips stays disabled: tests built on
+	// it can never reach bips.dev.
+	if _, err := bips.Site().CheckFetch("https://bips.dev/9/"); !errors.Is(err, sites.ErrFetchDisabled) {
+		t.Errorf("bips.Site() CheckFetch() error = %v, want ErrFetchDisabled", err)
+	}
+}
 
-	bips, ok := r.Lookup("bips")
-	if !ok {
-		t.Fatal("bips site missing")
+// TestSiteANeverFetchedWithoutContactOrStop: with fetching enabled, the
+// fetcher still refuses bips.dev (pages and robots.txt) before any network
+// access without CRAWLER_CONTACT, or without the site-wide stop, or while
+// the site is stopped (D-50, D-51). No request is sent: every case fails in
+// the fetcher's checks, and a closed local proxy catches any regression.
+func TestSiteANeverFetchedWithoutContactOrStop(t *testing.T) {
+	t.Setenv("HTTPS_PROXY", "http://127.0.0.1:1")
+	t.Setenv("HTTP_PROXY", "http://127.0.0.1:1")
+	a := SiteA()
+	tests := map[string]struct {
+		opts fetch.Options
+		want error
+	}{
+		"no contact":          {fetch.Options{Stopper: stoppedSite{}}, sites.ErrContactRequired},
+		"no site-wide stop":   {fetch.Options{Contact: "crawler@example.org"}, fetch.ErrNoStopper},
+		"site stopped":        {fetch.Options{Contact: "crawler@example.org", Stopper: stoppedSite{}}, fetch.ErrSiteStopped},
+		"no contact, no stop": {fetch.Options{}, sites.ErrContactRequired},
 	}
-	if _, err := bips.CheckFetch("https://bips.dev/9/"); !errors.Is(err, sites.ErrFetchDisabled) {
-		t.Errorf("bips.dev CheckFetch() error = %v, want ErrFetchDisabled", err)
+	for name, tt := range tests {
+		tt.opts.Timeout, tt.opts.MaxBytes = time.Second, 1<<20
+		f, err := fetch.New(tt.opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.Fetch(context.Background(), a, bips.SeedURL); !errors.Is(err, tt.want) {
+			t.Errorf("%s: Fetch() = %v, want %v", name, err, tt.want)
+		}
+		if _, err := f.FetchRobots(context.Background(), a); !errors.Is(err, tt.want) {
+			t.Errorf("%s: FetchRobots() = %v, want %v", name, err, tt.want)
+		}
 	}
+}
+
+// stoppedSite is a site-wide stop that reports every site as stopped.
+type stoppedSite struct{}
+
+func (stoppedSite) Authorize(context.Context, sites.Site) (fetch.Ticket, error) {
+	return fetch.Ticket{}, fmt.Errorf("%w: test", fetch.ErrSiteStopped)
+}
+
+func (stoppedSite) Observe(context.Context, sites.Site, fetch.Ticket, fetch.Response) error {
+	return errors.New("no request may be sent")
 }
 
 // TestEveryProductionSiteIsRateLimited: the worker's fetcher refuses a site
@@ -98,8 +146,8 @@ func TestEveryProductionSiteIsRateLimited(t *testing.T) {
 }
 
 // TestSiteAReadiness checks the bips.dev definition the authorized live
-// crawl will use (Checkpoint D): seed, scope, limits, rate, robots.txt,
-// live-fetch gate and crawler contact. Fetching stays disabled.
+// crawl will use (Checkpoints D and E2): seed, scope, limits, rate,
+// robots.txt, live-fetch gate and crawler contact.
 func TestSiteAReadiness(t *testing.T) {
 	r, err := Registry()
 	if err != nil {
@@ -123,20 +171,13 @@ func TestSiteAReadiness(t *testing.T) {
 	if norm, err := a.CheckURL(bips.SeedURL); err != nil || norm != bips.SeedURL {
 		t.Errorf("CheckURL(seed) = %q, %v", norm, err)
 	}
-	// Live-fetch gate: still closed.
-	if _, err := a.CheckFetch(bips.SeedURL); !errors.Is(err, sites.ErrFetchDisabled) {
-		t.Errorf("CheckFetch(seed) = %v, want ErrFetchDisabled", err)
+	// Live-fetch gate: open since Checkpoint E2; the worker warns at startup
+	// without a contact, and the fetcher refuses every request (above).
+	if _, err := a.CheckFetch(bips.SeedURL); err != nil {
+		t.Errorf("CheckFetch(seed) = %v, want allowed", err)
 	}
-	// Once enabled (Checkpoint E), the worker refuses to start without a
-	// contact.
-	enabled := a
-	enabled.FetchEnabled = true
-	live, err := sites.NewRegistry(enabled, DemoFixtureSite())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := live.RequireContact(""); !errors.Is(err, sites.ErrContactRequired) {
-		t.Errorf("enabled bips.dev without a contact: %v, want ErrContactRequired", err)
+	if !a.NeedsContact() {
+		t.Error("bips.dev does not need CRAWLER_CONTACT")
 	}
 	// The recorded robots.txt allows the seed and the BIP pages.
 	rules := robots.Parse([]byte(bips.RecordedRobotsTxt))

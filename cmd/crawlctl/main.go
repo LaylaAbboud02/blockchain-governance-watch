@@ -37,6 +37,7 @@ import (
 
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/config"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/queue"
+	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/sites"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/sites/production"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/sitestop"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/store"
@@ -134,6 +135,12 @@ func run(args []string, out io.Writer) error {
 		registry, err := production.Registry()
 		if err != nil {
 			return err
+		}
+		// A real site is never submitted without a crawler contact: the
+		// workers would refuse every request to it (D-50, D-54).
+		if site, _, err := submit.Validate(registry, args[1:]); err == nil && site.NeedsContact() &&
+			strings.TrimSpace(cfg.CrawlerContact) == "" {
+			return fmt.Errorf("%w: site %q", sites.ErrContactRequired, site.Name)
 		}
 		crawlID, ids, site, co, err := submit.Crawl(ctx, st, registry, args[1:], opts)
 		if err != nil {

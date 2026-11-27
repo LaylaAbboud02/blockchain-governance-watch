@@ -2,7 +2,7 @@
 
 A distributed, fault-tolerant web crawler for blockchain governance proposals, improvement proposals and technical discussions, with an authenticated REST API and a server-rendered web UI. Built in Go.
 
-> **Status: Milestone 3 (polite, incremental crawling), Checkpoint E1.** Crawl runs flow from `crawlctl` through the dispatcher, the Asynq queue and scalable workers (HTTP fetcher, BIPs adapter, cleaning, validation, versioning) into PostgreSQL, with link discovery and crawl limits, robots.txt enforcement, a per-domain rate limit shared by all workers, conditional (incremental) re-crawls, and a site-wide stop on 403s, bot challenges or repeated throttling. Site A (bips.dev) is configured and ready, but the crawler does **not** fetch real websites yet: live crawling needs explicit authorization ([docs/compliance.md](docs/compliance.md)). Today it only crawls the local demo fixture server and test servers. Authentication, the crawl API and search are not implemented yet. See [docs/requirements.md](docs/requirements.md) for progress and [docs/architecture.md](docs/architecture.md) for the design.
+> **Status: Milestone 3 (polite, incremental crawling), Checkpoint E2.** Crawl runs flow from `crawlctl` through the dispatcher, the Asynq queue and scalable workers (HTTP fetcher, BIPs adapter, cleaning, validation, versioning) into PostgreSQL, with link discovery and crawl limits, robots.txt enforcement, a per-domain rate limit shared by all workers, conditional (incremental) re-crawls, and a site-wide stop on 403s, bot challenges or repeated throttling. Site A (bips.dev) is configured and ready, but the crawler does **not** fetch real websites yet: live crawling needs explicit authorization ([docs/compliance.md](docs/compliance.md)). Today it only crawls the local demo fixture server and test servers. Authentication, the crawl API and search are not implemented yet. See [docs/requirements.md](docs/requirements.md) for progress and [docs/architecture.md](docs/architecture.md) for the design.
 
 ## Services
 
@@ -70,7 +70,7 @@ docker compose ps worker
 
 ## Run the Site A practice crawl (local fixtures only)
 
-The only site the crawler may fetch today is the local fixture server on the Compose network. It is a practice copy of Site A: a **synthetic home page** (written for this project, not copied from bips.dev) links to the three saved, licensed BIP pages (BIP 3, 9 and 173), and the demo site uses the same adapter, link rules and limits as bips.dev (250 pages, depth 1). Every page has a weak `ETag` and a `Last-Modified` date, and the server answers matching conditional requests with 304. Real sites such as bips.dev are refused until live crawling is authorized ([docs/compliance.md](docs/compliance.md)). No `CRAWLER_CONTACT` is needed for the local demo.
+The only site the crawler may fetch today is the local fixture server on the Compose network. It is a practice copy of Site A: a **synthetic home page** (written for this project, not copied from bips.dev) links to the three saved, licensed BIP pages (BIP 3, 9 and 173), and the demo site uses the same adapter, link rules and limits as bips.dev (250 pages, depth 1). Every page has a weak `ETag` and a `Last-Modified` date, and the server answers matching conditional requests with 304. bips.dev fetching is enabled in code, but it is refused without `CRAWLER_CONTACT` (the worker logs a warning at startup), and a live crawl is run only after explicit authorization ([docs/compliance.md](docs/compliance.md)). No `CRAWLER_CONTACT` is needed for the local demo.
 
 **1. Start** the stack with the fixture server and four workers:
 
@@ -133,7 +133,7 @@ docker compose --profile demo down
 Other things to try:
 
 - Seed a BIP page directly with `-max-depth 0`, for example `docker compose run --rm crawlctl submit -max-depth 0 http://fixture-server:8080/9/`. With the default depth 1, its links would lead to BIPs the fixture server does not have (recorded as failed with HTTP 404).
-- Submitting a real site is refused: `docker compose run --rm crawlctl submit https://bips.dev/` fails with "fetching is disabled for this site".
+- Without `CRAWLER_CONTACT`, submitting a real site is refused before anything is recorded: `crawlctl submit https://bips.dev/` fails with "CRAWLER_CONTACT is required to fetch a real site". Do not set a contact and submit bips.dev unless the live crawl has been authorized ([docs/compliance.md](docs/compliance.md)).
 - Stop a site by hand and resume it (D-51 to D-53). Stop it, then submit a crawl, which is refused while the site is stopped; a crawl that was already running keeps its waiting URLs as `pending`:
 
   ```bash
@@ -149,7 +149,7 @@ Other things to try:
 
 ### Not implemented yet
 
-- **Live crawling is disabled.** No real website is fetched. Every safeguard on the live-crawl checklist in [docs/compliance.md](docs/compliance.md) is in place (robots.txt, the shared rate limit, 429/`Retry-After`, a required `CRAWLER_CONTACT`, and the automatic site-wide stop); what remains is enabling bips.dev in its own reviewed change, explicit authorization and the preflight checklist there.
+- **No live crawl has been run.** bips.dev fetching is enabled in code with every safeguard on the live-crawl checklist in [docs/compliance.md](docs/compliance.md) (robots.txt, the shared rate limit, 429/`Retry-After`, a required `CRAWLER_CONTACT`, and the automatic site-wide stop); the crawl itself needs explicit authorization and the preflight checklist there.
 - **Full dead-letter queue administration:** failed tasks are kept in Asynq's archive and their rows are marked `failed`, but listing and admin retry are future work.
 - Authentication, the crawl API, search, and the web UI views.
 

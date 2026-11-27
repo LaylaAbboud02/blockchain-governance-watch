@@ -6,7 +6,7 @@
 // finds the row already done or failed and writes nothing (D-25). Outcomes
 // map to the queue like this (D-24, D-37):
 //
-//	success                   -> done; task completes
+//	success                   -> done (document or listing page, links, discovered URLs); task completes
 //	permanent failure         -> failed (with the fetch if a response arrived); SkipRetry, task archived
 //	retryable, attempts left  -> last_error recorded; error returned, Asynq retries with backoff
 //	Retry-After over 6 hours  -> failed (with the fetch); SkipRetry, task archived (never retried early)
@@ -23,7 +23,6 @@ import (
 
 	"github.com/hibiken/asynq"
 
-	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/document"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/fetch"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/queue"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/sites"
@@ -130,12 +129,24 @@ func (h *Handler) ProcessTask(ctx context.Context, t *asynq.Task) error {
 
 	switch res.Outcome {
 	case fetch.OK:
-		doc, err := site.Extract(res.RequestedURL, res.Body)
+		listing := site.IsListing != nil && site.IsListing(res.RequestedURL)
+		found, children, err := discoverLinks(site, cu, res)
 		if err != nil {
-			// The page was fetched but is not a valid document (T4-5).
-			return h.completeFailed(ctx, log, cu.ID, res, "invalid document: "+err.Error(), true)
+			return h.completeFailed(ctx, log, cu.ID, res, "invalid page: "+err.Error(), true)
 		}
-		return h.completeOK(ctx, log, cu.ID, res, doc)
+		out := store.Outcome{CrawlURLID: cu.ID, Fetch: toFetch(res), Links: found, Children: children}
+		if listing {
+			// Links only: no document version (D-44).
+			out.Listing = true
+		} else {
+			doc, err := site.Extract(res.RequestedURL, res.Body)
+			if err != nil {
+				// The page was fetched but is not a valid document (T4-5).
+				return h.completeFailed(ctx, log, cu.ID, res, "invalid document: "+err.Error(), true)
+			}
+			out.Document = &doc
+		}
+		return h.completeOK(ctx, log, out)
 	case fetch.Permanent:
 		return h.completeFailed(ctx, log, cu.ID, res, res.Reason, true)
 	case fetch.Retryable:
@@ -156,16 +167,51 @@ func toFetch(r *fetch.Result) store.Fetch {
 	}
 }
 
-func (h *Handler) completeOK(ctx context.Context, log *slog.Logger, id int64, res *fetch.Result, doc document.Document) error {
-	c, err := h.store.CompleteCrawlURL(ctx, store.Outcome{CrawlURLID: id, Fetch: toFetch(res), Document: &doc})
+// discoverLinks returns the page's links to store and the discovered URLs to
+// add to the crawl (D-42). Only internal links the site adapter follows, and
+// that belong to the site (the domain limit, T2-8), become children; depth
+// and page limits are applied by the store. Sites without a link extractor
+// discover nothing.
+func discoverLinks(site sites.Site, cu store.CrawlURL, res *fetch.Result) ([]store.Link, []store.Child, error) {
+	if site.Links == nil {
+		return nil, nil, nil
+	}
+	found, err := site.Links(res.RequestedURL, res.FinalURL, res.Body)
 	if err != nil {
-		return fmt.Errorf("storing crawl URL %d: %w", id, err)
+		return nil, nil, err
+	}
+	out := make([]store.Link, 0, len(found))
+	var children []store.Child
+	for _, l := range found {
+		out = append(out, store.Link{TargetURL: l.URL, Text: l.Text, Internal: l.Internal})
+		if l.Follow == sites.RecordOnly || !l.Internal {
+			continue
+		}
+		norm, err := site.CheckURL(l.URL)
+		if err != nil {
+			continue // not on the site's origin: recorded, never crawled
+		}
+		depth := cu.Depth + 1
+		if l.Follow == sites.FollowSameDepth {
+			depth = cu.Depth
+		}
+		children = append(children, store.Child{URL: norm, Depth: depth})
+	}
+	return out, children, nil
+}
+
+func (h *Handler) completeOK(ctx context.Context, log *slog.Logger, o store.Outcome) error {
+	c, err := h.store.CompleteCrawlURL(ctx, o)
+	if err != nil {
+		return fmt.Errorf("storing crawl URL %d: %w", o.CrawlURLID, err)
 	}
 	if c.Result == store.ResultAlreadyTerminal {
 		log.Info("crawl URL finished by another run; nothing written")
 		return nil
 	}
-	log.Info("crawl URL done", "result", c.Result, "page_id", c.PageID, "version", c.Version)
+	log.Info("crawl URL done", "result", c.Result, "page_id", c.PageID, "version", c.Version,
+		"links", c.LinksStored, "children_added", c.ChildrenAdded,
+		"children_too_deep", c.ChildrenTooDeep, "children_over_limit", c.ChildrenOverLimit)
 	return nil
 }
 

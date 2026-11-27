@@ -8,6 +8,7 @@ import (
 	"fmt"
 
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/sites"
+	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/store"
 )
 
 // MaxURLs bounds one submission.
@@ -15,7 +16,7 @@ const MaxURLs = 1000
 
 // Store is the part of *store.Store submission uses.
 type Store interface {
-	CreateCrawlWithURLs(ctx context.Context, site string, urls []string) (int64, []int64, error)
+	CreateCrawlWithURLs(ctx context.Context, site string, urls []string, opts store.CrawlOptions) (int64, []int64, error)
 }
 
 // Validate normalizes the URLs and checks that they all belong to one site
@@ -60,7 +61,7 @@ func Crawl(ctx context.Context, st Store, registry *sites.Registry, raw []string
 	if err != nil {
 		return 0, nil, "", err
 	}
-	crawlID, ids, err = st.CreateCrawlWithURLs(ctx, site, urls)
+	crawlID, ids, err = st.CreateCrawlWithURLs(ctx, site, urls, store.SeedOnly(len(urls)))
 	if err != nil {
 		return 0, nil, "", fmt.Errorf("recording crawl: %w", err)
 	}

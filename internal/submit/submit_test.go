@@ -8,6 +8,7 @@ import (
 
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/document"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/sites"
+	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/store"
 )
 
 func registry(t *testing.T) *sites.Registry {
@@ -66,7 +67,7 @@ type fakeStore struct {
 	calls int
 }
 
-func (f *fakeStore) CreateCrawlWithURLs(_ context.Context, site string, urls []string) (int64, []int64, error) {
+func (f *fakeStore) CreateCrawlWithURLs(_ context.Context, site string, urls []string, _ store.CrawlOptions) (int64, []int64, error) {
 	f.calls++
 	f.site, f.urls = site, urls
 	return 5, []int64{10, 11}, nil

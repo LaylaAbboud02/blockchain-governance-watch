@@ -451,7 +451,7 @@ func TestCreateCrawlWithURLsIsAtomic(t *testing.T) {
 	ctx := context.Background()
 
 	urls := []string{"https://bips.dev/3/", "https://bips.dev/9/", "https://bips.dev/173/"}
-	crawlID, ids, err := s.CreateCrawlWithURLs(ctx, "bips", urls)
+	crawlID, ids, err := s.CreateCrawlWithURLs(ctx, "bips", urls, SeedOnly(1000))
 	if err != nil {
 		t.Fatalf("CreateCrawlWithURLs() error = %v", err)
 	}
@@ -466,14 +466,14 @@ func TestCreateCrawlWithURLsIsAtomic(t *testing.T) {
 	}
 
 	// A duplicate is rejected before anything is written.
-	if _, _, err := s.CreateCrawlWithURLs(ctx, "bips", []string{"https://bips.dev/3/", "https://bips.dev/3/"}); err == nil {
+	if _, _, err := s.CreateCrawlWithURLs(ctx, "bips", []string{"https://bips.dev/3/", "https://bips.dev/3/"}, SeedOnly(1000)); err == nil {
 		t.Error("duplicate URLs accepted")
 	}
-	if _, _, err := s.CreateCrawlWithURLs(ctx, "bips", nil); err == nil {
+	if _, _, err := s.CreateCrawlWithURLs(ctx, "bips", nil, SeedOnly(1000)); err == nil {
 		t.Error("empty URL list accepted")
 	}
 	// A failing insert rolls back the crawl and every URL already inserted.
-	if _, _, err := s.CreateCrawlWithURLs(ctx, "bips", []string{"https://bips.dev/1/", ""}); err == nil {
+	if _, _, err := s.CreateCrawlWithURLs(ctx, "bips", []string{"https://bips.dev/1/", ""}, SeedOnly(1000)); err == nil {
 		t.Error("empty URL accepted by the schema")
 	}
 	if n := count(t, pool, `SELECT count(*) FROM crawls`); n != 1 {
@@ -487,7 +487,7 @@ func TestCreateCrawlWithURLsIsAtomic(t *testing.T) {
 func TestClaimPending(t *testing.T) {
 	s, pool := newTestStore(t)
 	ctx := context.Background()
-	_, ids, _ := s.CreateCrawlWithURLs(ctx, "bips", []string{"https://bips.dev/1/", "https://bips.dev/2/", "https://bips.dev/3/"})
+	_, ids, _ := s.CreateCrawlWithURLs(ctx, "bips", []string{"https://bips.dev/1/", "https://bips.dev/2/", "https://bips.dev/3/"}, SeedOnly(1000))
 	_, doneID, _ := s.CreateCrawl(ctx, "bips", "https://bips.dev/4/")
 	if _, err := s.CompleteCrawlURL(ctx, Outcome{CrawlURLID: doneID, Fetch: testFetch("a"), Document: testDoc("a")}); err != nil {
 		t.Fatal(err)
@@ -522,7 +522,7 @@ func TestConcurrentClaimsAreDisjoint(t *testing.T) {
 	for i := range urls {
 		urls[i] = "https://bips.dev/" + strconv.Itoa(i+1) + "/"
 	}
-	if _, _, err := s.CreateCrawlWithURLs(ctx, "bips", urls); err != nil {
+	if _, _, err := s.CreateCrawlWithURLs(ctx, "bips", urls, SeedOnly(1000)); err != nil {
 		t.Fatal(err)
 	}
 
@@ -564,7 +564,7 @@ func TestConcurrentClaimsAreDisjoint(t *testing.T) {
 func TestStaleQueuedRefreshAndFailQueued(t *testing.T) {
 	s, pool := newTestStore(t)
 	ctx := context.Background()
-	_, ids, _ := s.CreateCrawlWithURLs(ctx, "bips", []string{"https://bips.dev/1/", "https://bips.dev/2/", "https://bips.dev/3/"})
+	_, ids, _ := s.CreateCrawlWithURLs(ctx, "bips", []string{"https://bips.dev/1/", "https://bips.dev/2/", "https://bips.dev/3/"}, SeedOnly(1000))
 	if _, err := s.ClaimPending(ctx, 10); err != nil {
 		t.Fatal(err)
 	}
@@ -613,7 +613,7 @@ func TestStaleQueuedRefreshAndFailQueued(t *testing.T) {
 func TestFinishCrawlsAndSummary(t *testing.T) {
 	s, _ := newTestStore(t)
 	ctx := context.Background()
-	crawlID, ids, _ := s.CreateCrawlWithURLs(ctx, "bips", []string{"https://bips.dev/1/", "https://bips.dev/2/"})
+	crawlID, ids, _ := s.CreateCrawlWithURLs(ctx, "bips", []string{"https://bips.dev/1/", "https://bips.dev/2/"}, SeedOnly(1000))
 
 	if n, err := s.FinishCrawls(ctx); err != nil || n != 0 {
 		t.Errorf("FinishCrawls() with pending rows = %d, %v", n, err)
@@ -644,5 +644,248 @@ func TestFinishCrawlsAndSummary(t *testing.T) {
 	}
 	if _, err := s.GetCrawlSummary(ctx, 9999); !errors.Is(err, ErrNotFound) {
 		t.Errorf("GetCrawlSummary(missing) error = %v, want ErrNotFound", err)
+	}
+}
+
+// --- Milestone 3, Checkpoint A: links, discovery, limits ---
+
+func crawlWith(t *testing.T, s *Store, seeds []string, opts CrawlOptions) (int64, []int64) {
+	t.Helper()
+	crawlID, ids, err := s.CreateCrawlWithURLs(context.Background(), "bips", seeds, opts)
+	if err != nil {
+		t.Fatalf("CreateCrawlWithURLs() error = %v", err)
+	}
+	return crawlID, ids
+}
+
+func TestCompleteStoresLinksIdempotently(t *testing.T) {
+	s, pool := newTestStore(t)
+	ctx := context.Background()
+	links := []Link{
+		{TargetURL: "https://bips.dev/34/", Text: "BIP 34", Internal: true},
+		{TargetURL: "https://bips.dev/34/", Text: "again", Internal: true},
+		{TargetURL: "https://github.com/bitcoin/bips", Text: "GitHub"},
+		{TargetURL: "https://bips.dev/34/", Text: "BIP 34", Internal: true}, // duplicate within the page
+	}
+	_, ids := crawlWith(t, s, []string{"https://bips.dev/9/"}, SeedOnly(1))
+	c, err := s.CompleteCrawlURL(ctx, Outcome{CrawlURLID: ids[0], Fetch: testFetch("v1"), Document: testDoc("a"), Links: links})
+	if err != nil || c.LinksStored != 3 {
+		t.Fatalf("CompleteCrawlURL() = %+v, %v; want 3 distinct links", c, err)
+	}
+	if n := count(t, pool, `SELECT count(*) FROM page_links WHERE source_page_id = $1`, c.PageID); n != 3 {
+		t.Errorf("page_links = %d, want 3", n)
+	}
+	if n := count(t, pool, `SELECT count(*) FROM page_links WHERE internal`); n != 2 {
+		t.Errorf("internal links = %d, want 2", n)
+	}
+
+	// A duplicate job writes nothing.
+	if c2, _ := s.CompleteCrawlURL(ctx, Outcome{CrawlURLID: ids[0], Fetch: testFetch("v1"), Document: testDoc("a"), Links: links}); c2.Result != ResultAlreadyTerminal {
+		t.Errorf("duplicate = %+v", c2)
+	}
+	if n := count(t, pool, `SELECT count(*) FROM page_links`); n != 3 {
+		t.Errorf("after duplicate: page_links = %d, want 3", n)
+	}
+
+	// A re-crawl keeps first_seen, moves last_seen and adds only new links.
+	_, ids2 := crawlWith(t, s, []string{"https://bips.dev/9/"}, SeedOnly(1))
+	c3, err := s.CompleteCrawlURL(ctx, Outcome{CrawlURLID: ids2[0], Fetch: testFetch("v1"), Document: testDoc("a"),
+		Links: []Link{links[0], {TargetURL: "https://bips.dev/65/", Text: "BIP 65", Internal: true}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := count(t, pool, `SELECT count(*) FROM page_links`); n != 4 {
+		t.Errorf("after re-crawl: page_links = %d, want 4", n)
+	}
+	if n := count(t, pool, `SELECT count(*) FROM page_links WHERE target_url = 'https://bips.dev/34/' AND link_text = 'BIP 34'
+		AND first_seen_fetch_id = $1 AND last_seen_fetch_id = $2`, c.FetchID, c3.FetchID); n != 1 {
+		t.Errorf("re-seen link does not keep first_seen and move last_seen")
+	}
+	if n := count(t, pool, `SELECT count(*) FROM page_links WHERE link_text = 'again' AND last_seen_fetch_id = $1`, c.FetchID); n != 1 {
+		t.Errorf("link not seen again should keep its last_seen")
+	}
+}
+
+func TestListingPageHasNoVersion(t *testing.T) {
+	s, pool := newTestStore(t)
+	ctx := context.Background()
+	_, ids := crawlWith(t, s, []string{"https://bips.dev/"}, CrawlOptions{Mode: ModeFull, MaxPages: 10, MaxDepth: 1})
+	links := []Link{{TargetURL: "https://bips.dev/1/", Text: "BIP 1", Internal: true}}
+	c, err := s.CompleteCrawlURL(ctx, Outcome{CrawlURLID: ids[0], Fetch: testFetch("<ul>...</ul>"), Listing: true,
+		Links: links, Children: []Child{{URL: "https://bips.dev/1/", Depth: 1}}})
+	if err != nil || c.Result != ResultListing || c.Version != 0 || c.LinksStored != 1 || c.ChildrenAdded != 1 {
+		t.Fatalf("CompleteCrawlURL() = %+v, %v", c, err)
+	}
+	if cu, _ := s.GetCrawlURL(ctx, ids[0]); cu.State != StateDone {
+		t.Errorf("listing row state = %s, want done", cu.State)
+	}
+	if n := count(t, pool, `SELECT count(*) FROM document_versions`); n != 0 {
+		t.Errorf("versions = %d, want 0", n)
+	}
+	if n := count(t, pool, `SELECT count(*) FROM fetches WHERE crawl_url_id = $1 AND body = '<ul>...</ul>'`, ids[0]); n != 1 {
+		t.Errorf("raw response of the listing page not stored")
+	}
+	// A duplicate job changes nothing.
+	if c2, _ := s.CompleteCrawlURL(ctx, Outcome{CrawlURLID: ids[0], Fetch: testFetch("x"), Listing: true, Links: links,
+		Children: []Child{{URL: "https://bips.dev/2/", Depth: 1}}}); c2.Result != ResultAlreadyTerminal {
+		t.Errorf("duplicate = %+v", c2)
+	}
+	if n := count(t, pool, `SELECT count(*) FROM crawl_urls`); n != 2 {
+		t.Errorf("crawl_urls = %d, want 2", n)
+	}
+}
+
+func TestDiscoveryRespectsDepthPageLimitAndSeenSet(t *testing.T) {
+	s, pool := newTestStore(t)
+	ctx := context.Background()
+	crawlID, ids := crawlWith(t, s, []string{"https://bips.dev/", "https://bips.dev/9/"}, CrawlOptions{Mode: ModeFull, MaxPages: 4, MaxDepth: 1})
+	c, err := s.CompleteCrawlURL(ctx, Outcome{CrawlURLID: ids[0], Fetch: testFetch("index"), Listing: true, Children: []Child{
+		{URL: "https://bips.dev/9/", Depth: 1}, // already in the crawl: the seen set skips it
+		{URL: "https://bips.dev/1/", Depth: 1}, // added (3 of 4)
+		{URL: "https://bips.dev/1/", Depth: 1}, // duplicate in the same page
+		{URL: "https://bips.dev/2/", Depth: 2}, // deeper than max_depth 1
+		{URL: "https://bips.dev/3/", Depth: 1}, // added (4 of 4)
+		{URL: "https://bips.dev/4/", Depth: 1}, // over the page limit
+		{URL: "https://bips.dev/5/", Depth: 0}, // same-depth (pagination), also over the limit
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.ChildrenAdded != 2 || c.ChildrenTooDeep != 1 || c.ChildrenOverLimit != 2 {
+		t.Errorf("completion = %+v, want 2 added, 1 too deep, 2 over the limit", c)
+	}
+	if n := count(t, pool, `SELECT count(*) FROM crawl_urls WHERE crawl_id = $1`, crawlID); n != 4 {
+		t.Errorf("crawl URLs = %d, want exactly max_pages 4", n)
+	}
+	if n := count(t, pool, `SELECT count(*) FROM crawl_urls WHERE parent_id = $1 AND depth = 1 AND state = 'pending'`, ids[0]); n != 2 {
+		t.Errorf("children with parent and depth = %d, want 2", n)
+	}
+	// The same URL in another crawl run is a separate row (seen set is per crawl, D-13).
+	_, other := crawlWith(t, s, []string{"https://bips.dev/"}, CrawlOptions{Mode: ModeFull, MaxPages: 5, MaxDepth: 1})
+	if c, _ := s.CompleteCrawlURL(ctx, Outcome{CrawlURLID: other[0], Fetch: testFetch("index"), Listing: true,
+		Children: []Child{{URL: "https://bips.dev/1/", Depth: 1}}}); c.ChildrenAdded != 1 {
+		t.Errorf("other crawl: %+v", c)
+	}
+}
+
+func TestConcurrentCompletionsNeverExceedMaxPages(t *testing.T) {
+	s, pool := newTestStore(t)
+	ctx := context.Background()
+	seeds := []string{"https://bips.dev/1/", "https://bips.dev/2/", "https://bips.dev/3/", "https://bips.dev/4/", "https://bips.dev/5/"}
+	crawlID, ids := crawlWith(t, s, seeds, CrawlOptions{Mode: ModeFull, MaxPages: 12, MaxDepth: 1})
+
+	var wg sync.WaitGroup
+	added := make([]int, len(ids))
+	for i, id := range ids {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			var children []Child
+			for j := range 10 {
+				children = append(children, Child{URL: "https://bips.dev/" + strconv.Itoa(100+10*i+j) + "/", Depth: 1})
+			}
+			c, err := s.CompleteCrawlURL(ctx, Outcome{CrawlURLID: id, Fetch: testFetch("x"), Document: testDoc(strconv.Itoa(i)), Children: children})
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			added[i] = c.ChildrenAdded
+		}()
+	}
+	wg.Wait()
+	total := 0
+	for _, n := range added {
+		total += n
+	}
+	if total != 7 {
+		t.Errorf("children added = %d (%v), want 7 (12 pages - 5 seeds)", total, added)
+	}
+	if n := count(t, pool, `SELECT count(*) FROM crawl_urls WHERE crawl_id = $1`, crawlID); n != 12 {
+		t.Errorf("crawl URLs = %d, want exactly 12", n)
+	}
+}
+
+// TestCrawlCannotFinishBeforeItsChildrenExist: while a parent's completion
+// (which inserts its children) is uncommitted, the parent is still queued in
+// every other snapshot, so FinishCrawls cannot finish the crawl; after the
+// commit, the children are pending.
+func TestCrawlCannotFinishBeforeItsChildrenExist(t *testing.T) {
+	s, pool := newTestStore(t)
+	ctx := context.Background()
+	crawlID, ids := crawlWith(t, s, []string{"https://bips.dev/"}, CrawlOptions{Mode: ModeFull, MaxPages: 10, MaxDepth: 1})
+	if _, err := s.ClaimPending(ctx, 10); err != nil {
+		t.Fatal(err)
+	}
+
+	// The same writes CompleteCrawlURL makes, held open in one transaction.
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	for _, q := range []string{
+		`SELECT 1 FROM crawl_urls WHERE id = $1 FOR UPDATE`,
+		`SELECT 1 FROM crawls WHERE id = (SELECT crawl_id FROM crawl_urls WHERE id = $1) FOR UPDATE`,
+		`INSERT INTO crawl_urls (crawl_id, url, depth, parent_id) SELECT crawl_id, 'https://bips.dev/1/', 1, id FROM crawl_urls WHERE id = $1`,
+		`UPDATE crawl_urls SET state = 'done' WHERE id = $1`,
+	} {
+		if _, err := tx.Exec(ctx, q, ids[0]); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+
+	if n, err := s.FinishCrawls(ctx); err != nil || n != 0 {
+		t.Fatalf("FinishCrawls() during the parent's completion = %d, %v; want 0", n, err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if n, _ := s.FinishCrawls(ctx); n != 0 {
+		t.Fatalf("FinishCrawls() with a pending child = %d, want 0", n)
+	}
+	var child int64
+	if err := pool.QueryRow(ctx, `SELECT id FROM crawl_urls WHERE parent_id = $1`, ids[0]).Scan(&child); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.CompleteCrawlURL(ctx, Outcome{CrawlURLID: child, Fetch: testFetch("x"), Document: testDoc("x")}); err != nil {
+		t.Fatal(err)
+	}
+	if n, _ := s.FinishCrawls(ctx); n != 1 {
+		t.Errorf("FinishCrawls() after the last child = %d, want 1", n)
+	}
+	if sum, _ := s.GetCrawlSummary(ctx, crawlID); sum.Status != "finished" || sum.Options.MaxDepth != 1 || sum.Options.MaxPages != 10 || sum.Options.Mode != ModeFull {
+		t.Errorf("summary = %+v", sum)
+	}
+}
+
+func TestCompleteRejectsInvalidDiscoveryOutcomes(t *testing.T) {
+	s, pool := newTestStore(t)
+	ctx := context.Background()
+	_, ids := crawlWith(t, s, []string{"https://bips.dev/9/"}, SeedOnly(1))
+	doc := testDoc("x")
+	for name, o := range map[string]Outcome{
+		"listing and document":      {Fetch: testFetch("x"), Document: doc, Listing: true},
+		"listing and failure":       {Fetch: testFetch("x"), Listing: true, FailureReason: "HTTP 404"},
+		"failure with links":        {Fetch: testFetch("x"), FailureReason: "HTTP 404", Links: []Link{{TargetURL: "https://bips.dev/1/"}}},
+		"failure with children":     {Fetch: testFetch("x"), FailureReason: "HTTP 404", Children: []Child{{URL: "https://bips.dev/1/", Depth: 1}}},
+		"link without target":       {Fetch: testFetch("x"), Document: doc, Links: []Link{{Text: "x"}}},
+		"child with negative depth": {Fetch: testFetch("x"), Document: doc, Children: []Child{{URL: "https://bips.dev/1/", Depth: -1}}},
+	} {
+		o.CrawlURLID = ids[0]
+		if _, err := s.CompleteCrawlURL(ctx, o); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+	if n := count(t, pool, `SELECT count(*) FROM fetches`); n != 0 {
+		t.Errorf("invalid outcomes wrote %d fetches", n)
+	}
+	for name, opts := range map[string]CrawlOptions{
+		"bad mode":               {Mode: "partial", MaxPages: 1},
+		"fewer pages than seeds": {Mode: ModeFull, MaxPages: 0},
+		"negative depth":         {Mode: ModeFull, MaxPages: 1, MaxDepth: -1},
+	} {
+		if _, _, err := s.CreateCrawlWithURLs(ctx, "bips", []string{"https://bips.dev/1/"}, opts); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
 	}
 }

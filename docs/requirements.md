@@ -72,7 +72,7 @@ Every requirement starts as **NOT STARTED**. Update the status only when the acc
 | T1-6 | Settings come from environment variables. | All configuration (DB/Redis URLs, rate limits, UA, crawl limits, credentials) read from env vars. | IN PROGRESS |
 | T1-7 | **Tests:** unit tests for URL normalization, using saved HTML files rather than live sites. | Tests exist and pass in CI; no network access. | IN PROGRESS |
 | T1-8 | Unit tests for robots.txt checks. | As above. | DONE |
-| T1-9 | Unit tests for change detection. | As above. | IN PROGRESS |
+| T1-9 | Unit tests for change detection. | As above. | DONE |
 | T1-10 | Unit tests for HTML cleaning, using saved HTML fixtures. | As above; fixtures for each site stored in the repo. | IN PROGRESS |
 
 ## 4. Task 2 — Scraping module (PDF p.2–3) — *20 pts*
@@ -105,9 +105,9 @@ Every requirement starts as **NOT STARTED**. Update the status only when the acc
 
 | ID | Requirement | Acceptance criteria | Status |
 |---|---|---|---|
-| DED-1 | Store a content hash for each page and skip content you already have. | Unchanged content is not re-stored as a new version. | IN PROGRESS |
-| DED-2 | On a re-crawl, only pages whose content changed produce a new version. | Incremental re-crawl creates versions only for changed pages. | IN PROGRESS |
-| DED-3 | Use `ETag` / `Last-Modified` where the site supports them; content hash otherwise. | Conditional requests sent when validators exist; 304 handled as unchanged. | NOT STARTED |
+| DED-1 | Store a content hash for each page and skip content you already have. | Unchanged content is not re-stored as a new version. | DONE |
+| DED-2 | On a re-crawl, only pages whose content changed produce a new version. | Incremental re-crawl creates versions only for changed pages. | DONE |
+| DED-3 | Use `ETag` / `Last-Modified` where the site supports them; content hash otherwise. | Conditional requests sent when validators exist; 304 handled as unchanged. | DONE |
 | DED-4 | (Allowed approach) To show versioning, serve a copy of a few pages from a local test server and edit them between crawls. | Versioning demo possible via the local test server. | NOT STARTED |
 
 ## 5. Task 3 — Distributed workers and fault tolerance (PDF p.3–4) — *25 pts*

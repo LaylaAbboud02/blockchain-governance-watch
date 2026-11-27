@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -21,11 +22,14 @@ import (
 	"github.com/PuerkitoBio/goquery"
 	"github.com/hibiken/asynq"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/redis/go-redis/v9"
 
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/dispatcher"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/fetch"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/links"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/queue"
+	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/ratelimit"
+	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/robots"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/sites"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/sites/bips"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/store"
@@ -50,16 +54,18 @@ type fixtureServer struct {
 	*httptest.Server
 	delay time.Duration
 
-	mu     sync.Mutex
-	pages  map[string][]byte
-	script map[string][]reply
-	hits   map[string][]time.Time
-	uas    map[string]bool
+	mu        sync.Mutex
+	pages     map[string][]byte
+	script    map[string][]reply
+	redirects map[string]string
+	hits      map[string][]time.Time
+	uas       map[string]bool
 }
 
 func newFixtureServer(t *testing.T) *fixtureServer {
 	t.Helper()
-	f := &fixtureServer{pages: map[string][]byte{}, script: map[string][]reply{}, hits: map[string][]time.Time{}, uas: map[string]bool{}}
+	f := &fixtureServer{pages: map[string][]byte{}, script: map[string][]reply{}, redirects: map[string]string{},
+		hits: map[string][]time.Time{}, uas: map[string]bool{}}
 	f.Server = httptest.NewServer(http.HandlerFunc(f.serve))
 	t.Cleanup(f.Close)
 	return f
@@ -74,12 +80,15 @@ func (f *fixtureServer) serve(w http.ResponseWriter, r *http.Request) {
 		next, f.script[r.URL.Path] = &s[0], s[1:]
 	}
 	body, ok := f.pages[r.URL.Path]
+	redirect := f.redirects[r.URL.Path]
 	delay := f.delay
 	f.mu.Unlock()
 
 	time.Sleep(delay)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	switch {
+	case redirect != "":
+		http.Redirect(w, r, redirect, http.StatusFound)
 	case next != nil:
 		if next.retryAfter != "" {
 			w.Header().Set("Retry-After", next.retryAfter)
@@ -91,6 +100,24 @@ func (f *fixtureServer) serve(w http.ResponseWriter, r *http.Request) {
 	default:
 		http.NotFound(w, r)
 	}
+}
+
+func (f *fixtureServer) setRedirect(path, target string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.redirects[path] = target
+}
+
+// allHits returns the times of every request the server received, sorted.
+func (f *fixtureServer) allHits() []time.Time {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var all []time.Time
+	for _, ts := range f.hits {
+		all = append(all, ts...)
+	}
+	slices.SortFunc(all, func(a, b time.Time) int { return a.Compare(b) })
+	return all
 }
 
 func (f *fixtureServer) setPage(path string, body []byte) {
@@ -136,6 +163,11 @@ type options struct {
 	staleAfter  time.Duration
 	dispatch    bool // run the dispatcher loop in the background
 	paged       bool // also register the paginated test site (pagedSiteName)
+	// rate is the local test site's request interval (default 1ms).
+	rate time.Duration
+	// robotsUnavailableTTL is how long an unavailable robots.txt is cached
+	// (default 200ms).
+	robotsUnavailableTTL time.Duration
 }
 
 // pipeline is the system under test: PostgreSQL, Redis, Asynq worker servers
@@ -166,6 +198,12 @@ func newPipeline(t *testing.T, opts options) *pipeline {
 	if opts.staleAfter == 0 {
 		opts.staleAfter = time.Hour // reconciliation only where a test asks for it
 	}
+	if opts.rate == 0 {
+		opts.rate = time.Millisecond
+	}
+	if opts.robotsUnavailableTTL == 0 {
+		opts.robotsUnavailableTTL = 200 * time.Millisecond
+	}
 	p := &pipeline{t: t, opts: opts}
 	p.pool = testenv.ResetDatabase(t)
 	p.store = store.New(p.pool)
@@ -186,6 +224,7 @@ func newPipeline(t *testing.T, opts options) *pipeline {
 		Name: testSiteName, Scheme: u.Scheme, Host: u.Host,
 		Method: sites.FetchHTTP, FetchEnabled: true,
 		Extract: bips.Extract, IsListing: bips.IsListing, Links: bips.Links,
+		RateInterval: opts.rate,
 	}
 	// The real bips.dev definition (fetching disabled) is registered too.
 	list := []sites.Site{bips.Site(), local}
@@ -196,7 +235,19 @@ func newPipeline(t *testing.T, opts options) *pipeline {
 	if p.registry, err = sites.NewRegistry(list...); err != nil {
 		t.Fatal(err)
 	}
-	fetcher, err := fetch.New(fetch.Options{Timeout: 5 * time.Second, MaxBytes: 5 << 20, UserAgent: fetch.UserAgent("e2e@example.org")})
+	// The production politeness setup: a shared Redis rate limiter, and a
+	// robots.txt checker (with its own, ungated fetcher) as the page gate.
+	rdb := redis.NewClient(&redis.Options{Addr: p.redis.Addr, DB: p.redis.DB})
+	t.Cleanup(func() { _ = rdb.Close() })
+	fopts := fetch.Options{Timeout: 5 * time.Second, MaxBytes: 5 << 20, UserAgent: fetch.UserAgent("e2e@example.org"),
+		Limiter: ratelimit.New(rdb, 10*time.Second)}
+	robotsFetcher, err := fetch.New(fopts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fopts.Gate = robots.NewChecker(rdb, robotsFetcher, robots.Options{
+		UnavailableTTL: opts.robotsUnavailableTTL, Poll: 20 * time.Millisecond})
+	fetcher, err := fetch.New(fopts)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -333,7 +384,7 @@ func pagedSite(t *testing.T, serverURL string) sites.Site {
 	return sites.Site{
 		Name: pagedSiteName, Scheme: u.Scheme, Host: u.Host,
 		Method: sites.FetchHTTP, FetchEnabled: true, Extract: bips.Extract,
-		IsListing: isList,
+		IsListing: isList, RateInterval: time.Millisecond,
 		Links: func(pageURL, baseURL string, body []byte) ([]sites.Link, error) {
 			doc, err := goquery.NewDocumentFromReader(bytes.NewReader(body))
 			if err != nil {

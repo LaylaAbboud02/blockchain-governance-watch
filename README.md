@@ -102,8 +102,7 @@ With only three tiny local pages, one or two worker containers usually process e
 
 ### Not implemented yet
 
-- **Live crawling is disabled.** No real website is fetched; bips.dev is refused until robots.txt enforcement, the shared rate limiter, `CRAWLER_CONTACT`, 429/`Retry-After` handling and an explicit authorization are in place ([docs/compliance.md](docs/compliance.md)).
-- **robots.txt checks** and the **shared per-domain rate limiter**.
+- **Live crawling is disabled.** No real website is fetched; bips.dev is refused until every item of the live-crawl checklist in [docs/compliance.md](docs/compliance.md) holds (robots.txt enforcement and the shared rate limiter now exist; `CRAWLER_CONTACT` enforcement and explicit authorization do not yet).
 - **Full dead-letter queue administration:** failed tasks are kept in Asynq's archive and their rows are marked `failed`, but listing and admin retry are future work.
 - Authentication, the crawl API, search, and the web UI views.
 
@@ -190,6 +189,8 @@ internal/
   dispatcher/   claims pending work, enqueues it and reconciles with the queue
   submit/       crawl submission (validation, limits, atomic insert)
   links/        generic link extraction from HTML
+  robots/       robots.txt parser (RFC 9309) and the shared, Redis-cached checker
+  ratelimit/    per-host request rate shared by all workers (Redis, Lua)
   e2e/          end-to-end pipeline integration tests
   testenv/      safety checks and setup for integration tests
   sites/        code-defined site registry and live-fetch gate

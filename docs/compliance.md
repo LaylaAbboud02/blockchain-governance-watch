@@ -8,8 +8,8 @@ Per-site record of robots.txt rules, terms, content licensing and planned crawl 
 
 Live fetching stays disabled in code (`FetchEnabled: false`, D-32) until **all** of these hold:
 
-1. robots.txt is fetched and enforced for every URL (POL-1).
-2. The per-domain rate limit is shared by all workers through Redis (POL-2).
+1. robots.txt is fetched and enforced for every URL (POL-1). **Implemented in Milestone 3, Checkpoint B** (D-45, D-46).
+2. The per-domain rate limit is shared by all workers through Redis (POL-2). **Implemented in Milestone 3, Checkpoint B** (D-47).
 3. `CRAWLER_CONTACT` is set; the crawler refuses live fetching without it (D-33).
 4. HTTP 429 and `Retry-After` are handled: no attempt before the server's delay, and backoff on repeated throttling (D-36).
 5. The site's section below is complete, and the user has explicitly authorized live crawling of that site.

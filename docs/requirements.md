@@ -71,7 +71,7 @@ Every requirement starts as **NOT STARTED**. Update the status only when the acc
 | T1-5 | A `docker-compose.yml` starts everything and allows `docker compose up --scale worker=4`. | Command succeeds with 4 workers consuming jobs (no fixed container names/ports on the worker service). | IN PROGRESS |
 | T1-6 | Settings come from environment variables. | All configuration (DB/Redis URLs, rate limits, UA, crawl limits, credentials) read from env vars. | IN PROGRESS |
 | T1-7 | **Tests:** unit tests for URL normalization, using saved HTML files rather than live sites. | Tests exist and pass in CI; no network access. | IN PROGRESS |
-| T1-8 | Unit tests for robots.txt checks. | As above. | NOT STARTED |
+| T1-8 | Unit tests for robots.txt checks. | As above. | DONE |
 | T1-9 | Unit tests for change detection. | As above. | IN PROGRESS |
 | T1-10 | Unit tests for HTML cleaning, using saved HTML fixtures. | As above; fixtures for each site stored in the repo. | IN PROGRESS |
 
@@ -96,8 +96,8 @@ Every requirement starts as **NOT STARTED**. Update the status only when the acc
 
 | ID | Requirement | Acceptance criteria | Status |
 |---|---|---|---|
-| POL-1 | Check **every** URL against the site's `robots.txt` before fetching. | Disallowed URLs are never fetched; covered by unit tests (T1-8). | NOT STARTED |
-| POL-2 | **Rate-limit per domain (host name), shared by all workers.** With 8 workers and 1 req/s, the site gets at most 1 req/s in total. A per-worker delay does not satisfy this; use a shared store (e.g. Redis token bucket). | Measured request rate to a host stays at the limit regardless of worker count (demonstrable against the local test server). | NOT STARTED |
+| POL-1 | Check **every** URL against the site's `robots.txt` before fetching. | Disallowed URLs are never fetched; covered by unit tests (T1-8). | DONE |
+| POL-2 | **Rate-limit per domain (host name), shared by all workers.** With 8 workers and 1 req/s, the site gets at most 1 req/s in total. A per-worker delay does not satisfy this; use a shared store (e.g. Redis token bucket). | Measured request rate to a host stays at the limit regardless of worker count (demonstrable against the local test server). | DONE |
 | POL-3 | On **429, 503 or connection errors**, retry with **exponential backoff and jitter**. | Retries observed with growing, jittered delays. | IN PROGRESS |
 | POL-4 | Honor `Retry-After`. | Next attempt is not earlier than `Retry-After`. **Must be handled, together with 429, before any live crawling (D-36).** | IN PROGRESS |
 

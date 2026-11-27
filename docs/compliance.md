@@ -19,7 +19,7 @@ A site is enabled in code (`FetchEnabled`, D-32) only once **all** of these hold
 
 ## Site A — bips.dev
 
-**Status: reviewed 2026-11-26; live-crawl readiness completed 2026-11-27 (Checkpoint D); fetching enabled in code 2026-11-27 (Checkpoint E2), without any request to bips.dev. Live crawling NOT yet authorized (Checkpoint E3).** Three test fixtures fetched with explicit authorization on 2026-11-26 (see below).
+**Status: reviewed 2026-11-26; live-crawl readiness completed 2026-11-27 (Checkpoint D); fetching enabled in code 2026-11-27 (Checkpoint E2); **one authorized live crawl completed 2026-11-27 (Checkpoint E3, crawl 32; results below).** Any further live crawl needs its own explicit authorization.** Three test fixtures fetched with explicit authorization on 2026-11-26 (see below).
 
 ### How this was checked
 
@@ -146,6 +146,38 @@ The crawler **stops the site by itself** on the first three (and on 401, 407, 45
 - `docker compose run --rm crawlctl resume-site -note "<what was checked>" bips`. It clears the cached robots.txt result and the throttling state first, then the stop; if that fails, the site stays stopped. The dispatcher then queues the waiting URLs again, and robots.txt is fetched again before any page. If the cause is still there, the site stops again on the first bad response.
 - If the workers were stopped too, start them again: `docker compose start worker dispatcher`.
 
+
+### Live crawl (Checkpoint E3)
+
+**Authorization.** Explicitly authorized by the user on **2026-11-27** for **one monitored live crawl**. The user confirmed that bips.dev was reachable in a browser with no newly discovered crawling restrictions or terms, and that the existing development data may be kept and added to.
+
+**Authorized scope.**
+
+| Item | Value |
+|---|---|
+| Site | `https://bips.dev/` only, including its robots.txt |
+| Mode | full |
+| Limits | 250 pages, depth 1 (Site A defaults) |
+| Rate | 1 request/s, shared by all workers |
+| Crawls | exactly one; no second crawl, no automatic resume |
+
+**Results (crawl 32, 2026-11-27).** One full crawl was submitted with `crawlctl submit https://bips.dev/` and the Site A defaults, and watched until it finished. Nothing was stopped or resumed, and the workers were stopped right after it finished. No second crawl was run.
+
+| Item | Result |
+|---|---|
+| Timing | Submitted 20:50:29 UTC; robots.txt fetched 20:50:30; last page 20:54:12; about 3 min 42 s |
+| Network requests | **221 in total**, from the site's request counter: **1 robots.txt request and 220 page requests**, with no redirects and no retries |
+| HTTP status | **220 page responses, all 200** (no 3xx, 4xx or 5xx); the robots.txt response was also 200 |
+| robots.txt | 200, allows everything (`User-agent: *`, `Disallow:`, `Allow: /`, plus a `Sitemap` line), the same rules as recorded on 2026-11-26 |
+| Bot challenge, CAPTCHA, site-wide stop, robots.txt restriction | None |
+| Rate | 221 requests in about 222 s (1.0 per second on average); at most 12 response completions in any 10-second window. Send times are not recorded per request (`fetched_at` is the time the response completed, and the worker's `fetch_ms` includes the rate-limit wait), so **the exact spacing between individual requests was not independently measured** in this crawl. The average rate is consistent with the 1 request/s limit; per-request spacing at the server is covered by the shared limiter's design and its end-to-end test (`TestSiteAPracticeRun`) |
+| Home page | Stored as a listing page (no document); found **219** BIP links, all queued at depth 1 (220 crawl URLs) |
+| Crawl URLs | 220: **218 completed** (home page and 217 BIPs), **2 extraction failures** |
+| Cleaned documents | **217** BIP documents, each with its first version; 1,857 links stored |
+| Failures | BIP 32 and BIP 62: "invalid document: preamble not found". The pages are fine (HTTP 200), but their article starts with a note (BIP 32: "RECENT CHANGES"; BIP 62: a "work in progress" notice) before the `<pre>` preamble block, which the adapter expects first. This is a limitation of the adapter, not a compliance issue; the two URLs stay failed (admin retry is Milestone 4) |
+| DEL-3, at least 100 cleaned documents for Site A | **Met: 217** (the export file itself is a later deliverable; a document with several versions needs a later, separately authorized incremental re-crawl or the local versioning demo) |
+
+**Deviations:** none from the authorized scope. One observation: the 2 extraction failures stayed under the stop threshold set for this crawl (more than 5 invalid documents), so the crawl was not stopped. Development data and volumes were kept; the crawl only added rows.
 
 ---
 

@@ -15,10 +15,13 @@ import (
 
 	"github.com/hibiken/asynq"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/redis/go-redis/v9"
 
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/config"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/fetch"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/queue"
+	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/ratelimit"
+	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/robots"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/server"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/sites/production"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/store"
@@ -63,11 +66,25 @@ func run() error {
 	if err != nil {
 		return fmt.Errorf("building site registry: %w", err)
 	}
-	fetcher, err := fetch.New(fetch.Options{
+	// Shared politeness state in Redis: the per-host rate limit (D-47) and
+	// the robots.txt cache (D-46).
+	rdb := redis.NewClient(&redis.Options{Addr: cfg.RedisAddr, DB: queue.RedisDB})
+	defer func() { _ = rdb.Close() }()
+	limiter := ratelimit.New(rdb, ratelimit.DefaultMaxWait)
+
+	opts := fetch.Options{
 		Timeout:   cfg.FetchTimeout,
 		MaxBytes:  cfg.FetchMaxBytes,
 		UserAgent: fetch.UserAgent(cfg.CrawlerContact),
-	})
+		Limiter:   limiter,
+	}
+	// robots.txt is fetched without the robots.txt gate, but rate-limited.
+	robotsFetcher, err := fetch.New(opts)
+	if err != nil {
+		return fmt.Errorf("creating robots.txt fetcher: %w", err)
+	}
+	opts.Gate = robots.NewChecker(rdb, robotsFetcher, robots.Options{})
+	fetcher, err := fetch.New(opts)
 	if err != nil {
 		return fmt.Errorf("creating fetcher: %w", err)
 	}

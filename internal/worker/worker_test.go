@@ -460,3 +460,41 @@ func TestSiteWithoutLinkExtractorDiscoversNothing(t *testing.T) {
 		t.Errorf("outcome = %+v", o)
 	}
 }
+
+// TestRobotsAndRateLimitOutcomes: an explicit Disallow fails the URL at once;
+// an unavailable robots.txt or a busy rate limit is retried no sooner than
+// its delay, and only fails after the last attempt (D-45, D-47).
+func TestRobotsAndRateLimitOutcomes(t *testing.T) {
+	disallowed := &fetch.Error{Kind: fetch.KindDisallowed, URL: "http://127.0.0.1:1/private/",
+		Err: fmt.Errorf("%w: /private/", fetch.ErrDisallowed)}
+	st := &fakeStore{row: pendingRow(), failChanged: true}
+	err := run(t, st, &fakeFetcher{err: disallowed}, firstOfThree)
+	if !errors.Is(err, asynq.SkipRetry) || len(st.failed) != 1 || !strings.Contains(st.failed[0], "disallowed by robots.txt") {
+		t.Errorf("Disallow: err %v, failed %q; want failed at once with the reason", err, st.failed)
+	}
+	if len(st.completed) != 0 || len(st.attempts) != 0 {
+		t.Errorf("Disallow stored a fetch or a retry: %+v %q", st.completed, st.attempts)
+	}
+
+	for name, fe := range map[string]*fetch.Error{
+		"robots.txt unavailable": {Kind: fetch.KindUnavailable, Retryable: true, RetryAfter: 2 * time.Minute,
+			Err: &fetch.UnavailableError{Err: errors.New("HTTP 503"), After: 2 * time.Minute}},
+		"rate limit busy": {Kind: fetch.KindRateLimited, Retryable: true, RetryAfter: 40 * time.Second, Err: errors.New("busy")},
+	} {
+		st := &fakeStore{row: pendingRow(), failChanged: true}
+		err := run(t, st, &fakeFetcher{err: fe}, firstOfThree)
+		var ra *queue.RetryAfterError
+		if !errors.As(err, &ra) || ra.After != fe.RetryAfter || errors.Is(err, asynq.SkipRetry) {
+			t.Errorf("%s: err %v, want a retry after %v", name, err, fe.RetryAfter)
+		}
+		if len(st.attempts) != 1 || len(st.failed)+len(st.completed) != 0 {
+			t.Errorf("%s: attempts %q, failed %q; want one recorded attempt", name, st.attempts, st.failed)
+		}
+
+		st = &fakeStore{row: pendingRow(), failChanged: true}
+		err = run(t, st, &fakeFetcher{err: fe}, lastOfThree)
+		if err == nil || errors.Is(err, asynq.SkipRetry) || len(st.failed) != 1 || !strings.HasPrefix(st.failed[0], "gave up after 3 attempts: ") {
+			t.Errorf("%s on the last attempt: err %v, failed %q", name, err, st.failed)
+		}
+	}
+}

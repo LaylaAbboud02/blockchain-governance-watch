@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"time"
 
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/document"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/urlnorm"
@@ -90,6 +91,10 @@ type Site struct {
 	// Limits apply when a submission gives none. Zero values fall back to
 	// the submission defaults.
 	Limits Limits
+	// RateInterval is the minimum time between two requests to the site's
+	// host, shared by all workers (POL-2, D-47). A fetcher with a rate
+	// limiter refuses a site without one.
+	RateInterval time.Duration
 }
 
 // Validate checks that the site definition is complete and consistent.
@@ -119,6 +124,9 @@ func (s Site) Validate() error {
 	}
 	if s.Limits.MaxPages < 0 || s.Limits.MaxDepth < 0 {
 		errs = append(errs, fmt.Errorf("negative limits %+v", s.Limits))
+	}
+	if s.RateInterval < 0 {
+		errs = append(errs, fmt.Errorf("negative rate interval %v", s.RateInterval))
 	}
 	if err := errors.Join(errs...); err != nil {
 		return fmt.Errorf("site %q: %w", s.Name, err)

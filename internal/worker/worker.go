@@ -8,7 +8,9 @@
 //
 //	success                   -> done (document or listing page, links, discovered URLs); task completes
 //	permanent failure         -> failed (with the fetch if a response arrived); SkipRetry, task archived
+//	                             (includes an explicit robots.txt Disallow: no request is sent)
 //	retryable, attempts left  -> last_error recorded; error returned, Asynq retries with backoff
+//	                             (includes robots.txt unavailable and a busy rate limit, honoring their delay)
 //	Retry-After over 6 hours  -> failed (with the fetch); SkipRetry, task archived (never retried early)
 //	retryable, final attempt  -> failed (with the fetch if a response arrived); error returned, task archived
 //	database error            -> nothing marked; error returned, Asynq retries (never treated as permanent)
@@ -121,9 +123,12 @@ func (h *Handler) ProcessTask(ctx context.Context, t *asynq.Task) error {
 			return fmt.Errorf("fetching %s: %w", cu.URL, err)
 		}
 		if !fe.Retryable {
+			// Including an explicit robots.txt Disallow: nothing was sent.
 			return h.failWithoutFetch(ctx, log, cu.ID, err.Error())
 		}
-		return h.retryOrGiveUp(ctx, log, cu.ID, a, nil, err.Error(), 0)
+		// Including robots.txt unavailable and the rate limit being busy:
+		// nothing was sent, and the retry waits at least fe.RetryAfter (D-45).
+		return h.retryOrGiveUp(ctx, log, cu.ID, a, nil, err.Error(), fe.RetryAfter)
 	}
 	log = log.With("status", res.StatusCode, "final_url", res.FinalURL, "fetch_ms", time.Since(start).Milliseconds())
 

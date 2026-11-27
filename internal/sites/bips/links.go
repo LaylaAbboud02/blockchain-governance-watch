@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/PuerkitoBio/goquery"
 
@@ -21,6 +22,10 @@ const (
 	DefaultMaxPages = 250
 	DefaultMaxDepth = 1
 )
+
+// RateInterval is bips.dev's request rate: one request per second, shared
+// by all workers (docs/compliance.md, D-47).
+const RateInterval = time.Second
 
 // IsListing reports the home page, which lists the BIPs but is not a BIP
 // itself. It is stored with its links and no document (D-44).

@@ -4,8 +4,10 @@
 // the crawler's User-Agent (COMP-3) and classifies each result as OK,
 // retryable or permanent.
 //
-// It does not check robots.txt, rate-limit, send conditional requests or
-// retry; those belong to the worker in later milestones.
+// Before the first request and before every redirect it also asks the
+// optional Gate (robots.txt, D-45) and Limiter (shared per-host rate limit,
+// D-47). It does not send conditional requests or retry; retries belong to
+// the worker and the queue.
 package fetch
 
 import (
@@ -29,7 +31,9 @@ import (
 
 // Product and RepositoryURL identify the crawler in its User-Agent.
 const (
-	Product       = "BlockchainGovernanceWatch/0.1"
+	// ProductToken is the crawler's name, matched against robots.txt user-agent lines.
+	ProductToken  = "BlockchainGovernanceWatch"
+	Product       = ProductToken + "/0.1"
 	RepositoryURL = "https://github.com/LaylaAbboud02/blockchain-governance-watch"
 )
 
@@ -57,10 +61,57 @@ type Options struct {
 	MaxBytes     int64         // largest accepted body, after decompression
 	UserAgent    string
 	MaxRedirects int // 0 means DefaultMaxRedirects
+
+	// Gate, if set, decides whether a page URL may be fetched (robots.txt).
+	// It is asked for the requested URL and every redirect target; robots.txt
+	// itself (FetchRobots) is never gated.
+	Gate Gate
+	// Limiter, if set, spaces requests per host. Every request, including
+	// robots.txt and each redirect, waits for a slot. With a limiter, a site
+	// without a rate (Site.RateInterval) is refused.
+	Limiter Limiter
 }
+
+// Gate decides whether a URL may be fetched. It returns nil, ErrDisallowed
+// (a permanent refusal), an *UnavailableError (try again later), or another
+// error (also retried later; nothing is fetched).
+type Gate interface {
+	Allow(ctx context.Context, site sites.Site, rawURL string) error
+}
+
+// Limiter reserves a request slot for a host and waits for it (D-47). Its
+// errors are retryable; one with a RetryAfter() method says when to retry.
+type Limiter interface {
+	Wait(ctx context.Context, host string, interval time.Duration) error
+}
+
+// ErrDisallowed means robots.txt disallows the URL for this crawler.
+var ErrDisallowed = errors.New("disallowed by robots.txt")
+
+// UnavailableError means the site's robots.txt could not be obtained (429,
+// 5xx, network error). No page is fetched until it can; After is when to
+// try again (D-45).
+type UnavailableError struct {
+	Err   error
+	After time.Duration
+}
+
+func (e *UnavailableError) Error() string {
+	return fmt.Sprintf("robots.txt unavailable: %v", e.Err)
+}
+
+func (e *UnavailableError) Unwrap() error { return e.Err }
+
+// RetryAfter is when to try again.
+func (e *UnavailableError) RetryAfter() time.Duration { return e.After }
+
+// retryAfterer is implemented by errors that say when to retry.
+type retryAfterer interface{ RetryAfter() time.Duration }
 
 // Fetcher fetches pages over HTTP. It is safe for concurrent use.
 type Fetcher struct {
+	gate         Gate
+	limiter      Limiter
 	transport    http.RoundTripper
 	timeout      time.Duration
 	maxBytes     int64
@@ -96,6 +147,8 @@ func New(opts Options) (*Fetcher, error) {
 		IdleConnTimeout:       90 * time.Second,
 	}
 	return &Fetcher{
+		gate:         opts.Gate,
+		limiter:      opts.Limiter,
 		transport:    transport,
 		timeout:      opts.Timeout,
 		maxBytes:     opts.MaxBytes,
@@ -151,6 +204,11 @@ const (
 	KindNetwork   Kind = "network"  // connection refused/reset, DNS failure, ...
 	KindTLS       Kind = "tls"      // certificate or handshake failure
 	KindCancelled Kind = "canceled" // the caller's context was canceled
+
+	KindDisallowed  Kind = "disallowed"         // robots.txt disallows the URL; nothing was sent
+	KindUnavailable Kind = "robots_unavailable" // robots.txt could not be obtained; retried later
+	KindRateLimited Kind = "rate_limited"       // no request slot within the limiter's max wait; retried later
+	KindPolicy      Kind = "policy_error"       // robots.txt or the rate limit could not be checked; retried later
 )
 
 // Errors that Error wraps, for errors.Is.
@@ -166,6 +224,9 @@ type Error struct {
 	Retryable bool
 	URL       string
 	Err       error
+	// RetryAfter, when set, is the earliest time to retry (robots.txt
+	// unavailable, rate limit busy).
+	RetryAfter time.Duration
 }
 
 func (e *Error) Error() string {
@@ -184,41 +245,21 @@ func IsRetryable(err error) bool {
 // HTTP exchange, or an *Error when the fetch was refused or failed before a
 // complete response was read.
 func (f *Fetcher) Fetch(ctx context.Context, site sites.Site, rawURL string) (*Result, error) {
-	if site.Method != sites.FetchHTTP {
-		return nil, &Error{Kind: KindRefused, URL: rawURL, Err: fmt.Errorf("site %q does not use plain HTTP", site.Name)}
-	}
-	requested, err := site.CheckFetch(rawURL)
+	requested, err := f.checkSite(site, rawURL)
 	if err != nil {
-		return nil, &Error{Kind: KindRefused, URL: rawURL, Err: err}
+		return nil, err
+	}
+	// robots.txt and the rate limit are checked before the fetch timeout
+	// starts: waiting for a request slot is not part of the fetch.
+	if err := f.policies(ctx, site, requested, true); err != nil {
+		return nil, policyError(requested, err)
 	}
 
 	ctx, cancel := context.WithTimeout(ctx, f.timeout)
 	defer cancel()
-
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, requested, nil)
+	resp, err := f.send(ctx, site, requested, true, "text/html,application/xhtml+xml")
 	if err != nil {
-		return nil, &Error{Kind: KindRefused, URL: requested, Err: err}
-	}
-	f.setHeaders(req)
-
-	// A per-call client shares the transport but checks redirects against this site.
-	client := &http.Client{
-		Transport: f.transport,
-		CheckRedirect: func(next *http.Request, via []*http.Request) error {
-			if len(via) > f.maxRedirects {
-				return fmt.Errorf("%w (more than %d)", ErrTooManyRedirects, f.maxRedirects)
-			}
-			if _, err := site.CheckFetch(next.URL.String()); err != nil {
-				return fmt.Errorf("%w: %v", ErrRedirectNotAllowed, err)
-			}
-			f.setHeaders(next)
-			return nil
-		},
-	}
-
-	resp, err := client.Do(req)
-	if err != nil {
-		return nil, classifyTransportError(ctx, requested, err)
+		return nil, err
 	}
 	defer func() { _ = resp.Body.Close() }()
 
@@ -256,9 +297,143 @@ func (f *Fetcher) Fetch(ctx context.Context, site sites.Site, rawURL string) (*R
 	return r, nil
 }
 
-func (f *Fetcher) setHeaders(req *http.Request) {
+// MaxRobotsBytes is how much of a robots.txt file is read (RFC 9309 requires
+// parsing at least 500 KiB); the rest is ignored, not an error.
+const MaxRobotsBytes = 500 << 10
+
+// RobotsResult is a completed robots.txt request.
+type RobotsResult struct {
+	URL        string // normalized robots.txt URL that was requested
+	StatusCode int
+	Body       []byte // at most MaxRobotsBytes
+	RetryAfter time.Duration
+}
+
+// FetchRobots fetches the site's /robots.txt. It returns a result for every
+// completed HTTP exchange, whatever the status and content type, and an
+// *Error otherwise. robots.txt is not gated, but it is rate-limited and its
+// redirects must stay on the site (D-46).
+func (f *Fetcher) FetchRobots(ctx context.Context, site sites.Site) (*RobotsResult, error) {
+	requested, err := f.checkSite(site, site.Scheme+"://"+site.Host+"/robots.txt")
+	if err != nil {
+		return nil, err
+	}
+	if err := f.policies(ctx, site, requested, false); err != nil {
+		return nil, policyError(requested, err)
+	}
+
+	ctx, cancel := context.WithTimeout(ctx, f.timeout)
+	defer cancel()
+	resp, err := f.send(ctx, site, requested, false, "text/plain, */*;q=0.5")
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, MaxRobotsBytes))
+	if err != nil {
+		return nil, classifyTransportError(ctx, requested, err)
+	}
+	r := &RobotsResult{URL: requested, StatusCode: resp.StatusCode, Body: body}
+	if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500 {
+		r.RetryAfter = parseRetryAfter(resp.Header.Get("Retry-After"), time.Now())
+	}
+	return r, nil
+}
+
+// checkSite checks the fetch method and the site's origin and live-fetch
+// gate, before any network access.
+func (f *Fetcher) checkSite(site sites.Site, rawURL string) (string, error) {
+	if site.Method != sites.FetchHTTP {
+		return "", &Error{Kind: KindRefused, URL: rawURL, Err: fmt.Errorf("site %q does not use plain HTTP", site.Name)}
+	}
+	norm, err := site.CheckFetch(rawURL)
+	if err != nil {
+		return "", &Error{Kind: KindRefused, URL: rawURL, Err: err}
+	}
+	if f.limiter != nil && site.RateInterval <= 0 {
+		return "", &Error{Kind: KindRefused, URL: rawURL, Err: fmt.Errorf("site %q has no rate limit", site.Name)}
+	}
+	return norm, nil
+}
+
+// policies asks the gate (when gated) and then waits for a request slot.
+func (f *Fetcher) policies(ctx context.Context, site sites.Site, target string, gated bool) error {
+	if gated && f.gate != nil {
+		if err := f.gate.Allow(ctx, site, target); err != nil {
+			return err
+		}
+	}
+	if f.limiter != nil {
+		return f.limiter.Wait(ctx, site.Host, site.RateInterval)
+	}
+	return nil
+}
+
+// send performs a GET to an already checked URL. Every redirect target must
+// stay on the site and pass the same policies as the first request.
+func (f *Fetcher) send(ctx context.Context, site sites.Site, target string, gated bool, accept string) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
+	if err != nil {
+		return nil, &Error{Kind: KindRefused, URL: target, Err: err}
+	}
+	f.setHeaders(req, accept)
+
+	// A per-call client shares the transport but checks redirects against this site.
+	client := &http.Client{
+		Transport: f.transport,
+		CheckRedirect: func(next *http.Request, via []*http.Request) error {
+			if len(via) > f.maxRedirects {
+				return fmt.Errorf("%w (more than %d)", ErrTooManyRedirects, f.maxRedirects)
+			}
+			norm, err := site.CheckFetch(next.URL.String())
+			if err != nil {
+				return fmt.Errorf("%w: %v", ErrRedirectNotAllowed, err)
+			}
+			if err := f.policies(next.Context(), site, norm, gated); err != nil {
+				return err
+			}
+			f.setHeaders(next, accept)
+			return nil
+		},
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, classifyTransportError(ctx, target, err)
+	}
+	return resp, nil
+}
+
+func (f *Fetcher) setHeaders(req *http.Request, accept string) {
 	req.Header.Set("User-Agent", f.userAgent)
-	req.Header.Set("Accept", "text/html,application/xhtml+xml")
+	req.Header.Set("Accept", accept)
+}
+
+// policyError classifies a gate or limiter error, or returns nil if err is
+// not one. Nothing was sent for the URL it refers to.
+func policyErrorKind(url string, err error) *Error {
+	var unavailable *UnavailableError
+	var ra retryAfterer
+	switch {
+	case errors.Is(err, ErrDisallowed):
+		return &Error{Kind: KindDisallowed, URL: url, Err: err}
+	case errors.As(err, &unavailable):
+		return &Error{Kind: KindUnavailable, Retryable: true, URL: url, Err: err, RetryAfter: unavailable.After}
+	case errors.As(err, &ra):
+		return &Error{Kind: KindRateLimited, Retryable: true, URL: url, Err: err, RetryAfter: ra.RetryAfter()}
+	}
+	return nil
+}
+
+func policyError(url string, err error) *Error {
+	if e := policyErrorKind(url, err); e != nil {
+		return e
+	}
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return &Error{Kind: KindCancelled, Retryable: true, URL: url, Err: err}
+	}
+	// For example Redis is unreachable: robots.txt or the rate limit cannot
+	// be checked, so nothing is fetched and the URL is retried.
+	return &Error{Kind: KindPolicy, Retryable: true, URL: url, Err: err}
 }
 
 // classifyStatus maps a status code and content type to an outcome (POL-3 lists 429 and 503).
@@ -333,6 +508,9 @@ func isDigits(s string) bool {
 
 // classifyTransportError turns a failure without a complete response into an *Error.
 func classifyTransportError(ctx context.Context, url string, err error) *Error {
+	if pe := policyErrorKind(url, err); pe != nil {
+		return pe // a redirect target was disallowed, or had to wait too long
+	}
 	e := &Error{URL: url, Err: err}
 	var dnsErr *net.DNSError
 	var certErr *tls.CertificateVerificationError

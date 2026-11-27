@@ -215,6 +215,7 @@ func TestDuplicateListingRunAddsNothing(t *testing.T) {
 	p := newPipeline(t, options{})
 	p.fixtures.setPage("/", listPage("", 1, 2, 3))
 	_, ids := p.crawl(p.fixtures, 10, 1, "/")
+	p.claim() // a task acts only on a queued row (D-52)
 	task, _ := queue.NewTask(ids[0])
 	for range 3 {
 		if err := p.handler.ProcessTask(bgctx, task); err != nil {

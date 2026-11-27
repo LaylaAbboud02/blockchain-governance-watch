@@ -32,6 +32,7 @@ import (
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/robots"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/sites"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/sites/bips"
+	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/sitestop"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/store"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/testenv"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/worker"
@@ -46,6 +47,8 @@ const testSiteName = "bips-test"
 type reply struct {
 	status     int
 	retryAfter string
+	header     http.Header // extra response headers
+	body       string      // replaces the default body when set
 }
 
 // fixtureServer is a local httptest server serving BIP pages by path, with
@@ -103,8 +106,15 @@ func (f *fixtureServer) serve(w http.ResponseWriter, r *http.Request) {
 		if next.retryAfter != "" {
 			w.Header().Set("Retry-After", next.retryAfter)
 		}
+		for k, v := range next.header {
+			w.Header()[k] = v
+		}
 		w.WriteHeader(next.status)
-		if next.status != http.StatusNotModified {
+		switch {
+		case next.status == http.StatusNotModified:
+		case next.body != "":
+			_, _ = w.Write([]byte(next.body))
+		default:
 			_, _ = w.Write([]byte("<p>scripted failure</p>"))
 		}
 	case ok && hasValidators:
@@ -209,6 +219,9 @@ type options struct {
 	// robotsUnavailableTTL is how long an unavailable robots.txt is cached
 	// (default 200ms).
 	robotsUnavailableTTL time.Duration
+	// noStop runs without the site-wide stop (D-51), for the tests of the
+	// retry machinery itself (D-37, D-39), which the stop would cut short.
+	noStop bool
 }
 
 // pipeline is the system under test: PostgreSQL, Redis, Asynq worker servers
@@ -224,6 +237,8 @@ type pipeline struct {
 	paged     *fixtureServer // the paginated test site, when options.paged
 	practice  *fixtureServer // Site A's practice copy, when options.practice
 	registry  *sites.Registry
+	rdb       *redis.Client
+	stops     *sitestop.Stops // nil with options.noStop
 	handler   *worker.Handler
 	disp      *dispatcher.Dispatcher
 	opts      options
@@ -285,8 +300,20 @@ func newPipeline(t *testing.T, opts options) *pipeline {
 	// robots.txt checker (with its own, ungated fetcher) as the page gate.
 	rdb := redis.NewClient(&redis.Options{Addr: p.redis.Addr, DB: p.redis.DB})
 	t.Cleanup(func() { _ = rdb.Close() })
+	p.rdb = rdb
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	if testing.Verbose() {
+		logger = slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
+	}
 	fopts := fetch.Options{Timeout: 5 * time.Second, MaxBytes: 5 << 20, Contact: "e2e@example.org",
 		Limiter: ratelimit.New(rdb, 10*time.Second)}
+	if opts.noStop {
+		// Test sites are not marked Local, so they need a stopper: one that never stops.
+		fopts.Stopper = neverStop{}
+	} else {
+		p.stops = sitestop.New(p.store, rdb, logger)
+		fopts.Stopper = p.stops
+	}
 	robotsFetcher, err := fetch.New(fopts)
 	if err != nil {
 		t.Fatal(err)
@@ -296,10 +323,6 @@ func newPipeline(t *testing.T, opts options) *pipeline {
 	fetcher, err := fetch.New(fopts)
 	if err != nil {
 		t.Fatal(err)
-	}
-	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	if testing.Verbose() {
-		logger = slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
 	}
 	p.handler = worker.NewHandler(p.store, p.registry, fetcher, logger)
 
@@ -348,6 +371,16 @@ func (p *pipeline) startWorker(h asynq.Handler) {
 	}
 	p.servers = append(p.servers, srv)
 	p.t.Cleanup(srv.Shutdown)
+}
+
+// neverStop is a fetch.Stopper that never stops a site (options.noStop).
+type neverStop struct{}
+
+func (neverStop) Authorize(context.Context, sites.Site) (fetch.Ticket, error) {
+	return fetch.Ticket{}, nil
+}
+func (neverStop) Observe(context.Context, sites.Site, fetch.Ticket, fetch.Response) error {
+	return nil
 }
 
 func (p *pipeline) runOnce() dispatcher.Stats {

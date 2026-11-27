@@ -17,7 +17,8 @@ func registry(t *testing.T) *sites.Registry {
 	r, err := sites.NewRegistry(
 		sites.Site{Name: "live", Scheme: "https", Host: "bips.dev", Method: sites.FetchHTTP, FetchEnabled: false, Extract: extract},
 		sites.Site{Name: "a", Scheme: "http", Host: "127.0.0.1:1001", Method: sites.FetchHTTP, FetchEnabled: true, Extract: extract},
-		sites.Site{Name: "b", Scheme: "http", Host: "127.0.0.1:1002", Method: sites.FetchHTTP, FetchEnabled: true, Extract: extract},
+		sites.Site{Name: "b", Scheme: "http", Host: "127.0.0.1:1002", Method: sites.FetchHTTP, FetchEnabled: true, Extract: extract,
+			Limits: sites.Limits{MaxPages: 250, MaxDepth: 1}},
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -30,8 +31,8 @@ func TestValidate(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Validate() error = %v", err)
 	}
-	if site != "a" || !reflect.DeepEqual(urls, []string{"http://127.0.0.1:1001/9/", "http://127.0.0.1:1001/3/"}) {
-		t.Errorf("Validate() = %q, %q", site, urls)
+	if site.Name != "a" || !reflect.DeepEqual(urls, []string{"http://127.0.0.1:1001/9/", "http://127.0.0.1:1001/3/"}) {
+		t.Errorf("Validate() = %q, %q", site.Name, urls)
 	}
 }
 
@@ -64,29 +65,72 @@ func TestValidateRejects(t *testing.T) {
 type fakeStore struct {
 	site  string
 	urls  []string
+	opts  store.CrawlOptions
 	calls int
 }
 
-func (f *fakeStore) CreateCrawlWithURLs(_ context.Context, site string, urls []string, _ store.CrawlOptions) (int64, []int64, error) {
+func (f *fakeStore) CreateCrawlWithURLs(_ context.Context, site string, urls []string, opts store.CrawlOptions) (int64, []int64, error) {
 	f.calls++
-	f.site, f.urls = site, urls
+	f.site, f.urls, f.opts = site, urls, opts
 	return 5, []int64{10, 11}, nil
 }
 
 func TestCrawl(t *testing.T) {
 	st := &fakeStore{}
-	id, ids, site, err := Crawl(context.Background(), st, registry(t), []string{"http://127.0.0.1:1001/9/", "http://127.0.0.1:1001/3/"})
-	if err != nil || id != 5 || len(ids) != 2 || site != "a" {
-		t.Fatalf("Crawl() = %d %v %q %v", id, ids, site, err)
+	id, ids, site, opts, err := Crawl(context.Background(), st, registry(t), []string{"http://127.0.0.1:1002/9/", "http://127.0.0.1:1002/3/"}, Defaults())
+	if err != nil || id != 5 || len(ids) != 2 || site.Name != "b" {
+		t.Fatalf("Crawl() = %d %v %q %v", id, ids, site.Name, err)
 	}
-	if st.calls != 1 || st.site != "a" || len(st.urls) != 2 {
-		t.Errorf("store got %d calls: %q %q", st.calls, st.site, st.urls)
+	want := store.CrawlOptions{Mode: store.ModeFull, MaxPages: 250, MaxDepth: 1}
+	if st.calls != 1 || st.site != "b" || len(st.urls) != 2 || st.opts != want || opts != want {
+		t.Errorf("store got %d calls: %q %q %+v (returned %+v)", st.calls, st.site, st.urls, st.opts, opts)
 	}
 
 	// A rejected submission never reaches the store.
-	st = &fakeStore{}
-	_, _, _, err = Crawl(context.Background(), st, registry(t), []string{"http://127.0.0.1:1001/9/", "https://bips.dev/9/"})
-	if err == nil || st.calls != 0 {
-		t.Errorf("mixed submission: err = %v, store calls = %d", err, st.calls)
+	for name, tt := range map[string]struct {
+		urls []string
+		opts Options
+	}{
+		"mixed sites":            {[]string{"http://127.0.0.1:1001/9/", "https://bips.dev/9/"}, Defaults()},
+		"fewer pages than seeds": {[]string{"http://127.0.0.1:1001/9/", "http://127.0.0.1:1001/3/"}, Options{MaxPages: 1, MaxDepth: 0}},
+		"bad mode":               {[]string{"http://127.0.0.1:1001/9/"}, Options{Mode: "partial", MaxPages: SiteDefault, MaxDepth: SiteDefault}},
+	} {
+		st := &fakeStore{}
+		if _, _, _, _, err := Crawl(context.Background(), st, registry(t), tt.urls, tt.opts); err == nil || st.calls != 0 {
+			t.Errorf("%s: err = %v, store calls = %d", name, err, st.calls)
+		}
+	}
+}
+
+func TestResolve(t *testing.T) {
+	withLimits := sites.Site{Name: "s", Limits: sites.Limits{MaxPages: 250, MaxDepth: 1}}
+	noLimits := sites.Site{Name: "s"}
+	tests := []struct {
+		name  string
+		site  sites.Site
+		opts  Options
+		seeds int
+		want  store.CrawlOptions
+		ok    bool
+	}{
+		{"site defaults", withLimits, Defaults(), 1, store.CrawlOptions{Mode: "full", MaxPages: 250, MaxDepth: 1}, true},
+		{"no site limits: seeds only", noLimits, Defaults(), 3, store.CrawlOptions{Mode: "full", MaxPages: DefaultMaxPages, MaxDepth: 0}, true},
+		{"default pages raised to the seed count", noLimits, Defaults(), 150, store.CrawlOptions{Mode: "full", MaxPages: 150, MaxDepth: 0}, true},
+		{"explicit", withLimits, Options{Mode: "incremental", MaxPages: 10, MaxDepth: 0}, 2, store.CrawlOptions{Mode: "incremental", MaxPages: 10, MaxDepth: 0}, true},
+		{"empty mode is full", withLimits, Options{MaxPages: 5, MaxDepth: 2}, 1, store.CrawlOptions{Mode: "full", MaxPages: 5, MaxDepth: 2}, true},
+		{"zero pages", withLimits, Options{MaxPages: 0, MaxDepth: 0}, 1, store.CrawlOptions{}, false},
+		{"too many pages", withLimits, Options{MaxPages: MaxMaxPages + 1, MaxDepth: 0}, 1, store.CrawlOptions{}, false},
+		{"too deep", withLimits, Options{MaxPages: 5, MaxDepth: MaxMaxDepth + 1}, 1, store.CrawlOptions{}, false},
+		{"negative depth", withLimits, Options{MaxPages: 5, MaxDepth: -2}, 1, store.CrawlOptions{}, false},
+		{"fewer pages than seeds", withLimits, Options{MaxPages: 2, MaxDepth: 0}, 3, store.CrawlOptions{}, false},
+	}
+	for _, tt := range tests {
+		got, err := tt.opts.Resolve(tt.site, tt.seeds)
+		if tt.ok && (err != nil || got != tt.want) {
+			t.Errorf("%s: Resolve() = %+v, %v; want %+v", tt.name, got, err, tt.want)
+		}
+		if !tt.ok && err == nil {
+			t.Errorf("%s: Resolve() = %+v, want an error", tt.name, got)
+		}
 	}
 }

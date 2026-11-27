@@ -31,12 +31,12 @@ func (p *pipeline) submit(paths ...string) (int64, []int64) {
 	for i, path := range paths {
 		urls[i] = p.fixtures.url(path)
 	}
-	crawlID, ids, site, err := submit.Crawl(bgctx, p.store, p.registry, urls)
+	crawlID, ids, site, _, err := submit.Crawl(bgctx, p.store, p.registry, urls, submit.Defaults())
 	if err != nil {
 		p.t.Fatalf("submitting crawl: %v", err)
 	}
-	if site != testSiteName {
-		p.t.Fatalf("site = %q", site)
+	if site.Name != testSiteName {
+		p.t.Fatalf("site = %q", site.Name)
 	}
 	return crawlID, ids
 }
@@ -360,7 +360,7 @@ func TestPermanentFailuresAreArchivedAtOnce(t *testing.T) {
 func TestLiveFetchGate(t *testing.T) {
 	p := newPipeline(t, options{workers: 1, maxRetry: 3, dispatch: true})
 
-	if _, _, _, err := submit.Crawl(bgctx, p.store, p.registry, []string{"https://bips.dev/9/"}); err == nil ||
+	if _, _, _, _, err := submit.Crawl(bgctx, p.store, p.registry, []string{"https://bips.dev/9/"}, submit.Defaults()); err == nil ||
 		!strings.Contains(err.Error(), "fetching is disabled") {
 		t.Fatalf("submission of bips.dev: err = %v, want refusal", err)
 	}

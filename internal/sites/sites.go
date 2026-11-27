@@ -7,7 +7,9 @@ package sites
 import (
 	"errors"
 	"fmt"
+	"net"
 	"net/url"
+	"strings"
 	"time"
 
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/document"
@@ -76,10 +78,16 @@ type Site struct {
 	// Method is how pages are fetched.
 	Method FetchMethod
 	// FetchEnabled allows network requests to this site. It is false for every
-	// real site until robots.txt enforcement, the shared rate limiter, a
-	// crawler contact and 429/Retry-After handling exist and live crawling is
-	// explicitly authorized (D-27, D-32). Tests enable it for local servers.
+	// real site until live crawling is explicitly authorized (D-27, D-32,
+	// D-49). Tests enable it for local servers.
 	FetchEnabled bool
+	// Local marks a site served by a local test server or the Compose demo
+	// fixture server, never a real website. Only local sites may be fetched
+	// without a crawler contact; every other site needs CRAWLER_CONTACT, so a
+	// site that is not marked fails closed (D-33, D-50). Validate accepts it
+	// only for loopback, "localhost", single-label (Docker service) and
+	// ".test" hosts.
+	Local bool
 	// Extract turns a fetched page into a document.
 	Extract Extractor
 	// IsListing reports pages that only lead to other pages, such as an
@@ -111,6 +119,8 @@ func (s Site) Validate() error {
 	} else if s.Scheme != "" {
 		if !isNormalizedHost(s.Scheme, s.Host) {
 			errs = append(errs, fmt.Errorf("host %q is not a normalized host[:port]", s.Host))
+		} else if s.Local && !isLocalHost(s.Host) {
+			errs = append(errs, fmt.Errorf("host %q is not a local host, so the site cannot be marked local", s.Host))
 		}
 	}
 	if s.Method != FetchHTTP {
@@ -145,6 +155,26 @@ func isNormalizedHost(scheme, host string) bool {
 	u, err := url.Parse(norm)
 	return err == nil && u.Host == host && u.Path == "/"
 }
+
+// isLocalHost reports whether a normalized host[:port] can only be a local
+// server: a loopback IP, "localhost" or a name under it, a single-label name
+// (a Docker Compose service such as "fixture-server") or a name under the
+// reserved ".test" domain (RFC 2606). Public hosts such as "bips.dev" are not.
+func isLocalHost(hostport string) bool {
+	host := hostport
+	if h, _, err := net.SplitHostPort(hostport); err == nil {
+		host = h
+	}
+	if ip := net.ParseIP(host); ip != nil {
+		return ip.IsLoopback()
+	}
+	return host == "localhost" || strings.HasSuffix(host, ".localhost") ||
+		strings.HasSuffix(host, ".test") || !strings.Contains(host, ".")
+}
+
+// NeedsContact reports whether fetching the site requires a crawler
+// contact: it can be fetched and is not a local server (D-50).
+func (s Site) NeedsContact() bool { return s.FetchEnabled && !s.Local }
 
 // CheckURL normalizes raw and checks that it uses the site's scheme and host.
 // It returns the normalized URL.
@@ -199,6 +229,29 @@ func NewRegistry(list ...Site) (*Registry, error) {
 		names[s.Name], origins[origin] = true, true
 	}
 	return &Registry{sites: append([]Site(nil), list...)}, nil
+}
+
+// ErrContactRequired means a real site can be fetched but no crawler
+// contact is configured.
+var ErrContactRequired = errors.New("CRAWLER_CONTACT is required to fetch a real site (D-33)")
+
+// RequireContact fails closed when any site that is not local has fetching
+// enabled and contact is empty. The worker calls it at startup and refuses
+// to run, so a real site is never fetched without a contact (D-50).
+func (r *Registry) RequireContact(contact string) error {
+	if strings.TrimSpace(contact) != "" {
+		return nil
+	}
+	var names []string
+	for _, s := range r.sites {
+		if s.NeedsContact() {
+			names = append(names, fmt.Sprintf("%s (%s://%s)", s.Name, s.Scheme, s.Host))
+		}
+	}
+	if len(names) > 0 {
+		return fmt.Errorf("%w: fetching is enabled for %s", ErrContactRequired, strings.Join(names, ", "))
+	}
+	return nil
 }
 
 // Sites returns the registered sites in registration order.

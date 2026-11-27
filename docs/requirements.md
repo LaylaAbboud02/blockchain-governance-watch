@@ -56,7 +56,7 @@ Every requirement starts as **NOT STARTED**. Update the status only when the acc
 | SITE-5 | Scraping sandboxes such as `books.toscrape.com` may be used for at most one site. | At most one sandbox site used (currently none planned). | NOT STARTED |
 | COMP-1 | Honor each site's `robots.txt`. | See POL-1; documented per site in the report. Per-site record: [compliance.md](compliance.md) (Site A reviewed; B and C pending). | IN PROGRESS |
 | COMP-2 | Honor each site's terms of service; if the terms forbid crawling, pick another site. | ToS reviewed and recorded for each site before its adapter is built. Site A reviewed 2026-11-26 in [compliance.md](compliance.md); B and C pending. | IN PROGRESS |
-| COMP-3 | Use a descriptive `User-Agent` with a contact address. | All requests (HTTP and headless) send the configured UA; contact address comes from configuration, not hardcoded. | IN PROGRESS |
+| COMP-3 | Use a descriptive `User-Agent` with a contact address. | All requests (HTTP and headless) send the configured UA; contact address comes from configuration, not hardcoded. HTTP: done, and since Milestone 3 Checkpoint D a real site is never fetched without `CRAWLER_CONTACT` (D-50). Headless requests come with Site B. | IN PROGRESS |
 | COMP-4 | Do not crawl behind logins, paywalls or CAPTCHAs. | Crawl boundaries exclude such pages. | NOT STARTED |
 | COMP-5 | Do not try to bypass bot detection. | No evasion techniques (UA spoofing, fingerprint evasion, CAPTCHA solving). | IN PROGRESS |
 

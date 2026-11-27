@@ -12,6 +12,10 @@ Each page was fetched exactly once on 2026-11-26, one request at a time, with th
 
 Do not edit these files: tests depend on the real markup. To refresh a fixture, get the user's authorization first and update this table.
 
+## Synthetic home page
+
+`synthetic-home.html` is **not** from bips.dev: it was written for this project on 2026-11-27 (Milestone 3, Checkpoint D) and was not fetched from anywhere. It stands in for the bips.dev home page, the Site A crawl seed, in tests and in the local demo (served at `/` by the demo fixture server). It links only to the three saved BIPs above, in canonical and non-canonical forms, plus navigation, sorting and external links that must be recorded but not followed. Its layout imitates only what the compliance check recorded about the real home page ([docs/compliance.md](../../../../docs/compliance.md)), so the real page's markup is still unverified; the preflight checklist covers that during the authorized live crawl. It contains no BIP text.
+
 ## Licences
 
 - **BIP text** is owned by the respective BIP authors and licensed as shown in the table (and in each BIP's `License:` header), from the [bitcoin/bips](https://github.com/bitcoin/bips) repository.

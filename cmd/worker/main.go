@@ -66,6 +66,11 @@ func run() error {
 	if err != nil {
 		return fmt.Errorf("building site registry: %w", err)
 	}
+	// Fail closed: refuse to start if a real site can be fetched without a
+	// crawler contact (D-33, D-50). The fetcher checks it again per request.
+	if err := registry.RequireContact(cfg.CrawlerContact); err != nil {
+		return err
+	}
 	// Shared politeness state in Redis: the per-host rate limit (D-47) and
 	// the robots.txt cache (D-46).
 	rdb := redis.NewClient(&redis.Options{Addr: cfg.RedisAddr, DB: queue.RedisDB})
@@ -73,10 +78,10 @@ func run() error {
 	limiter := ratelimit.New(rdb, ratelimit.DefaultMaxWait)
 
 	opts := fetch.Options{
-		Timeout:   cfg.FetchTimeout,
-		MaxBytes:  cfg.FetchMaxBytes,
-		UserAgent: fetch.UserAgent(cfg.CrawlerContact),
-		Limiter:   limiter,
+		Timeout:  cfg.FetchTimeout,
+		MaxBytes: cfg.FetchMaxBytes,
+		Contact:  cfg.CrawlerContact,
+		Limiter:  limiter,
 	}
 	// robots.txt is fetched without the robots.txt gate, but rate-limited.
 	robotsFetcher, err := fetch.New(opts)

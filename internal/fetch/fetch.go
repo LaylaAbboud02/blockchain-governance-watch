@@ -38,8 +38,8 @@ const (
 )
 
 // UserAgent returns the crawler's descriptive User-Agent. contact (from
-// CRAWLER_CONTACT) is optional for local testing and required before live
-// crawling (D-33).
+// CRAWLER_CONTACT) is optional for local sites only; a Fetcher refuses
+// every other site without it (D-33, D-50).
 func UserAgent(contact string) string {
 	if contact == "" {
 		return fmt.Sprintf("%s (+%s)", Product, RepositoryURL)
@@ -55,11 +55,14 @@ const (
 	DefaultMaxRedirects   = 5
 )
 
-// Options configure a Fetcher. Timeout, MaxBytes and UserAgent are required.
+// Options configure a Fetcher. Timeout and MaxBytes are required.
 type Options struct {
-	Timeout      time.Duration // whole fetch, including the body
-	MaxBytes     int64         // largest accepted body, after decompression
-	UserAgent    string
+	Timeout  time.Duration // whole fetch, including the body
+	MaxBytes int64         // largest accepted body, after decompression
+	// Contact is CRAWLER_CONTACT. It is put in the User-Agent (UserAgent),
+	// and without it only local sites (Site.Local) are fetched: every
+	// other site is refused before any network access (D-33, D-50).
+	Contact      string
 	MaxRedirects int // 0 means DefaultMaxRedirects
 
 	// Gate, if set, decides whether a page URL may be fetched (robots.txt).
@@ -115,6 +118,7 @@ type Fetcher struct {
 	transport    http.RoundTripper
 	timeout      time.Duration
 	maxBytes     int64
+	contact      string
 	userAgent    string
 	maxRedirects int
 }
@@ -126,9 +130,6 @@ func New(opts Options) (*Fetcher, error) {
 	}
 	if opts.MaxBytes <= 0 {
 		return nil, errors.New("fetch: MaxBytes must be positive")
-	}
-	if strings.TrimSpace(opts.UserAgent) == "" {
-		return nil, errors.New("fetch: UserAgent is required")
 	}
 	if opts.MaxRedirects < 0 {
 		return nil, errors.New("fetch: MaxRedirects must not be negative")
@@ -152,7 +153,8 @@ func New(opts Options) (*Fetcher, error) {
 		transport:    transport,
 		timeout:      opts.Timeout,
 		maxBytes:     opts.MaxBytes,
-		userAgent:    opts.UserAgent,
+		contact:      strings.TrimSpace(opts.Contact),
+		userAgent:    UserAgent(strings.TrimSpace(opts.Contact)),
 		maxRedirects: opts.MaxRedirects,
 	}, nil
 }
@@ -383,8 +385,8 @@ func (f *Fetcher) FetchRobots(ctx context.Context, site sites.Site) (*RobotsResu
 	return r, nil
 }
 
-// checkSite checks the fetch method and the site's origin and live-fetch
-// gate, before any network access.
+// checkSite checks the fetch method, the site's origin and live-fetch gate,
+// and the crawler contact, before any network access.
 func (f *Fetcher) checkSite(site sites.Site, rawURL string) (string, error) {
 	if site.Method != sites.FetchHTTP {
 		return "", &Error{Kind: KindRefused, URL: rawURL, Err: fmt.Errorf("site %q does not use plain HTTP", site.Name)}
@@ -392,6 +394,11 @@ func (f *Fetcher) checkSite(site sites.Site, rawURL string) (string, error) {
 	norm, err := site.CheckFetch(rawURL)
 	if err != nil {
 		return "", &Error{Kind: KindRefused, URL: rawURL, Err: err}
+	}
+	if !site.Local && f.contact == "" {
+		// Fail closed: a real site is never contacted without a contact
+		// in the User-Agent (D-33, D-50).
+		return "", &Error{Kind: KindRefused, URL: rawURL, Err: fmt.Errorf("%w: site %q", sites.ErrContactRequired, site.Name)}
 	}
 	if f.limiter != nil && site.RateInterval <= 0 {
 		return "", &Error{Kind: KindRefused, URL: rawURL, Err: fmt.Errorf("site %q has no rate limit", site.Name)}

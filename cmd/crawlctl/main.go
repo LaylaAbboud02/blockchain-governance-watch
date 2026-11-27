@@ -11,7 +11,7 @@
 //
 // In Docker Compose (tools profile):
 //
-//	docker compose run --rm crawlctl submit http://fixture-server:8080/9/
+//	docker compose run --rm crawlctl submit http://fixture-server:8080/
 package main
 
 import (

@@ -1,17 +1,25 @@
-// Command fixtureserver serves the saved, licensed BIP fixtures over HTTP for
-// the local Docker Compose demo (D-38, "demo" profile). Workers crawl it as
-// the code-defined site http://fixture-server:8080; it never contacts any
-// other site. It is a first piece of the local test server (D-10).
+// Command fixtureserver serves the local Compose demo site (D-38, "demo"
+// profile): a synthetic home page linking to the three saved, licensed BIP
+// fixtures, those BIPs, and bips.dev's recorded robots.txt. Every page has a
+// weak ETag and a Last-Modified date and answers matching conditional
+// requests with 304, so the demo can show a full crawl followed by an
+// incremental one. Workers crawl it as the code-defined site
+// http://fixture-server:8080; it never contacts any other site. It is a
+// first piece of the local test server (D-10).
 package main
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/config"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/server"
@@ -32,30 +40,73 @@ func run() error {
 	}
 	logger := server.NewLogger(os.Stdout, "fixtureserver", cfg.LogLevel)
 
-	pages, err := bips.Fixtures()
+	pages, err := bips.DemoPages()
 	if err != nil {
 		return fmt.Errorf("loading fixtures: %w", err)
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	logger.Info("serving BIP fixtures", "addr", cfg.HTTPAddr, "pages", len(pages))
+	logger.Info("serving demo pages", "addr", cfg.HTTPAddr, "pages", len(pages))
 	return server.RunHTTP(ctx, logger, cfg.HTTPAddr, handler(pages, logger))
 }
 
+// lastModified is every demo page's Last-Modified date: when the saved BIP
+// fixtures were fetched (testdata/README.md). The pages never change while
+// the server runs.
+var lastModified = time.Date(2026, 11, 26, 13, 37, 0, 0, time.UTC)
+
+type page struct {
+	body []byte
+	etag string
+}
+
+// handler serves the demo pages with validators. http.ServeContent answers
+// If-None-Match (weak comparison) and, without it, If-Modified-Since with
+// 304 Not Modified, as RFC 9110 specifies.
 func handler(pages map[string][]byte, logger *slog.Logger) http.Handler {
+	served := make(map[string]page, len(pages))
+	for path, body := range pages {
+		sum := sha256.Sum256(body)
+		served[path] = page{body: body, etag: `W/"` + hex.EncodeToString(sum[:8]) + `"`}
+	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/healthz" {
 			_, _ = w.Write([]byte("ok"))
 			return
 		}
-		body, ok := pages[r.URL.Path]
-		if !ok || (r.Method != http.MethodGet && r.Method != http.MethodHead) {
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
 			http.NotFound(w, r)
 			return
 		}
-		logger.Info("fixture served", "path", r.URL.Path, "user_agent", r.UserAgent())
+		if r.URL.Path == "/robots.txt" {
+			logger.Info("robots.txt served", "user_agent", r.UserAgent())
+			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+			_, _ = w.Write([]byte(bips.RecordedRobotsTxt))
+			return
+		}
+		p, ok := served[r.URL.Path]
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		_, _ = w.Write(body)
+		w.Header().Set("ETag", p.etag)
+		rec := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
+		http.ServeContent(rec, r, "", lastModified, bytes.NewReader(p.body))
+		logger.Info("fixture served", "path", r.URL.Path, "status", rec.status,
+			"conditional", r.Header.Get("If-None-Match") != "" || r.Header.Get("If-Modified-Since") != "",
+			"user_agent", r.UserAgent())
 	})
+}
+
+// statusRecorder remembers the status code for the log line.
+type statusRecorder struct {
+	http.ResponseWriter
+	status int
+}
+
+func (s *statusRecorder) WriteHeader(code int) {
+	s.status = code
+	s.ResponseWriter.WriteHeader(code)
 }

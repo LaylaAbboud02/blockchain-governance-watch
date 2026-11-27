@@ -25,14 +25,18 @@ func TestSiteValidate(t *testing.T) {
 	}
 
 	invalid := map[string]Site{
-		"empty name":           testSite("", "https", "bips.dev", false),
-		"bad scheme":           testSite("x", "ftp", "bips.dev", false),
-		"empty host":           testSite("x", "https", "", false),
-		"uppercase host":       testSite("x", "https", "BIPS.dev", false),
-		"default port":         testSite("x", "https", "bips.dev:443", false),
-		"host with path":       testSite("x", "https", "bips.dev/9", false),
-		"unsupported method":   {Name: "x", Scheme: "https", Host: "bips.dev", Method: "browser", Extract: noopExtract},
-		"missing extractor":    {Name: "x", Scheme: "https", Host: "bips.dev", Method: FetchHTTP},
+		"empty name":         testSite("", "https", "bips.dev", false),
+		"bad scheme":         testSite("x", "ftp", "bips.dev", false),
+		"empty host":         testSite("x", "https", "", false),
+		"uppercase host":     testSite("x", "https", "BIPS.dev", false),
+		"default port":       testSite("x", "https", "bips.dev:443", false),
+		"host with path":     testSite("x", "https", "bips.dev/9", false),
+		"unsupported method": {Name: "x", Scheme: "https", Host: "bips.dev", Method: "browser", Extract: noopExtract},
+		"missing extractor":  {Name: "x", Scheme: "https", Host: "bips.dev", Method: FetchHTTP},
+		"listing without links": {Name: "x", Scheme: "https", Host: "bips.dev", Method: FetchHTTP, Extract: noopExtract,
+			IsListing: func(string) bool { return true }},
+		"negative limits": {Name: "x", Scheme: "https", Host: "bips.dev", Method: FetchHTTP, Extract: noopExtract,
+			Limits: Limits{MaxPages: -1}},
 		"host with userinfo":   testSite("x", "https", "user@bips.dev", false),
 		"trailing dot in host": testSite("x", "https", "bips.dev.", false),
 	}

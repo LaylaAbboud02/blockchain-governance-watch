@@ -87,10 +87,10 @@ Every requirement starts as **NOT STARTED**. Update the status only when the acc
 | T2-4 | Do not render every page in a browser. | Only browser-configured sites use the headless browser. | NOT STARTED |
 | T2-5 | Parse with an HTML parsing library, not regex. | goquery (or similar) used; no regex-based HTML parsing. | IN PROGRESS |
 | T2-6 | Normalize URLs. | Normalization covered by unit tests (T1-7). | IN PROGRESS |
-| T2-7 | Keep a **"seen" set shared by all workers**. | Two workers never both enqueue/process the same normalized URL as new within a crawl (beyond tolerated at-least-once retries). | IN PROGRESS |
-| T2-8 | Limit each crawl by **domain**. | Off-domain links are recorded but not crawled. | NOT STARTED |
-| T2-9 | Limit each crawl by **depth**. | Links beyond configured depth are not fetched. | NOT STARTED |
-| T2-10 | Limit each crawl by **page count**. | Crawl stops scheduling after the configured page count. | NOT STARTED |
+| T2-7 | Keep a **"seen" set shared by all workers**. | Two workers never both enqueue/process the same normalized URL as new within a crawl (beyond tolerated at-least-once retries). | DONE |
+| T2-8 | Limit each crawl by **domain**. | Off-domain links are recorded but not crawled. | DONE |
+| T2-9 | Limit each crawl by **depth**. | Links beyond configured depth are not fetched. | DONE |
+| T2-10 | Limit each crawl by **page count**. | Crawl stops scheduling after the configured page count. | DONE |
 
 ### 2.2 Politeness
 
@@ -162,7 +162,7 @@ Every requirement starts as **NOT STARTED**. Update the status only when the acc
 | T4-8 | **Content types:** besides text, handle at least one of tables (stored as rows and columns) or linked PDFs. **Decision: tables.** | Tables stored as rows and columns. | IN PROGRESS |
 | T4-9 | **Versioning:** a re-crawl that changes a page creates a new version; old versions are kept. | Version history shows all versions. | IN PROGRESS |
 | T4-10 | Pages that disappear are **marked removed, not deleted**. | Removed page keeps its history and is flagged. | NOT STARTED |
-| T4-11 | **Links:** for each page store the links it contains (source page, target URL, link text). | Link records exist; "which pages link to which" can be shown. | NOT STARTED |
+| T4-11 | **Links:** for each page store the links it contains (source page, target URL, link text). | Link records exist; "which pages link to which" can be shown. | IN PROGRESS |
 
 ## 7. Task 5 — API (PDF p.5) — *10 pts*
 

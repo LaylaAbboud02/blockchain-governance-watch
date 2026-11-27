@@ -1,8 +1,11 @@
 // Command crawlctl submits crawl runs and shows their progress, until the
 // authenticated API's POST /crawls exists (D-28).
 //
-//	crawlctl submit URL [URL...]   start one crawl run with these seed URLs (one site)
-//	crawlctl status CRAWL_ID       show a crawl run's status and URL counts
+//	crawlctl submit [-max-pages N] [-max-depth N] URL [URL...]
+//	                               start one crawl run with these seed URLs (one site)
+//	crawlctl status CRAWL_ID       show a crawl run's status, limits and URL counts
+//
+// Without flags a crawl uses its site's limits (bips.dev: 250 pages, depth 1).
 //
 // In Docker Compose (tools profile):
 //
@@ -12,6 +15,7 @@ package main
 import (
 	"context"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"os"
@@ -30,8 +34,10 @@ import (
 )
 
 const usage = `usage:
-  crawlctl submit URL [URL...]   start one crawl run with these seed URLs (one site)
-  crawlctl status CRAWL_ID       show a crawl run's status and URL counts
+  crawlctl submit [-max-pages N] [-max-depth N] URL [URL...]
+                                 start one crawl run with these seed URLs (one site);
+                                 limits default to the site's (bips.dev: 250 pages, depth 1)
+  crawlctl status CRAWL_ID       show a crawl run's status, limits and URL counts
 `
 
 // errUsage reports invalid arguments; main prints the usage text.
@@ -51,6 +57,20 @@ func run(args []string, out io.Writer) error {
 	if len(args) < 2 || (args[0] != "submit" && args[0] != "status") ||
 		(args[0] == "status" && len(args) != 2) {
 		return errUsage
+	}
+	opts := submit.Defaults()
+	if args[0] == "submit" {
+		fs := flag.NewFlagSet("submit", flag.ContinueOnError)
+		fs.SetOutput(io.Discard)
+		fs.IntVar(&opts.MaxPages, "max-pages", submit.SiteDefault, "most crawl URLs in the run, seeds included")
+		fs.IntVar(&opts.MaxDepth, "max-depth", submit.SiteDefault, "deepest link level to follow; seeds are 0")
+		if err := fs.Parse(args[1:]); err != nil {
+			return fmt.Errorf("%w: %v", errUsage, err)
+		}
+		if fs.NArg() == 0 {
+			return errUsage
+		}
+		args = append(args[:1], fs.Args()...)
 	}
 	cfg, err := config.Load(os.Getenv)
 	if err != nil {
@@ -75,11 +95,12 @@ func run(args []string, out io.Writer) error {
 		if err != nil {
 			return err
 		}
-		crawlID, ids, site, err := submit.Crawl(ctx, st, registry, args[1:])
+		crawlID, ids, site, co, err := submit.Crawl(ctx, st, registry, args[1:], opts)
 		if err != nil {
 			return err
 		}
-		_, err = fmt.Fprintf(out, "crawl %d started for site %s with %d URL(s)\n", crawlID, site, len(ids))
+		_, err = fmt.Fprintf(out, "crawl %d started for site %s with %d seed URL(s), max %d pages, max depth %d\n",
+			crawlID, site.Name, len(ids), co.MaxPages, co.MaxDepth)
 		return err
 	default: // status
 		crawlID, err := strconv.ParseInt(args[1], 10, 64)
@@ -92,6 +113,7 @@ func run(args []string, out io.Writer) error {
 		}
 		var b strings.Builder
 		fmt.Fprintf(&b, "crawl %d  site %s  status %s  created %s\n", sum.ID, sum.Site, sum.Status, sum.CreatedAt.UTC().Format("2006-01-02T15:04:05Z"))
+		fmt.Fprintf(&b, "  mode %s  max pages %d  max depth %d\n", sum.Options.Mode, sum.Options.MaxPages, sum.Options.MaxDepth)
 		states := make([]string, 0, len(sum.States))
 		for s := range sum.States {
 			states = append(states, s)

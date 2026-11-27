@@ -26,6 +26,12 @@ func DemoFixtureSite() sites.Site {
 		Method:       sites.FetchHTTP,
 		FetchEnabled: true,
 		Extract:      bips.Extract,
+		IsListing:    bips.IsListing,
+		Links:        bips.Links,
+		// Seed URLs only by default: the fixture server serves just three
+		// BIPs, so following their links would only produce 404s. Pass
+		// -max-depth to crawlctl to see discovery.
+		Limits: sites.Limits{MaxPages: bips.DefaultMaxPages, MaxDepth: 0},
 	}
 }
 

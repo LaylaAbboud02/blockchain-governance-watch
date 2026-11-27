@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -357,5 +358,105 @@ func TestConcurrentRunAlreadyFinished(t *testing.T) {
 	st = &fakeStore{row: pendingRow(), failChanged: false}
 	if err := run(t, st, &fakeFetcher{err: &fetch.Error{Kind: fetch.KindRefused, Err: errors.New("x")}}, firstOfThree); err != nil {
 		t.Errorf("ProcessTask() = %v, want nil", err)
+	}
+}
+
+// discoveryRegistry has one site whose pages under /list/ are listing pages
+// and whose link extractor returns a fixed set of links.
+func discoveryRegistry(t *testing.T, linkErr error) *sites.Registry {
+	t.Helper()
+	r, err := sites.NewRegistry(sites.Site{
+		Name: "test", Scheme: "http", Host: "127.0.0.1:1", Method: sites.FetchHTTP, FetchEnabled: true,
+		Extract: func(string, []byte) (document.Document, error) {
+			return document.Document{Title: "T", Blocks: []document.Block{{Type: document.BlockParagraph, Text: "x"}}}, nil
+		},
+		IsListing: func(u string) bool { return strings.Contains(u, "/list/") },
+		Links: func(pageURL, baseURL string, _ []byte) ([]sites.Link, error) {
+			if linkErr != nil {
+				return nil, linkErr
+			}
+			return []sites.Link{
+				{URL: "http://127.0.0.1:1/1/", Text: "one", Internal: true, Follow: sites.Follow},
+				{URL: "http://127.0.0.1:1/list/2/", Text: "next", Internal: true, Follow: sites.FollowSameDepth},
+				{URL: "http://127.0.0.1:1/about", Text: "about", Internal: true, Follow: sites.RecordOnly},
+				{URL: "https://example.org/", Text: "external", Internal: false, Follow: sites.RecordOnly},
+				// A buggy adapter marking another origin internal is still never crawled.
+				{URL: "http://127.0.0.1:2/9/", Text: "other port", Internal: true, Follow: sites.Follow},
+			}, nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+func runWith(t *testing.T, reg *sites.Registry, st *fakeStore, f *fakeFetcher) error {
+	t.Helper()
+	h := NewHandler(st, reg, f, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	h.attempt = func(context.Context) Attempt { return firstOfThree }
+	task, _ := queue.NewTask(7)
+	return h.ProcessTask(context.Background(), task)
+}
+
+func TestDocumentPageStoresLinksAndChildren(t *testing.T) {
+	row := pendingRow()
+	row.Depth = 2
+	st := &fakeStore{row: row}
+	if err := runWith(t, discoveryRegistry(t, nil), st, &fakeFetcher{res: result(200, fetch.OK, "page")}); err != nil {
+		t.Fatalf("ProcessTask() = %v", err)
+	}
+	if len(st.completed) != 1 {
+		t.Fatalf("completed = %+v", st.completed)
+	}
+	o := st.completed[0]
+	if o.Document == nil || o.Listing || len(o.Links) != 5 {
+		t.Errorf("outcome = document %v, listing %v, %d links", o.Document != nil, o.Listing, len(o.Links))
+	}
+	want := []store.Child{
+		{URL: "http://127.0.0.1:1/1/", Depth: 3},      // followed: one level deeper
+		{URL: "http://127.0.0.1:1/list/2/", Depth: 2}, // pagination: same depth
+	}
+	if !reflect.DeepEqual(o.Children, want) {
+		t.Errorf("children = %+v, want %+v", o.Children, want)
+	}
+	if o.Links[3] != (store.Link{TargetURL: "https://example.org/", Text: "external"}) {
+		t.Errorf("external link stored as %+v", o.Links[3])
+	}
+}
+
+func TestListingPageHasLinksButNoDocument(t *testing.T) {
+	row := pendingRow()
+	row.URL = "http://127.0.0.1:1/list/1/"
+	st := &fakeStore{row: row, completeRes: store.ResultListing}
+	f := &fakeFetcher{res: result(200, fetch.OK, "listing")}
+	f.res.RequestedURL = row.URL
+	if err := runWith(t, discoveryRegistry(t, nil), st, f); err != nil {
+		t.Fatalf("ProcessTask() = %v", err)
+	}
+	o := st.completed[0]
+	if !o.Listing || o.Document != nil || o.FailureReason != "" || len(o.Links) != 5 || len(o.Children) != 2 {
+		t.Errorf("outcome = %+v", o)
+	}
+}
+
+func TestUnreadableLinksFailThePage(t *testing.T) {
+	st := &fakeStore{row: pendingRow()}
+	err := runWith(t, discoveryRegistry(t, errors.New("no <article>")), st, &fakeFetcher{res: result(200, fetch.OK, "page")})
+	if !errors.Is(err, asynq.SkipRetry) {
+		t.Fatalf("ProcessTask() = %v, want SkipRetry", err)
+	}
+	if len(st.completed) != 1 || !strings.Contains(st.completed[0].FailureReason, "invalid page: no <article>") || len(st.completed[0].Links) != 0 {
+		t.Errorf("completed = %+v", st.completed)
+	}
+}
+
+func TestSiteWithoutLinkExtractorDiscoversNothing(t *testing.T) {
+	st := &fakeStore{row: pendingRow()}
+	if err := run(t, st, &fakeFetcher{res: result(200, fetch.OK, "page")}, firstOfThree); err != nil {
+		t.Fatal(err)
+	}
+	if o := st.completed[0]; len(o.Links) != 0 || len(o.Children) != 0 {
+		t.Errorf("outcome = %+v", o)
 	}
 }

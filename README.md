@@ -78,7 +78,7 @@ Start the stack with the fixture server and four workers:
 docker compose --profile demo up --build -d --scale worker=4
 ```
 
-Submit one crawl with the three pages:
+Submit one crawl with the three pages. The demo site crawls only the URLs you give it by default, because it serves just these three BIPs; add `-max-depth 1` (before the URLs) to also follow their links, which here mostly lead to BIPs the fixture server does not have (recorded as failed with HTTP 404):
 
 ```bash
 docker compose run --rm crawlctl submit http://fixture-server:8080/3/ http://fixture-server:8080/9/ http://fixture-server:8080/173/
@@ -103,7 +103,6 @@ With only three tiny local pages, one or two worker containers usually process e
 ### Not implemented yet
 
 - **Live crawling is disabled.** No real website is fetched; bips.dev is refused until robots.txt enforcement, the shared rate limiter, `CRAWLER_CONTACT`, 429/`Retry-After` handling and an explicit authorization are in place ([docs/compliance.md](docs/compliance.md)).
-- **Link discovery and crawl limits:** a crawl processes only its submitted seed URLs.
 - **robots.txt checks** and the **shared per-domain rate limiter**.
 - **Full dead-letter queue administration:** failed tasks are kept in Asynq's archive and their rows are marked `failed`, but listing and admin retry are future work.
 - Authentication, the crawl API, search, and the web UI views.
@@ -189,7 +188,8 @@ internal/
   queue/        crawl task definition and retry delay policy (Asynq)
   worker/       crawl task handler and worker server setup
   dispatcher/   claims pending work, enqueues it and reconciles with the queue
-  submit/       crawl submission (validation, atomic insert)
+  submit/       crawl submission (validation, limits, atomic insert)
+  links/        generic link extraction from HTML
   e2e/          end-to-end pipeline integration tests
   testenv/      safety checks and setup for integration tests
   sites/        code-defined site registry and live-fetch gate

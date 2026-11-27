@@ -48,10 +48,44 @@ func New(pool *pgxpool.Pool) *Store {
 	return &Store{pool: pool}
 }
 
-// CreateCrawl starts a crawl run for site with one seed URL and returns the
-// IDs of the crawl and of its crawl URL. url must already be normalized.
+// Crawl modes (D-48). Incremental crawls send conditional requests
+// (Milestone 3, Checkpoint C); until then both modes fetch unconditionally.
+const (
+	ModeFull        = "full"
+	ModeIncremental = "incremental"
+)
+
+// CrawlOptions are a crawl run's mode and limits (T2-9, T2-10).
+type CrawlOptions struct {
+	Mode     string
+	MaxPages int // most crawl URLs in the run, seeds included
+	MaxDepth int // deepest link level followed; seeds are depth 0
+}
+
+// SeedOnly crawls exactly the given URLs and follows no links.
+func SeedOnly(urls int) CrawlOptions {
+	return CrawlOptions{Mode: ModeFull, MaxPages: max(urls, 1), MaxDepth: 0}
+}
+
+// Validate checks the options for a crawl with the given number of seeds.
+func (o CrawlOptions) Validate(seeds int) error {
+	if o.Mode != ModeFull && o.Mode != ModeIncremental {
+		return fmt.Errorf("mode %q must be %q or %q", o.Mode, ModeFull, ModeIncremental)
+	}
+	if o.MaxPages < seeds {
+		return fmt.Errorf("max pages %d is less than the %d seed URL(s)", o.MaxPages, seeds)
+	}
+	if o.MaxDepth < 0 {
+		return fmt.Errorf("max depth %d must not be negative", o.MaxDepth)
+	}
+	return nil
+}
+
+// CreateCrawl starts a crawl run for site with one seed URL and no link
+// following, and returns the IDs of the crawl and of its crawl URL. url must
+// already be normalized.
 func (s *Store) CreateCrawl(ctx context.Context, site, url string) (crawlID, crawlURLID int64, err error) {
-	crawlID, ids, err := s.CreateCrawlWithURLs(ctx, site, []string{url})
+	crawlID, ids, err := s.CreateCrawlWithURLs(ctx, site, []string{url}, SeedOnly(1))
 	if err != nil {
 		return 0, 0, err
 	}
@@ -63,9 +97,12 @@ func (s *Store) CreateCrawl(ctx context.Context, site, url string) (crawlID, cra
 // all its URLs are inserted in one transaction, so the dispatcher can never
 // see (or finish) a partially submitted crawl. URLs must already be
 // normalized, belong to site, and be distinct.
-func (s *Store) CreateCrawlWithURLs(ctx context.Context, site string, urls []string) (crawlID int64, ids []int64, err error) {
+func (s *Store) CreateCrawlWithURLs(ctx context.Context, site string, urls []string, opts CrawlOptions) (crawlID int64, ids []int64, err error) {
 	if len(urls) == 0 {
 		return 0, nil, errors.New("a crawl needs at least one URL")
+	}
+	if err := opts.Validate(len(urls)); err != nil {
+		return 0, nil, err
 	}
 	seen := make(map[string]bool, len(urls))
 	for _, u := range urls {
@@ -77,7 +114,8 @@ func (s *Store) CreateCrawlWithURLs(ctx context.Context, site string, urls []str
 
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		if err := tx.QueryRow(ctx,
-			`INSERT INTO crawls (site) VALUES ($1) RETURNING id`, site,
+			`INSERT INTO crawls (site, mode, max_pages, max_depth) VALUES ($1, $2, $3, $4) RETURNING id`,
+			site, opts.Mode, opts.MaxPages, opts.MaxDepth,
 		).Scan(&crawlID); err != nil {
 			return fmt.Errorf("inserting crawl: %w", err)
 		}
@@ -169,9 +207,11 @@ func (s *Store) FailQueued(ctx context.Context, id int64, reason string) (bool, 
 }
 
 // FinishCrawls marks running crawls finished once none of their URLs is
-// pending or queued, and returns how many it marked. Because a crawl and its
-// seed URLs are created in one transaction, a crawl is never finished before
-// all its URLs exist.
+// pending or queued, and returns how many it marked. A crawl is never
+// finished before all its URLs exist: seeds are created with the crawl in
+// one transaction (D-41), and discovered URLs in the transaction that
+// completes their parent (D-42), so until then the parent itself is still
+// queued in any snapshot this statement can see.
 func (s *Store) FinishCrawls(ctx context.Context) (int64, error) {
 	tag, err := s.pool.Exec(ctx, `
 		UPDATE crawls c SET status = 'finished'
@@ -190,6 +230,7 @@ type CrawlSummary struct {
 	Site      string
 	Status    string
 	CreatedAt time.Time
+	Options   CrawlOptions
 	States    map[string]int
 }
 
@@ -197,8 +238,8 @@ type CrawlSummary struct {
 func (s *Store) GetCrawlSummary(ctx context.Context, crawlID int64) (CrawlSummary, error) {
 	sum := CrawlSummary{ID: crawlID, States: map[string]int{}}
 	err := s.pool.QueryRow(ctx,
-		`SELECT site, status, created_at FROM crawls WHERE id = $1`, crawlID,
-	).Scan(&sum.Site, &sum.Status, &sum.CreatedAt)
+		`SELECT site, status, created_at, mode, max_pages, max_depth FROM crawls WHERE id = $1`, crawlID,
+	).Scan(&sum.Site, &sum.Status, &sum.CreatedAt, &sum.Options.Mode, &sum.Options.MaxPages, &sum.Options.MaxDepth)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return CrawlSummary{}, fmt.Errorf("crawl %d: %w", crawlID, ErrNotFound)
 	}
@@ -306,14 +347,33 @@ type Fetch struct {
 	Body         []byte
 }
 
+// Link is a link found on a page, stored in page_links (T4-11).
+type Link struct {
+	TargetURL string // normalized
+	Text      string
+	Internal  bool
+}
+
+// Child is a discovered URL to add to the crawl run (D-42). URL must be
+// normalized and belong to the crawl's site; the worker checks that.
+type Child struct {
+	URL   string
+	Depth int
+}
+
 // Outcome is the terminal result of processing a crawl URL. Exactly one of
-// Document and FailureReason must be set: a valid Document completes the URL,
-// a FailureReason (for example HTTP 404 or a schema validation error) fails it.
+// Document, Listing and FailureReason must be set: a valid Document or a
+// listing page (links only, no document, D-44) completes the URL; a
+// FailureReason (for example HTTP 404 or a schema validation error) fails
+// it. Links and Children are only stored for successful outcomes.
 type Outcome struct {
 	CrawlURLID    int64
 	Fetch         Fetch
 	Document      *document.Document
+	Listing       bool
 	FailureReason string
+	Links         []Link
+	Children      []Child
 }
 
 // Result says what CompleteCrawlURL did.
@@ -330,6 +390,9 @@ const (
 	ResultUnchanged Result = "unchanged"
 	// ResultFailed: the row was marked failed; the fetch was stored.
 	ResultFailed Result = "failed"
+	// ResultListing: a listing page was stored with its fetch and links,
+	// without a document version.
+	ResultListing Result = "listing"
 )
 
 // Completion describes what CompleteCrawlURL wrote.
@@ -338,6 +401,11 @@ type Completion struct {
 	PageID  int64 // 0 if ResultAlreadyTerminal
 	FetchID int64 // 0 if ResultAlreadyTerminal
 	Version int   // latest version number; 0 if none
+
+	LinksStored       int // distinct links written to page_links
+	ChildrenAdded     int // discovered URLs new to this crawl run
+	ChildrenTooDeep   int // skipped: deeper than the crawl's max_depth
+	ChildrenOverLimit int // skipped: the crawl already holds max_pages URLs
 }
 
 // CompleteCrawlURL records the terminal outcome of a crawl URL in a single
@@ -349,11 +417,39 @@ type Completion struct {
 //     so concurrent crawl runs version the same page one at a time.
 //  3. Insert the fetch. Fetch rows are never updated, so raw HTML referenced by
 //     a version cannot change.
-//  4. Insert version n+1 only if the content hash differs from version n.
-//  5. Mark the crawl URL done (or failed).
+//  4. Insert version n+1 only if the content hash differs from version n
+//     (documents only; a listing page has no version).
+//  5. On success, store the page's links and add the discovered URLs that
+//     are new to the crawl run, within its depth and page limits (D-42,
+//     D-43). The crawl row is locked, so concurrent completions in one crawl
+//     add children one at a time and never exceed max_pages.
+//  6. Mark the crawl URL done (or failed).
+//
+// Because children are added in the same transaction that completes their
+// parent, a crawl always has a pending or queued URL until its last
+// discovered URLs exist, so the dispatcher cannot finish it early.
 func (s *Store) CompleteCrawlURL(ctx context.Context, o Outcome) (Completion, error) {
-	if (o.Document == nil) == (o.FailureReason == "") {
-		return Completion{}, errors.New("outcome needs exactly one of Document and FailureReason")
+	kinds := 0
+	for _, set := range []bool{o.Document != nil, o.Listing, o.FailureReason != ""} {
+		if set {
+			kinds++
+		}
+	}
+	if kinds != 1 {
+		return Completion{}, errors.New("outcome needs exactly one of Document, Listing and FailureReason")
+	}
+	if o.FailureReason != "" && (len(o.Links) > 0 || len(o.Children) > 0) {
+		return Completion{}, errors.New("a failed outcome has no links or children")
+	}
+	for _, l := range o.Links {
+		if l.TargetURL == "" {
+			return Completion{}, errors.New("link without a target URL")
+		}
+	}
+	for _, ch := range o.Children {
+		if ch.URL == "" || ch.Depth < 0 {
+			return Completion{}, fmt.Errorf("invalid child %+v", ch)
+		}
 	}
 	var hash string
 	var blocks, fields []byte
@@ -373,12 +469,13 @@ func (s *Store) CompleteCrawlURL(ctx context.Context, o Outcome) (Completion, er
 	var c Completion
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		var state, site, url string
+		var crawlID int64
 		err := tx.QueryRow(ctx, `
-			SELECT cu.state, c.site, cu.url
+			SELECT cu.state, c.site, cu.url, cu.crawl_id
 			FROM crawl_urls cu JOIN crawls c ON c.id = cu.crawl_id
 			WHERE cu.id = $1
 			FOR UPDATE OF cu`, o.CrawlURLID,
-		).Scan(&state, &site, &url)
+		).Scan(&state, &site, &url, &crawlID)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return fmt.Errorf("crawl URL %d: %w", o.CrawlURLID, ErrNotFound)
 		}
@@ -414,9 +511,16 @@ func (s *Store) CompleteCrawlURL(ctx context.Context, o Outcome) (Completion, er
 			return fmt.Errorf("reading latest version: %w", err)
 		}
 
-		if o.Document == nil {
+		if o.FailureReason != "" {
 			c.Result = ResultFailed
 			return setTerminalState(ctx, tx, o.CrawlURLID, StateFailed, o.FailureReason)
+		}
+		if o.Listing {
+			c.Result = ResultListing
+			if err := discover(ctx, tx, &c, crawlID, o); err != nil {
+				return err
+			}
+			return setTerminalState(ctx, tx, o.CrawlURLID, StateDone, "")
 		}
 
 		var latestHash string
@@ -440,12 +544,84 @@ func (s *Store) CompleteCrawlURL(ctx context.Context, o Outcome) (Completion, er
 				return fmt.Errorf("inserting document version: %w", err)
 			}
 		}
+		if err := discover(ctx, tx, &c, crawlID, o); err != nil {
+			return err
+		}
 		return setTerminalState(ctx, tx, o.CrawlURLID, StateDone, "")
 	})
 	if err != nil {
 		return Completion{}, err
 	}
 	return c, nil
+}
+
+// discover stores the page's links and adds its discovered URLs to the crawl
+// run, inside CompleteCrawlURL's transaction.
+func discover(ctx context.Context, tx pgx.Tx, c *Completion, crawlID int64, o Outcome) error {
+	if len(o.Links) > 0 {
+		batch := &pgx.Batch{}
+		seen := make(map[Link]bool, len(o.Links))
+		for _, l := range o.Links {
+			if seen[l] {
+				continue
+			}
+			seen[l] = true
+			// Re-crawls only move last_seen_fetch_id: a repeated job never adds rows.
+			batch.Queue(`
+				INSERT INTO page_links (source_page_id, target_url, link_text, internal, first_seen_fetch_id, last_seen_fetch_id)
+				VALUES ($1, $2, $3, $4, $5, $5)
+				ON CONFLICT (source_page_id, target_url, link_text)
+				DO UPDATE SET last_seen_fetch_id = EXCLUDED.last_seen_fetch_id, internal = EXCLUDED.internal`,
+				c.PageID, l.TargetURL, l.Text, l.Internal, c.FetchID)
+		}
+		if err := tx.SendBatch(ctx, batch).Close(); err != nil {
+			return fmt.Errorf("storing links: %w", err)
+		}
+		c.LinksStored = len(seen)
+	}
+	if len(o.Children) == 0 {
+		return nil
+	}
+
+	// Lock the crawl: completions in the same crawl add children one at a time.
+	var maxPages, maxDepth, total int
+	if err := tx.QueryRow(ctx,
+		`SELECT max_pages, max_depth FROM crawls WHERE id = $1 FOR UPDATE`, crawlID,
+	).Scan(&maxPages, &maxDepth); err != nil {
+		return fmt.Errorf("locking crawl %d: %w", crawlID, err)
+	}
+	if err := tx.QueryRow(ctx,
+		`SELECT count(*) FROM crawl_urls WHERE crawl_id = $1`, crawlID,
+	).Scan(&total); err != nil {
+		return fmt.Errorf("counting crawl %d URLs: %w", crawlID, err)
+	}
+	seen := make(map[string]bool, len(o.Children))
+	for _, ch := range o.Children {
+		if seen[ch.URL] {
+			continue
+		}
+		seen[ch.URL] = true
+		if ch.Depth > maxDepth {
+			c.ChildrenTooDeep++
+			continue
+		}
+		if total >= maxPages {
+			c.ChildrenOverLimit++
+			continue
+		}
+		// The (crawl_id, url) constraint is the shared seen set (D-13).
+		tag, err := tx.Exec(ctx, `
+			INSERT INTO crawl_urls (crawl_id, url, depth, parent_id) VALUES ($1, $2, $3, $4)
+			ON CONFLICT (crawl_id, url) DO NOTHING`, crawlID, ch.URL, ch.Depth, o.CrawlURLID)
+		if err != nil {
+			return fmt.Errorf("adding discovered URL %q: %w", ch.URL, err)
+		}
+		if tag.RowsAffected() == 1 {
+			total++
+			c.ChildrenAdded++
+		}
+	}
+	return nil
 }
 
 // setTerminalState moves a locked, non-terminal crawl URL to done or failed.

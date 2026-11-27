@@ -6,11 +6,11 @@ Per-site record of robots.txt rules, terms, content licensing and planned crawl 
 
 ### Before any live crawling (all sites)
 
-Live fetching stays disabled in code (`FetchEnabled: false`, D-32) until **all** of these hold:
+A site is enabled in code (`FetchEnabled`, D-32) only once **all** of these hold, and it is crawled live only after explicit authorization. For bips.dev, items 1 to 5 are in place and fetching is enabled since Checkpoint E2 (D-54); item 6 (authorization) is still open:
 
 1. robots.txt is fetched and enforced for every URL (POL-1). **Implemented in Milestone 3, Checkpoint B** (D-45, D-46).
 2. The per-domain rate limit is shared by all workers through Redis (POL-2). **Implemented in Milestone 3, Checkpoint B** (D-47).
-3. `CRAWLER_CONTACT` is set; the crawler refuses live fetching without it (D-33). **Enforced in code in Milestone 3, Checkpoint D** (D-50): the fetcher refuses any non-local site without a contact before sending a request, and the worker refuses to start while a real site is enabled without one.
+3. `CRAWLER_CONTACT` is set; the crawler refuses live fetching without it (D-33). **Enforced in code in Milestone 3, Checkpoint D** (D-50): the fetcher refuses any non-local site without a contact before sending a request. Since Checkpoint E2 (D-54) the worker still starts without one, logging a warning, so the local demo runs from a clean checkout; `crawlctl submit` refuses a real site without a contact.
 4. HTTP 429 and `Retry-After` are handled: no attempt before the server's delay, and backoff on repeated throttling (D-36). **In place since Milestone 2** (D-39: exponential backoff with jitter, never sooner than `Retry-After`; covered by end-to-end tests). The failure demo is Milestone 4.
 5. The crawler stops a site by itself on a 403, a bot challenge, an authentication or legal block, a `Retry-After` over 6 h, or 2 consecutive 429/5xx responses, and only a person resumes it (D-51 to D-53). **Implemented in Milestone 3, Checkpoint E1.**
 6. The site's section below is complete, and the user has explicitly authorized live crawling of that site.
@@ -82,17 +82,18 @@ Saved unmodified under `internal/sites/bips/testdata/`. Its README records each 
 
 **Home page fixture: synthetic (2026-11-27).** No copy of the real home page was saved, and none was fetched for Checkpoint D. `internal/sites/bips/testdata/synthetic-home.html` was written for the project: it links only to the three saved BIPs and imitates only what the check above recorded (BIP links, navigation to `/`, `/authors` and `/status`, the source repository, a blog and a donation page). Its markup is an assumption; the preflight checklist below verifies the real page during the authorized crawl.
 
-### Live-crawl readiness (Checkpoint D, 2026-11-27; no request to bips.dev)
+### Live-crawl readiness (Checkpoints D and E2, 2026-11-27; no request to bips.dev)
 
 | Item | Status | Where it is checked |
 |---|---|---|
-| Fetching disabled in code until authorized | Yes: `FetchEnabled: false`; submission and worker refuse bips.dev | `production.TestOnlyTheDemoFixtureSiteCanBeFetched`, `TestSiteAReadiness`; e2e `TestLiveFetchGate` |
-| `CRAWLER_CONTACT` required, fail closed | Yes (D-50): no request to a real site without it; the worker will not start once bips.dev is enabled without it | `fetch.TestContactRequiredForRealSites`, `sites.TestRequireContact`, `TestSiteAReadiness` |
+| Fetching enabled in code (Checkpoint E2) | Yes, in the production registry only (`production.SiteA`); `bips.Site()`, used by tests, stays disabled. A live crawl still needs explicit authorization | `production.TestOnlyApprovedSitesCanBeFetched`, `TestSiteAReadiness`; e2e `TestLiveFetchGate` (disabled definition) |
+| `CRAWLER_CONTACT` required, fail closed | Yes (D-50, D-54): no request to a real site without it, checked per request; the worker starts with a warning; `crawlctl submit` refuses a real site; Compose passes it to the worker, dispatcher and crawlctl, with no default | `fetch.TestContactRequiredForRealSites`, `production.TestSiteANeverFetchedWithoutContactOrStop`, `sites.TestRequireContact`, `TestSiteAReadiness`; CI Compose check |
 | Seed and scope | `https://bips.dev/`, canonical `/<n>/` BIP links only, on bips.dev only | `TestSiteAReadiness`, `bips.TestSyntheticHomeLinks` |
 | Limits | 250 pages, depth 1 | `TestSiteAReadiness`; e2e `TestSiteAPracticeRun` |
 | robots.txt | Fetched (rate-limited) and enforced before every page and redirect; the recorded file allows everything | robots tests, e2e politeness tests, `TestSiteAReadiness` |
 | Rate limit | 1 request/s for `bips.dev`, shared by all workers through Redis, robots.txt included | `TestEveryProductionSiteIsRateLimited`; e2e `TestSiteAPracticeRun` (production definition, 1 s spacing measured at the server) |
 | 429 / `Retry-After` | Retried with backoff, never before `Retry-After` | e2e `TestRetryAfterIsHonored`, `TestRetryAfterLongerThanSixHours` |
+| Site-wide stop (Checkpoint E1) | 403, challenges, auth or legal blocks, a `Retry-After` over 6 h and 2 consecutive 429/5xx stop the site; manual resume only | `sitestop` tests; e2e site-stop tests; `TestSiteANeverFetchedWithoutContactOrStop` |
 | Conditional re-crawls | `If-None-Match` / `If-Modified-Since` from the latest fetch; 304 stores no version | e2e conditional tests, `TestSiteAPracticeRun` |
 | Practice run | Full crawl from the demo home page reaches all three BIPs; incremental re-crawl gets four 304s | `TestSiteAPracticeRun`; Compose demo in the README |
 
@@ -103,9 +104,9 @@ Run through this list, in order, on the day of the crawl. Stop at the first "no"
 **Before starting**
 
 1. The user has explicitly authorized the live crawl of bips.dev, and the date and scope (seed, 250 pages, depth 1, 1 request/s, full crawl) are recorded in this file.
-2. The Checkpoint E pull request is reviewed and merged: it sets `FetchEnabled: true` for bips.dev and deliberately updates the guard test, and changes nothing else about the site.
+2. The Checkpoint E2 pull request is reviewed and merged: it sets `FetchEnabled: true` for bips.dev in the production registry and deliberately updates the guard test, and changes nothing else about the site.
 3. The practice run passes on the same commit (README, "Run the Site A practice crawl").
-4. `CRAWLER_CONTACT` is set in `.env` to an address someone monitors during and after the crawl. The worker logs show it started, and did not refuse with "CRAWLER_CONTACT is required".
+4. `CRAWLER_CONTACT` is set in `.env` to an address someone monitors during and after the crawl. The worker logs show `worker started` **without** the warning "CRAWLER_CONTACT is not set: real sites are refused". Rebuild the images first (`docker compose --profile tools build`), so the worker and crawlctl include Checkpoint E2.
 5. One manual look at bips.dev in a browser (not the crawler): no terms of service or crawling policy has appeared since 2026-11-26, and the site is reachable. A new policy that restricts crawling means stop.
 6. The development data is backed up or disposable; the crawl adds data and deletes nothing.
 

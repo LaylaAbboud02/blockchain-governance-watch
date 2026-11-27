@@ -142,7 +142,10 @@ services:
       args:
         SERVICE: crawlctl
     profiles: ["tools"]
-    environment: *app-env
+    environment:
+      <<: *app-env
+      # crawlctl submit refuses a real site without it (D-54). No default.
+      CRAWLER_CONTACT: ${CRAWLER_CONTACT:-}
     depends_on:
       postgres:
         condition: service_healthy

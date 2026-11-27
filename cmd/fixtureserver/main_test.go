@@ -8,19 +8,34 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/fetch"
+	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/robots"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/sites/bips"
 )
 
-func TestHandlerServesOnlyFixtures(t *testing.T) {
-	pages, err := bips.Fixtures()
+func newHandler(t *testing.T) http.Handler {
+	t.Helper()
+	pages, err := bips.DemoPages()
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := handler(pages, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	return handler(pages, slog.New(slog.NewTextHandler(io.Discard, nil)))
+}
 
+func get(h http.Handler, path string, header http.Header) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(http.MethodGet, path, nil)
+	for k, v := range header {
+		req.Header[k] = v
+	}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	return rec
+}
+
+func TestHandlerServesOnlyDemoPages(t *testing.T) {
+	h := newHandler(t)
 	for _, path := range []string{"/3/", "/9/", "/173/"} {
-		rec := httptest.NewRecorder()
-		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		rec := get(h, path, nil)
 		if rec.Code != 200 || !strings.HasPrefix(rec.Header().Get("Content-Type"), "text/html") {
 			t.Errorf("%s: %d %q", path, rec.Code, rec.Header().Get("Content-Type"))
 		}
@@ -31,10 +46,11 @@ func TestHandlerServesOnlyFixtures(t *testing.T) {
 			t.Errorf("%s: title %q", path, doc.Title)
 		}
 	}
-	for _, path := range []string{"/", "/1/", "/9", "/robots.txt", "/../testdata/bip-0009.html"} {
-		rec := httptest.NewRecorder()
-		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
-		if rec.Code != 404 {
+	if rec := get(h, "/", nil); rec.Code != 200 || !strings.Contains(rec.Body.String(), "SYNTHETIC FIXTURE") {
+		t.Errorf("/: %d, want the synthetic home page", rec.Code)
+	}
+	for _, path := range []string{"/1/", "/9", "/authors/", "/../testdata/bip-0009.html"} {
+		if rec := get(h, path, nil); rec.Code != 404 {
 			t.Errorf("%s: status %d, want 404", path, rec.Code)
 		}
 	}
@@ -43,9 +59,57 @@ func TestHandlerServesOnlyFixtures(t *testing.T) {
 	if rec.Code != 404 {
 		t.Errorf("POST: status %d, want 404", rec.Code)
 	}
-	rec = httptest.NewRecorder()
-	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/healthz", nil))
-	if rec.Code != 200 {
+	if rec := get(h, "/healthz", nil); rec.Code != 200 {
 		t.Errorf("/healthz: %d", rec.Code)
+	}
+}
+
+// TestRobotsTxtIsBipsDevs: the practice run applies bips.dev's recorded
+// rules, which allow every page for our crawler.
+func TestRobotsTxtIsBipsDevs(t *testing.T) {
+	rec := get(newHandler(t), "/robots.txt", nil)
+	if rec.Code != 200 || rec.Body.String() != bips.RecordedRobotsTxt {
+		t.Fatalf("/robots.txt: %d %q", rec.Code, rec.Body.String())
+	}
+	rules := robots.Parse(rec.Body.Bytes())
+	for _, path := range []string{"/", "/9/", "/173/"} {
+		if !rules.Allowed(fetch.ProductToken, path) {
+			t.Errorf("%s disallowed", path)
+		}
+	}
+}
+
+// TestConditionalRequestsGet304: every page has a weak ETag and a
+// Last-Modified date; a request repeating either gets 304 with no body.
+func TestConditionalRequestsGet304(t *testing.T) {
+	h := newHandler(t)
+	etags := map[string]bool{}
+	for _, path := range []string{"/", "/3/", "/9/", "/173/"} {
+		first := get(h, path, nil)
+		etag, lm := first.Header().Get("ETag"), first.Header().Get("Last-Modified")
+		if !strings.HasPrefix(etag, `W/"`) || lm != "Thu, 26 Nov 2026 13:37:00 GMT" {
+			t.Fatalf("%s: ETag %q, Last-Modified %q", path, etag, lm)
+		}
+		etags[etag] = true
+
+		for name, header := range map[string]http.Header{
+			"If-None-Match":     {"If-None-Match": {etag}},
+			"If-Modified-Since": {"If-Modified-Since": {lm}},
+			"both":              {"If-None-Match": {etag}, "If-Modified-Since": {lm}},
+		} {
+			rec := get(h, path, header)
+			if rec.Code != http.StatusNotModified || rec.Body.Len() != 0 || rec.Header().Get("ETag") != etag {
+				t.Errorf("%s with %s: %d, %d bytes, ETag %q; want 304, no body", path, name, rec.Code, rec.Body.Len(), rec.Header().Get("ETag"))
+			}
+		}
+		// A different ETag means the stored copy is stale: full response,
+		// even if the date would match (If-None-Match takes precedence).
+		rec := get(h, path, http.Header{"If-None-Match": {`W/"stale"`}, "If-Modified-Since": {lm}})
+		if rec.Code != 200 || rec.Body.Len() == 0 {
+			t.Errorf("%s with a stale ETag: %d, want 200 with the page", path, rec.Code)
+		}
+	}
+	if len(etags) != 4 {
+		t.Errorf("ETags are not distinct per page: %v", etags)
 	}
 }

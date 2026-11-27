@@ -173,3 +173,50 @@ func mustParse(t *testing.T, s string) *url.URL {
 	}
 	return u
 }
+
+// TestSyntheticHomeLinks: from the seed (the home page), only canonical BIP
+// URLs on the page's own origin are followed; navigation, sorting queries
+// and external links are recorded only. On the demo origin an absolute
+// bips.dev link is external, so the practice run never reaches bips.dev.
+func TestSyntheticHomeLinks(t *testing.T) {
+	home, err := SyntheticHome()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, origin := range []string{"https://bips.dev", "http://fixture-server:8080"} {
+		seed := origin + "/"
+		if !IsListing(seed) {
+			t.Fatalf("%s is not a listing page", seed)
+		}
+		got, err := Links(seed, seed, home)
+		if err != nil {
+			t.Fatalf("%s: %v", origin, err)
+		}
+		followed := map[string]bool{}
+		recorded := map[string]bool{}
+		for _, l := range got {
+			if l.Follow == sites.RecordOnly {
+				recorded[l.URL] = true
+				continue
+			}
+			u, _ := url.Parse(l.URL)
+			if c, ok := CanonicalURL(origin, u); !ok || c != l.URL || !l.Internal || l.Follow != sites.Follow {
+				t.Errorf("%s: followed non-canonical link %+v", origin, l)
+			}
+			followed[l.URL] = true
+		}
+		want := map[string]bool{origin + "/3/": true, origin + "/9/": true, origin + "/173/": true}
+		if !reflect.DeepEqual(followed, want) {
+			t.Errorf("%s: followed %v, want %v", origin, followed, want)
+		}
+		for _, r := range []string{origin + "/authors/", origin + "/status/", origin + "/?sort=created",
+			"https://github.com/nickmonad/bips.dev", "https://example.org/donate/"} {
+			if !recorded[r] {
+				t.Errorf("%s: %s not recorded", origin, r)
+			}
+		}
+		if origin != "https://bips.dev" && !recorded["https://bips.dev/3/"] {
+			t.Errorf("%s: the absolute bips.dev link must be recorded only, not followed", origin)
+		}
+	}
+}

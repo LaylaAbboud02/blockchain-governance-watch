@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<!--
+  SYNTHETIC FIXTURE, written for Blockchain Governance Watch tests and the
+  local demo. It is NOT a copy of https://bips.dev/ and was not fetched from
+  it. It imitates only what docs/compliance.md records about the real home
+  page (a list of BIP links plus navigation to /, /authors and /status, the
+  GitHub source repository, a blog and a donation page) and links only to the
+  three saved BIP fixtures. See testdata/README.md.
+-->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>BIPs (synthetic test home page)</title>
+</head>
+<body>
+  <header>
+    <nav>
+      <a href="/">BIPs</a>
+      <a href="/authors/">Authors</a>
+      <a href="/status/">Status</a>
+      <a href="https://github.com/nickmonad/bips.dev">Source</a>
+      <a href="https://example.org/blog/">Blog</a>
+      <a href="https://example.org/donate/">Donate</a>
+    </nav>
+  </header>
+  <main>
+    <h1>Bitcoin Improvement Proposals</h1>
+    <p>Sort: <a href="/?sort=created">created</a> | <a href="/?sort=status">status</a></p>
+    <table>
+      <thead>
+        <tr><th>BIP</th><th>Title</th><th>Status</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><a href="/3/">3</a></td><td><a href="/3/">Updated BIP Process</a></td><td><a href="/status/">Active</a></td></tr>
+        <tr><td><a href="/9/">9</a></td><td><a href="/9/">Version bits with timeout and delay</a></td><td><a href="/status/">Final</a></td></tr>
+        <tr><td><a href="/173/">173</a></td><td><a href="/173/">Base32 address format for native v0-16 witness outputs</a></td><td><a href="/status/">Final</a></td></tr>
+      </tbody>
+    </table>
+    <h2>Other spellings of the same pages</h2>
+    <ul>
+      <li><a href="/0009/">BIP 0009</a></li>
+      <li><a href="/173">BIP 173 without a trailing slash</a></li>
+      <li><a href="/9/#specification">BIP 9, Specification section</a></li>
+      <li><a href="https://bips.dev/3/">BIP 3 (absolute URL)</a></li>
+    </ul>
+  </main>
+  <footer>
+    <p>Synthetic test page. BIP texts belong to their authors; see testdata/README.md.</p>
+  </footer>
+</body>
+</html>

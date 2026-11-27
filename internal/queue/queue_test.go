@@ -3,6 +3,7 @@ package queue
 import (
 	"errors"
 	"fmt"
+	"math"
 	"testing"
 	"time"
 
@@ -93,9 +94,26 @@ func TestRetryPolicyHonorsRetryAfter(t *testing.T) {
 	if got := long.Delay(4, short, nil); got != long.Delay(4, errors.New("HTTP 429"), nil) {
 		t.Errorf("Retry-After shorter than the backoff: delay = %v, want the backoff", got)
 	}
-	huge := &RetryAfterError{Err: errors.New("HTTP 429"), After: 48 * time.Hour}
-	if got := p.Delay(0, huge, nil); got != MaxRetryAfter+RetryAfterMargin {
-		t.Errorf("Retry-After 48h: delay = %v, want capped at %v plus the margin", got, MaxRetryAfter)
+}
+
+// TestRetryPolicyNeverShortensLongRetryAfter: delays beyond six hours are
+// kept in full; only the worker decides not to wait that long (D-39).
+func TestRetryPolicyNeverShortensLongRetryAfter(t *testing.T) {
+	p := RetryPolicy{Base: 10 * time.Millisecond, Max: time.Second, jitter: func() float64 { return 0.5 }}
+	for _, after := range []time.Duration{
+		MaxRetryAfter + time.Second,
+		7 * time.Hour,
+		48 * time.Hour,
+		30 * 24 * time.Hour,
+	} {
+		err := &RetryAfterError{Err: errors.New("HTTP 429"), After: after}
+		if got := p.Delay(0, err, nil); got != after+RetryAfterMargin {
+			t.Errorf("Retry-After %v: delay = %v, want %v (never shortened)", after, got, after+RetryAfterMargin)
+		}
+	}
+	longest := &RetryAfterError{Err: errors.New("HTTP 429"), After: time.Duration(math.MaxInt64)}
+	if got := p.Delay(0, longest, nil); got != time.Duration(math.MaxInt64) {
+		t.Errorf("largest Retry-After: delay = %v, want the largest duration (no overflow)", got)
 	}
 }
 

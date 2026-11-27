@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"mime"
 	"net"
 	"net/http"
@@ -295,23 +296,39 @@ func isHTML(contentType string) bool {
 	return err == nil && (mediaType == "text/html" || mediaType == "application/xhtml+xml")
 }
 
+// maxDuration is the longest time.Duration (about 292 years).
+const maxDuration = time.Duration(math.MaxInt64)
+
 // parseRetryAfter reads a Retry-After value in seconds or as an HTTP date.
-// It returns 0 when the header is absent, invalid or in the past.
+// It returns 0 when the header is absent, invalid or not in the future. Long
+// values are never shortened or dropped: one too large for a time.Duration
+// is returned as maxDuration, and the retry policy decides what to do (D-39).
 func parseRetryAfter(v string, now time.Time) time.Duration {
 	v = strings.TrimSpace(v)
 	if v == "" {
 		return 0
 	}
-	if secs, err := strconv.ParseInt(v, 10, 64); err == nil {
-		if secs <= 0 || secs > int64(24*time.Hour/time.Second) {
-			return 0
+	if isDigits(v) {
+		secs, err := strconv.ParseUint(v, 10, 64)
+		if err != nil || secs > uint64(maxDuration/time.Second) {
+			return maxDuration // more digits than fit: as long as possible, never shorter
 		}
 		return time.Duration(secs) * time.Second
 	}
 	if t, err := http.ParseTime(v); err == nil && t.After(now) {
-		return t.Sub(now)
+		return t.Sub(now) // saturates at maxDuration
 	}
 	return 0
+}
+
+// isDigits reports whether s is the delay-seconds form of Retry-After (1*DIGIT).
+func isDigits(s string) bool {
+	for _, r := range s {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return s != ""
 }
 
 // classifyTransportError turns a failure without a complete response into an *Error.

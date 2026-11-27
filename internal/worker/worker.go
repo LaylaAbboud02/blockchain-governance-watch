@@ -9,6 +9,7 @@
 //	success                   -> done; task completes
 //	permanent failure         -> failed (with the fetch if a response arrived); SkipRetry, task archived
 //	retryable, attempts left  -> last_error recorded; error returned, Asynq retries with backoff
+//	Retry-After over 6 hours  -> failed (with the fetch); SkipRetry, task archived (never retried early)
 //	retryable, final attempt  -> failed (with the fetch if a response arrived); error returned, task archived
 //	database error            -> nothing marked; error returned, Asynq retries (never treated as permanent)
 package worker
@@ -204,6 +205,16 @@ func (h *Handler) failWithoutFetch(ctx context.Context, log *slog.Logger, id int
 
 // retryOrGiveUp handles a retryable failure. res is nil when no response arrived.
 func (h *Handler) retryOrGiveUp(ctx context.Context, log *slog.Logger, id int64, a Attempt, res *fetch.Result, reason string, retryAfter time.Duration) error {
+	if retryAfter > queue.MaxRetryAfter {
+		// Retrying sooner would ignore the server; waiting longer is not
+		// scheduled. Fail explicitly and archive the task (D-39).
+		tooLong := fmt.Sprintf("%s: server asked to retry after %s (Retry-After), longer than the %s the crawler waits; not retried",
+			reason, retryAfter.Round(time.Second), queue.MaxRetryAfter)
+		if res != nil {
+			return h.completeFailed(ctx, log, id, res, tooLong, true)
+		}
+		return h.failWithoutFetch(ctx, log, id, tooLong)
+	}
 	if a.Last() {
 		final := fmt.Sprintf("gave up after %d attempts: %s", a.Number(), reason)
 		if res != nil {

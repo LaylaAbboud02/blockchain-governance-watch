@@ -262,10 +262,24 @@ func TestFetchRetryAfter(t *testing.T) {
 		" 5 ":                           5 * time.Second,
 		"0":                             0,
 		"-3":                            0,
-		"999999999":                     0,
+		"1.5":                           0,
 		"soon":                          0,
 		"Thu, 26 Nov 2026 12:01:30 GMT": 90 * time.Second,
 		"Thu, 26 Nov 2026 11:00:00 GMT": 0, // in the past
+
+		// Long delays are kept exactly, never shortened or dropped (D-39).
+		"21601":                         6*time.Hour + time.Second,
+		"25200":                         7 * time.Hour,
+		"86401":                         24*time.Hour + time.Second,
+		"604800":                        7 * 24 * time.Hour,
+		"999999999":                     999999999 * time.Second,
+		"Thu, 26 Nov 2026 19:00:00 GMT": 7 * time.Hour,
+		"Fri, 27 Nov 2026 12:00:01 GMT": 24*time.Hour + time.Second,
+		"Sat, 26 Dec 2026 12:00:00 GMT": 30 * 24 * time.Hour,
+		// Too large for a time.Duration: as long as possible, never shorter.
+		"9223372037":                    maxDuration,
+		"99999999999999999999":          maxDuration,
+		"Fri, 01 Jan 9999 00:00:00 GMT": maxDuration,
 	}
 	for v, want := range tests {
 		if got := parseRetryAfter(v, now); got != want {
@@ -284,6 +298,29 @@ func TestFetchRetryAfter(t *testing.T) {
 	}
 	if r.Outcome != Retryable || r.RetryAfter != 30*time.Second {
 		t.Errorf("429 result = %s, RetryAfter %v; want retryable, 30s", r.Outcome, r.RetryAfter)
+	}
+}
+
+func TestFetchKeepsRetryAfterLongerThanSixHours(t *testing.T) {
+	headers := map[string]string{
+		"/numeric": "25200",                                                     // 7 hours
+		"/date":    time.Now().UTC().Add(8 * time.Hour).Format(http.TimeFormat), // about 8 hours
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Retry-After", headers[r.URL.Path])
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer srv.Close()
+	f := newFetcher(t, Options{})
+	site := localSite(t, srv.URL)
+
+	r, err := f.Fetch(context.Background(), site, srv.URL+"/numeric")
+	if err != nil || r.Outcome != Retryable || r.RetryAfter != 7*time.Hour {
+		t.Errorf("numeric 7h: outcome %v, RetryAfter %v, err %v; want retryable, exactly 7h", r.Outcome, r.RetryAfter, err)
+	}
+	r, err = f.Fetch(context.Background(), site, srv.URL+"/date")
+	if err != nil || r.Outcome != Retryable || r.RetryAfter < 8*time.Hour-5*time.Second || r.RetryAfter > 8*time.Hour {
+		t.Errorf("HTTP date +8h: outcome %v, RetryAfter %v, err %v; want retryable, about 8h", r.Outcome, r.RetryAfter, err)
 	}
 }
 

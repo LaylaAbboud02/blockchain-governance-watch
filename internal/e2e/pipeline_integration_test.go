@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"strconv"
 	"strings"
 	"sync"
@@ -284,6 +285,38 @@ func TestRetryAfterIsHonored(t *testing.T) {
 	}
 	if cu := p.crawlURL(ids[0]); cu.State != store.StateDone {
 		t.Errorf("state = %s", cu.State)
+	}
+}
+
+// TestRetryAfterLongerThanSixHours: a long Retry-After, numeric or HTTP
+// date, is never retried early; the row fails with the requested delay in its
+// reason, the response is kept, and the task is archived after one request (D-39).
+func TestRetryAfterLongerThanSixHours(t *testing.T) {
+	p := newPipeline(t, options{workers: 1, maxRetry: 3, dispatch: true})
+	p.fixtures.setPage("/1/", bipPage(1, "one"))
+	p.fixtures.setPage("/2/", bipPage(2, "two"))
+	p.fixtures.setScript("/1/", reply{status: 429, retryAfter: "25200"}) // 7 hours
+	p.fixtures.setScript("/2/", reply{status: 503, retryAfter: time.Now().UTC().Add(8 * time.Hour).Format(http.TimeFormat)})
+
+	crawlID, ids := p.submit("/1/", "/2/")
+	p.waitForCrawl(crawlID)
+	for i, path := range []string{"/1/", "/2/"} {
+		cu := p.crawlURL(ids[i])
+		if cu.State != store.StateFailed || !strings.Contains(cu.LastError, "Retry-After") || !strings.Contains(cu.LastError, "not retried") {
+			t.Errorf("%s: row = %+v, want failed because of the long Retry-After", path, cu)
+		}
+		if h := p.fixtures.hitCount(path); h != 1 {
+			t.Errorf("%s fetched %d times, want 1 (never retried early)", path, h)
+		}
+		if info := p.waitForTaskState(ids[i], asynq.TaskStateArchived); info.Retried != 0 {
+			t.Errorf("%s: task retried %d times", path, info.Retried)
+		}
+		if n := p.count(`SELECT count(*) FROM fetches WHERE crawl_url_id = $1`, ids[i]); n != 1 {
+			t.Errorf("%s: %d fetches, want 1", path, n)
+		}
+	}
+	if reason := p.crawlURL(ids[0]).LastError; !strings.Contains(reason, "7h0m0s") {
+		t.Errorf("numeric Retry-After reason = %q, want the 7h delay", reason)
 	}
 }
 

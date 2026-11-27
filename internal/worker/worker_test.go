@@ -259,6 +259,41 @@ func TestRetryableBeforeLastAttempt(t *testing.T) {
 	}
 }
 
+// TestRetryAfterLongerThanTheCrawlerWaits: a Retry-After over six hours is
+// neither shortened nor retried early; the URL fails explicitly and the task
+// is archived, on any attempt (D-39).
+func TestRetryAfterLongerThanTheCrawlerWaits(t *testing.T) {
+	for _, after := range []time.Duration{queue.MaxRetryAfter + time.Second, 7 * time.Hour, 30 * 24 * time.Hour} {
+		res := result(503, fetch.Retryable, "busy")
+		res.RetryAfter = after
+		st := &fakeStore{row: pendingRow()}
+		err := run(t, st, &fakeFetcher{res: res}, firstOfThree)
+		if !errors.Is(err, asynq.SkipRetry) {
+			t.Fatalf("Retry-After %v: ProcessTask() = %v, want SkipRetry (archived, not retried early)", after, err)
+		}
+		if len(st.completed) != 1 || st.completed[0].Document != nil {
+			t.Fatalf("Retry-After %v: completed = %+v, want one failure with the fetch", after, st.completed)
+		}
+		reason := st.completed[0].FailureReason
+		if !strings.Contains(reason, "Retry-After") || !strings.Contains(reason, after.String()) || !strings.Contains(reason, "not retried") {
+			t.Errorf("Retry-After %v: reason = %q", after, reason)
+		}
+		if len(st.attempts) != 0 {
+			t.Errorf("Retry-After %v: recorded as a retry attempt: %q", after, st.attempts)
+		}
+	}
+
+	// Exactly the limit is still waited for.
+	res := result(429, fetch.Retryable, "")
+	res.RetryAfter = queue.MaxRetryAfter
+	st := &fakeStore{row: pendingRow()}
+	err := run(t, st, &fakeFetcher{res: res}, firstOfThree)
+	var ra *queue.RetryAfterError
+	if !errors.As(err, &ra) || ra.After != queue.MaxRetryAfter || len(st.completed) != 0 {
+		t.Errorf("Retry-After of exactly %v: err = %v, completed %d; want a retry after %v", queue.MaxRetryAfter, err, len(st.completed), queue.MaxRetryAfter)
+	}
+}
+
 func TestRetryableOnLastAttemptFails(t *testing.T) {
 	// With a response: stored as the failed fetch.
 	st := &fakeStore{row: pendingRow()}

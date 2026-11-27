@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"math/rand/v2"
 	"strconv"
 	"time"
@@ -108,7 +109,9 @@ type RetryPolicy struct {
 // DefaultMaxRetryDelay caps the exponential backoff.
 const DefaultMaxRetryDelay = 15 * time.Minute
 
-// MaxRetryAfter caps how long a server's Retry-After can postpone a retry.
+// MaxRetryAfter is the longest Retry-After the crawler waits for. A longer
+// one is never shortened: the worker fails the crawl URL instead of retrying
+// early, and the archived task can be retried by an admin later (D-39).
 const MaxRetryAfter = 6 * time.Hour
 
 // RetryAfterMargin is added to a server's Retry-After. Asynq stores retry
@@ -139,9 +142,11 @@ func (p RetryPolicy) Delay(n int, err error, _ *asynq.Task) time.Duration {
 
 	var ra *RetryAfterError
 	if errors.As(err, &ra) && ra.After > 0 {
-		if floor := min(ra.After, MaxRetryAfter) + RetryAfterMargin; floor > delay {
-			delay = floor
+		floor := ra.After + RetryAfterMargin
+		if floor < ra.After { // overflow: as late as possible, never earlier
+			floor = time.Duration(math.MaxInt64)
 		}
+		delay = max(delay, floor)
 	}
 	return delay
 }

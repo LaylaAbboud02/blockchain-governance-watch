@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -94,12 +95,54 @@ func TestRulesAreEnforcedAndCached(t *testing.T) {
 }
 
 func TestClientErrorsAllowEverything(t *testing.T) {
-	for _, code := range []int{401, 403, 404, 410} {
+	for _, code := range []int{400, 404, 410} {
 		f := &fakeFetcher{results: []func() (*fetch.RobotsResult, error){status(code, "<html>not found</html>", 0)}}
 		c := NewChecker(redisClient(t), f, Options{})
 		if err := c.Allow(context.Background(), site, "http://robots.test:8080/anything/"); err != nil {
 			t.Errorf("HTTP %d: %v, want allowed (RFC 9309 unavailable)", code, err)
 		}
+	}
+}
+
+// A robots.txt answered with 401 or 403 is never cached as allow-all
+// (stricter than RFC 9309, D-53). With the site-wide stop the fetcher stops
+// the site instead; without it, nothing is fetched for a short time.
+func TestRobotsRefusedIsNotAllowAll(t *testing.T) {
+	for _, code := range []int{401, 403} {
+		f := &fakeFetcher{results: []func() (*fetch.RobotsResult, error){status(code, "<html>forbidden</html>", 0)}}
+		rdb := redisClient(t)
+		c := NewChecker(rdb, f, Options{UnavailableTTL: time.Minute})
+		err := c.Allow(context.Background(), site, "http://robots.test:8080/anything/")
+		var unavailable *fetch.UnavailableError
+		if !errors.As(err, &unavailable) {
+			t.Errorf("HTTP %d: Allow() = %v, want UnavailableError (nothing fetched)", code, err)
+		}
+		raw, err := rdb.Get(context.Background(), CacheKey(site)).Result()
+		if err != nil || strings.Contains(raw, string(stateAllowAll)) {
+			t.Errorf("HTTP %d: cached %q (%v), want not allow-all", code, raw, err)
+		}
+	}
+}
+
+// A stopped site (the fetcher refused robots.txt, or its response stopped
+// the site) caches nothing: after a resume robots.txt is fetched again.
+func TestStoppedSiteCachesNothing(t *testing.T) {
+	stoppedErr := &fetch.Error{Kind: fetch.KindStopped, Retryable: true, Err: fetch.ErrSiteStopped}
+	f := &fakeFetcher{results: []func() (*fetch.RobotsResult, error){failure(stoppedErr), status(200, "User-agent: *\nDisallow:\n", 0)}}
+	rdb := redisClient(t)
+	c := NewChecker(rdb, f, Options{})
+	err := c.Allow(context.Background(), site, "http://robots.test:8080/page/")
+	if !errors.Is(err, fetch.ErrSiteStopped) {
+		t.Fatalf("Allow() = %v, want ErrSiteStopped", err)
+	}
+	if n := rdb.Exists(context.Background(), CacheKey(site)).Val(); n != 0 {
+		t.Error("a stopped site's robots.txt result was cached")
+	}
+	if err := c.Allow(context.Background(), site, "http://robots.test:8080/page/"); err != nil {
+		t.Errorf("after the stop: %v", err)
+	}
+	if n := f.calls.Load(); n != 2 {
+		t.Errorf("robots.txt fetched %d times, want 2", n)
 	}
 }
 

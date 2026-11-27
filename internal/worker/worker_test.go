@@ -28,6 +28,9 @@ var errDB = errors.New("connection to database lost")
 type fakeStore struct {
 	row         store.CrawlURL
 	getErr      error
+	rep         *store.Representation
+	repErr      error
+	noRepOnce   bool // CompleteCrawlURL rejects the first 304 with ErrNoRepresentation
 	completeErr error
 	completeRes store.Result
 	failErr     error
@@ -45,16 +48,34 @@ func (f *fakeStore) GetCrawlURL(_ context.Context, id int64) (store.CrawlURL, er
 	return f.row, nil
 }
 
+func (f *fakeStore) LatestRepresentation(context.Context, string) (store.Representation, bool, error) {
+	if f.repErr != nil {
+		return store.Representation{}, false, f.repErr
+	}
+	if f.rep == nil {
+		return store.Representation{}, false, nil
+	}
+	return *f.rep, true, nil
+}
+
 func (f *fakeStore) CompleteCrawlURL(_ context.Context, o store.Outcome) (store.Completion, error) {
 	if f.completeErr != nil {
 		return store.Completion{}, f.completeErr
 	}
+	if o.NotModified != nil && f.noRepOnce {
+		f.noRepOnce = false
+		return store.Completion{}, store.ErrNoRepresentation
+	}
 	f.completed = append(f.completed, o)
 	res := f.completeRes
 	if res == "" {
-		res = store.ResultNewVersion
-		if o.Document == nil {
+		switch {
+		case o.NotModified != nil:
+			res = store.ResultNotModified
+		case o.Document == nil:
 			res = store.ResultFailed
+		default:
+			res = store.ResultNewVersion
 		}
 	}
 	return store.Completion{Result: res}, nil
@@ -77,10 +98,23 @@ type fakeFetcher struct {
 	res   *fetch.Result
 	err   error
 	calls int
+	// seq, if set, is returned one result per call before falling back to res.
+	seq  []*fetch.Result
+	opts []fetch.FetchOptions
 }
 
-func (f *fakeFetcher) Fetch(context.Context, sites.Site, string) (*fetch.Result, error) {
+func (f *fakeFetcher) FetchWith(_ context.Context, _ sites.Site, _ string, o fetch.FetchOptions) (*fetch.Result, error) {
 	f.calls++
+	f.opts = append(f.opts, o)
+	if len(f.seq) > 0 {
+		r := f.seq[0]
+		f.seq = f.seq[1:]
+		r.Conditional = o.Conditional.IsSet()
+		return r, nil
+	}
+	if f.res != nil {
+		f.res.Conditional = o.Conditional.IsSet()
+	}
 	return f.res, f.err
 }
 
@@ -496,5 +530,155 @@ func TestRobotsAndRateLimitOutcomes(t *testing.T) {
 		if err == nil || errors.Is(err, asynq.SkipRetry) || len(st.failed) != 1 || !strings.HasPrefix(st.failed[0], "gave up after 3 attempts: ") {
 			t.Errorf("%s on the last attempt: err %v, failed %q", name, err, st.failed)
 		}
+	}
+}
+
+// --- Incremental crawls and HTTP 304 (D-48) ---
+
+func incrementalRow() store.CrawlURL {
+	r := pendingRow()
+	r.Mode = store.ModeIncremental
+	r.Depth = 1
+	return r
+}
+
+func notModified() *fetch.Result {
+	r := result(304, fetch.NotModified, "")
+	r.ETag = ""
+	return r
+}
+
+var storedRep = &store.Representation{FetchID: 41, ETag: `"e1"`, LastModified: "Thu, 26 Nov 2026 05:46:21 GMT", HasVersion: true,
+	Links: []store.Link{
+		{TargetURL: "http://127.0.0.1:1/34/", Text: "BIP 34", Internal: true, Follow: 1},
+		{TargetURL: "http://127.0.0.1:1/list/2/", Text: "next", Internal: true, Follow: 2},
+		{TargetURL: "https://example.org/", Text: "external"},
+		{TargetURL: "http://127.0.0.1:1/about", Text: "about", Internal: true},
+	}}
+
+func TestIncrementalSendsTheLatestValidators(t *testing.T) {
+	st := &fakeStore{row: incrementalRow(), rep: storedRep}
+	f := &fakeFetcher{res: result(200, fetch.OK, "changed")}
+	if err := run(t, st, f, firstOfThree); err != nil {
+		t.Fatal(err)
+	}
+	if want := (fetch.Conditional{ETag: `"e1"`, LastModified: "Thu, 26 Nov 2026 05:46:21 GMT"}); len(f.opts) != 1 || f.opts[0].Conditional != want {
+		t.Errorf("request options = %+v, want validators %+v", f.opts, want)
+	}
+	if o := st.completed[0]; o.Document == nil || o.NotModified != nil {
+		t.Errorf("a 200 to a conditional request is a normal fetch: %+v", o)
+	}
+}
+
+func TestNoValidatorsWithoutAUsableRepresentation(t *testing.T) {
+	noValidators := *storedRep
+	noValidators.ETag, noValidators.LastModified = "", ""
+	noVersion := *storedRep
+	noVersion.HasVersion = false
+	tests := map[string]*fakeStore{
+		"full crawl":                        {row: pendingRow(), rep: storedRep},
+		"no previous fetch":                 {row: incrementalRow()},
+		"previous fetch without validators": {row: incrementalRow(), rep: &noValidators},
+		"document page without a version":   {row: incrementalRow(), rep: &noVersion},
+	}
+	for name, st := range tests {
+		f := &fakeFetcher{res: result(200, fetch.OK, "page")}
+		if err := run(t, st, f, firstOfThree); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if f.opts[0].Conditional.IsSet() {
+			t.Errorf("%s: validators sent: %+v", name, f.opts[0])
+		}
+	}
+}
+
+func TestNotModifiedCompletesFromTheLatestLinkSet(t *testing.T) {
+	st := &fakeStore{row: incrementalRow(), rep: storedRep}
+	if err := run(t, st, &fakeFetcher{res: notModified()}, firstOfThree); err != nil {
+		t.Fatalf("ProcessTask() = %v", err)
+	}
+	if len(st.completed) != 1 {
+		t.Fatalf("completed = %+v", st.completed)
+	}
+	o := st.completed[0]
+	if o.NotModified == nil || o.NotModified.RepresentationFetchID != 41 || o.NotModified.Listing || o.Document != nil {
+		t.Errorf("outcome = %+v", o)
+	}
+	if o.Fetch.StatusCode != 304 || o.Fetch.ETag != `"e1"` || o.Fetch.LastModified == "" {
+		t.Errorf("304 fetch metadata = %+v (validators carried from the representation)", o.Fetch)
+	}
+	if !reflect.DeepEqual(o.Links, storedRep.Links) {
+		t.Errorf("links = %+v, want the stored link set", o.Links)
+	}
+	want := []store.Child{{URL: "http://127.0.0.1:1/34/", Depth: 2}, {URL: "http://127.0.0.1:1/list/2/", Depth: 1}}
+	if !reflect.DeepEqual(o.Children, want) {
+		t.Errorf("children = %+v, want %+v", o.Children, want)
+	}
+}
+
+func TestNotModifiedListingPage(t *testing.T) {
+	row := incrementalRow()
+	row.URL = "http://127.0.0.1:1/list/1/"
+	listingRep := *storedRep
+	listingRep.HasVersion = false // a listing page has no version
+	st := &fakeStore{row: row, rep: &listingRep}
+	f := &fakeFetcher{res: notModified()}
+	if err := runWith(t, discoveryRegistry(t, nil), st, f); err != nil {
+		t.Fatal(err)
+	}
+	if !f.opts[0].Conditional.IsSet() {
+		t.Error("listing page: validators not sent")
+	}
+	if o := st.completed[0]; o.NotModified == nil || !o.NotModified.Listing || len(o.Children) != 2 {
+		t.Errorf("outcome = %+v", o)
+	}
+}
+
+func TestUnexpected304IsRecoveredUnconditionally(t *testing.T) {
+	// A 304 to an unconditional request (e.g. a stale cache in between).
+	st := &fakeStore{row: incrementalRow()}
+	f := &fakeFetcher{seq: []*fetch.Result{notModified(), result(200, fetch.OK, "fresh")}}
+	if err := run(t, st, f, firstOfThree); err != nil {
+		t.Fatalf("ProcessTask() = %v", err)
+	}
+	if len(f.opts) != 2 || f.opts[1].Conditional.IsSet() || !f.opts[1].NoCache {
+		t.Errorf("requests = %+v, want a second, unconditional no-cache request", f.opts)
+	}
+	if len(st.completed) != 1 || st.completed[0].Document == nil {
+		t.Errorf("completed = %+v, want the fresh document", st.completed)
+	}
+
+	// The stored representation became invalid by the time of the 304.
+	st = &fakeStore{row: incrementalRow(), rep: storedRep, noRepOnce: true}
+	f = &fakeFetcher{seq: []*fetch.Result{notModified(), result(200, fetch.OK, "fresh")}}
+	if err := run(t, st, f, firstOfThree); err != nil {
+		t.Fatalf("ProcessTask() = %v", err)
+	}
+	if len(f.opts) != 2 || !f.opts[0].Conditional.IsSet() || f.opts[1].Conditional.IsSet() || !f.opts[1].NoCache {
+		t.Errorf("requests = %+v", f.opts)
+	}
+	if len(st.completed) != 1 || st.completed[0].Document == nil {
+		t.Errorf("completed = %+v", st.completed)
+	}
+}
+
+func TestRepeated304WithoutRepresentationFails(t *testing.T) {
+	st := &fakeStore{row: pendingRow()} // a full crawl: never conditional
+	f := &fakeFetcher{seq: []*fetch.Result{notModified(), notModified()}}
+	err := run(t, st, f, firstOfThree)
+	if !errors.Is(err, asynq.SkipRetry) || f.calls != 2 {
+		t.Fatalf("ProcessTask() = %v after %d requests, want a permanent failure after 2", err, f.calls)
+	}
+	if len(st.completed) != 1 || !strings.Contains(st.completed[0].FailureReason, "HTTP 304 without a usable stored version") {
+		t.Errorf("completed = %+v", st.completed)
+	}
+}
+
+func TestRepresentationLookupErrorIsRetried(t *testing.T) {
+	st := &fakeStore{row: incrementalRow(), repErr: errDB}
+	f := &fakeFetcher{res: result(200, fetch.OK, "x")}
+	err := run(t, st, f, firstOfThree)
+	if !errors.Is(err, errDB) || errors.Is(err, asynq.SkipRetry) || f.calls != 0 {
+		t.Errorf("ProcessTask() = %v with %d requests, want a retryable database error and no request", err, f.calls)
 	}
 }

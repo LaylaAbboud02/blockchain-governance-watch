@@ -59,13 +59,21 @@ type fixtureServer struct {
 	script    map[string][]reply
 	redirects map[string]string
 	hits      map[string][]time.Time
+	headers   map[string][]http.Header
 	uas       map[string]bool
+	// validators per path: sent with the page; a matching conditional
+	// request gets 304 (If-None-Match when the page has an ETag, otherwise
+	// If-Modified-Since).
+	validators map[string]validator
 }
+
+type validator struct{ etag, lastModified string }
 
 func newFixtureServer(t *testing.T) *fixtureServer {
 	t.Helper()
 	f := &fixtureServer{pages: map[string][]byte{}, script: map[string][]reply{}, redirects: map[string]string{},
-		hits: map[string][]time.Time{}, uas: map[string]bool{}}
+		hits: map[string][]time.Time{}, headers: map[string][]http.Header{}, uas: map[string]bool{},
+		validators: map[string]validator{}}
 	f.Server = httptest.NewServer(http.HandlerFunc(f.serve))
 	t.Cleanup(f.Close)
 	return f
@@ -74,7 +82,9 @@ func newFixtureServer(t *testing.T) *fixtureServer {
 func (f *fixtureServer) serve(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	f.hits[r.URL.Path] = append(f.hits[r.URL.Path], time.Now())
+	f.headers[r.URL.Path] = append(f.headers[r.URL.Path], r.Header.Clone())
 	f.uas[r.UserAgent()] = true
+	v, hasValidators := f.validators[r.URL.Path]
 	var next *reply
 	if s := f.script[r.URL.Path]; len(s) > 0 {
 		next, f.script[r.URL.Path] = &s[0], s[1:]
@@ -94,12 +104,42 @@ func (f *fixtureServer) serve(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Retry-After", next.retryAfter)
 		}
 		w.WriteHeader(next.status)
-		_, _ = w.Write([]byte("<p>scripted failure</p>"))
+		if next.status != http.StatusNotModified {
+			_, _ = w.Write([]byte("<p>scripted failure</p>"))
+		}
+	case ok && hasValidators:
+		if v.etag != "" {
+			w.Header().Set("ETag", v.etag)
+		}
+		if v.lastModified != "" {
+			w.Header().Set("Last-Modified", v.lastModified)
+		}
+		if (v.etag != "" && r.Header.Get("If-None-Match") == v.etag) ||
+			(v.etag == "" && v.lastModified != "" && r.Header.Get("If-Modified-Since") == v.lastModified) {
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+		_, _ = w.Write(body)
 	case ok:
 		_, _ = w.Write(body)
 	default:
 		http.NotFound(w, r)
 	}
+}
+
+// setValidated serves a page with an ETag and/or Last-Modified.
+func (f *fixtureServer) setValidated(path string, body []byte, etag, lastModified string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.pages[path] = body
+	f.validators[path] = validator{etag: etag, lastModified: lastModified}
+}
+
+// requestHeaders returns the headers of every request for path, in order.
+func (f *fixtureServer) requestHeaders(path string) []http.Header {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]http.Header(nil), f.headers[path]...)
 }
 
 func (f *fixtureServer) setRedirect(path, target string) {

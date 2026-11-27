@@ -203,6 +203,7 @@ type options struct {
 	staleAfter  time.Duration
 	dispatch    bool // run the dispatcher loop in the background
 	paged       bool // also register the paginated test site (pagedSiteName)
+	practice    bool // also register Site A's practice copy (practiceSiteName)
 	// rate is the local test site's request interval (default 1ms).
 	rate time.Duration
 	// robotsUnavailableTTL is how long an unavailable robots.txt is cached
@@ -221,6 +222,7 @@ type pipeline struct {
 	client    *asynq.Client
 	fixtures  *fixtureServer
 	paged     *fixtureServer // the paginated test site, when options.paged
+	practice  *fixtureServer // Site A's practice copy, when options.practice
 	registry  *sites.Registry
 	handler   *worker.Handler
 	disp      *dispatcher.Dispatcher
@@ -271,6 +273,10 @@ func newPipeline(t *testing.T, opts options) *pipeline {
 	if opts.paged {
 		p.paged = newFixtureServer(t)
 		list = append(list, pagedSite(t, p.paged.URL))
+	}
+	if opts.practice {
+		p.practice = newFixtureServer(t)
+		list = append(list, practiceSite(t, p.practice.URL))
 	}
 	if p.registry, err = sites.NewRegistry(list...); err != nil {
 		t.Fatal(err)
@@ -406,10 +412,29 @@ func (p *pipeline) waitForTaskState(id int64, state asynq.TaskState) *asynq.Task
 	return info
 }
 
-// pagedSiteName is a paginated test site: /list/<n>/ listing pages link to
-// the next listing page (pagination, same depth) and to BIP-style item pages
-// (one level deeper).
-const pagedSiteName = "paged-test"
+const (
+	// pagedSiteName is a paginated test site: /list/<n>/ listing pages link
+	// to the next listing page (pagination, same depth) and to BIP-style
+	// item pages (one level deeper).
+	pagedSiteName = "paged-test"
+	// practiceSiteName is Site A's practice copy (practiceSite).
+	practiceSiteName = "bips-practice"
+)
+
+// practiceSite is the production bips.dev definition, unchanged except for
+// its origin (a local server), the Local flag and enabled fetching: same
+// adapter, link rules, listing home page, limits and 1 request/s rate.
+func practiceSite(t *testing.T, serverURL string) sites.Site {
+	t.Helper()
+	u, err := url.Parse(serverURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := bips.Site()
+	s.Name, s.Scheme, s.Host = practiceSiteName, u.Scheme, u.Host
+	s.FetchEnabled, s.Local = true, true
+	return s
+}
 
 func pagedSite(t *testing.T, serverURL string) sites.Site {
 	t.Helper()

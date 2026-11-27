@@ -98,8 +98,8 @@ Every requirement starts as **NOT STARTED**. Update the status only when the acc
 |---|---|---|---|
 | POL-1 | Check **every** URL against the site's `robots.txt` before fetching. | Disallowed URLs are never fetched; covered by unit tests (T1-8). | NOT STARTED |
 | POL-2 | **Rate-limit per domain (host name), shared by all workers.** With 8 workers and 1 req/s, the site gets at most 1 req/s in total. A per-worker delay does not satisfy this; use a shared store (e.g. Redis token bucket). | Measured request rate to a host stays at the limit regardless of worker count (demonstrable against the local test server). | NOT STARTED |
-| POL-3 | On **429, 503 or connection errors**, retry with **exponential backoff and jitter**. | Retries observed with growing, jittered delays. | NOT STARTED |
-| POL-4 | Honor `Retry-After`. | Next attempt is not earlier than `Retry-After`. **Must be handled, together with 429, before any live crawling (D-36).** | NOT STARTED |
+| POL-3 | On **429, 503 or connection errors**, retry with **exponential backoff and jitter**. | Retries observed with growing, jittered delays. | IN PROGRESS |
+| POL-4 | Honor `Retry-After`. | Next attempt is not earlier than `Retry-After`. **Must be handled, together with 429, before any live crawling (D-36).** | IN PROGRESS |
 
 ### 2.3 Deduplication and re-crawls
 
@@ -116,10 +116,10 @@ Every requirement starts as **NOT STARTED**. Update the status only when the acc
 
 | ID | Requirement | Acceptance criteria | Status |
 |---|---|---|---|
-| T3-1 | Distribute crawl tasks through a job queue. | Crawl tasks flow through Asynq/Redis. | NOT STARTED |
+| T3-1 | Distribute crawl tasks through a job queue. | Crawl tasks flow through Asynq/Redis. | DONE |
 | T3-2 | Justify the queue against one alternative. | Report contains Asynq vs. one alternative with reasons. | NOT STARTED |
-| T3-3 | Workers are **separate, stateless containers** sharing only the queue, database and cache. Threads/processes inside one container do not count. | Worker service holds no local state; scaling to N containers works. | NOT STARTED |
-| T3-4 | Jobs may run more than once → database writes must be **idempotent** (running a job twice = running it once). | Test or demo: running the same job twice yields identical DB state (no duplicate versions/links). | IN PROGRESS |
+| T3-3 | Workers are **separate, stateless containers** sharing only the queue, database and cache. Threads/processes inside one container do not count. | Worker service holds no local state; scaling to N containers works. | IN PROGRESS |
+| T3-4 | Jobs may run more than once → database writes must be **idempotent** (running a job twice = running it once). | Test or demo: running the same job twice yields identical DB state (no duplicate versions/links). | DONE |
 | T3-5 | ⚠ Grading cap: workers as processes on one machine instead of separate containers score **at most 10 of 25** points. | Separate worker containers used. | NOT STARTED |
 
 ### 3.2 Failure scenarios — each must be demonstrated in the video
@@ -129,14 +129,14 @@ Every requirement starts as **NOT STARTED**. Update the status only when the acc
 | FAIL-1 | A worker is killed mid-task (`docker kill`) | Another worker picks the job up; nothing is lost or duplicated. | NOT STARTED |
 | FAIL-2 | Network timeout | Retry with backoff, then success or the dead-letter queue. | NOT STARTED |
 | FAIL-3 | Throttling (429) | Backoff, `Retry-After` honored. | NOT STARTED |
-| FAIL-4 | A URL that always fails | After N attempts it moves to the dead-letter queue with its error. | NOT STARTED |
+| FAIL-4 | A URL that always fails | After N attempts it moves to the dead-letter queue with its error. | IN PROGRESS |
 | FAIL-5 | (Suggested) A small local test server that returns delays and errors on demand reproduces these without stressing real sites. | Local test server supports delay / timeout / 429 + Retry-After / always-fail behaviors. | NOT STARTED |
 
 ### Dead-letter queue
 
 | ID | Requirement | Acceptance criteria | Status |
 |---|---|---|---|
-| DLQ-1 | The DLQ keeps each failed job's **URL, last error and attempt count**. | DLQ entries show all three fields. | NOT STARTED |
+| DLQ-1 | The DLQ keeps each failed job's **URL, last error and attempt count**. | DLQ entries show all three fields. | IN PROGRESS |
 | DLQ-2 | Admins can retry jobs from the DLQ. | Retried job runs again and, if it now succeeds, leaves the DLQ. | NOT STARTED |
 
 ### 3.3 Scaling benchmark
@@ -152,7 +152,7 @@ Every requirement starts as **NOT STARTED**. Update the status only when the acc
 
 | ID | Requirement | Acceptance criteria | Status |
 |---|---|---|---|
-| T4-1 | **Raw data:** store each fetched page's HTML, status code and fetch time. | Raw record per fetch with all three fields. | IN PROGRESS |
+| T4-1 | **Raw data:** store each fetched page's HTML, status code and fetch time. | Raw record per fetch with all three fields. | DONE |
 | T4-2 | **Cleaning:** remove scripts, styles, navigation, footers and ads. | Cleaned output contains none of these (fixture tests, T1-10). | IN PROGRESS |
 | T4-3 | Keep the page's structure (title, headings, paragraphs, lists, tables) as **separate blocks**. | Documents store ordered, typed blocks. | IN PROGRESS |
 | T4-4 | **Schema:** validate every cleaned document against a schema (e.g. Zod, Pydantic or DB constraints). | Validation runs before persistence. | IN PROGRESS |

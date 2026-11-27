@@ -1,0 +1,312 @@
+//go:build integration
+
+package e2e
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/hibiken/asynq"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/dispatcher"
+	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/fetch"
+	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/queue"
+	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/sites"
+	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/sites/bips"
+	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/store"
+	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/testenv"
+	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/worker"
+)
+
+func TestMain(m *testing.M) { os.Exit(testenv.RunSerialized(m)) }
+
+// testSiteName is the local site the tests crawl. It uses the real BIPs adapter.
+const testSiteName = "bips-test"
+
+// reply is one scripted response of the fixture server.
+type reply struct {
+	status     int
+	retryAfter string
+}
+
+// fixtureServer is a local httptest server serving BIP pages by path, with
+// optional scripted failures before a page is served.
+type fixtureServer struct {
+	*httptest.Server
+	delay time.Duration
+
+	mu     sync.Mutex
+	pages  map[string][]byte
+	script map[string][]reply
+	hits   map[string][]time.Time
+	uas    map[string]bool
+}
+
+func newFixtureServer(t *testing.T) *fixtureServer {
+	t.Helper()
+	f := &fixtureServer{pages: map[string][]byte{}, script: map[string][]reply{}, hits: map[string][]time.Time{}, uas: map[string]bool{}}
+	f.Server = httptest.NewServer(http.HandlerFunc(f.serve))
+	t.Cleanup(f.Close)
+	return f
+}
+
+func (f *fixtureServer) serve(w http.ResponseWriter, r *http.Request) {
+	f.mu.Lock()
+	f.hits[r.URL.Path] = append(f.hits[r.URL.Path], time.Now())
+	f.uas[r.UserAgent()] = true
+	var next *reply
+	if s := f.script[r.URL.Path]; len(s) > 0 {
+		next, f.script[r.URL.Path] = &s[0], s[1:]
+	}
+	body, ok := f.pages[r.URL.Path]
+	delay := f.delay
+	f.mu.Unlock()
+
+	time.Sleep(delay)
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	switch {
+	case next != nil:
+		if next.retryAfter != "" {
+			w.Header().Set("Retry-After", next.retryAfter)
+		}
+		w.WriteHeader(next.status)
+		_, _ = w.Write([]byte("<p>scripted failure</p>"))
+	case ok:
+		_, _ = w.Write(body)
+	default:
+		http.NotFound(w, r)
+	}
+}
+
+func (f *fixtureServer) setPage(path string, body []byte) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.pages[path] = body
+}
+
+func (f *fixtureServer) setScript(path string, replies ...reply) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.script[path] = replies
+}
+
+func (f *fixtureServer) hitTimes(path string) []time.Time {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]time.Time(nil), f.hits[path]...)
+}
+
+func (f *fixtureServer) hitCount(path string) int { return len(f.hitTimes(path)) }
+
+func (f *fixtureServer) url(path string) string { return f.URL + path }
+
+// bipPage builds a small page in bips.dev's structure for BIP n.
+func bipPage(n int, text string) []byte {
+	return fmt.Appendf(nil, `<html><head><title>BIP %[1]d: Generated %[1]d</title></head><body><div><article>
+<pre><code>  BIP: %[1]d
+  Title: Generated %[1]d
+  Authors: Test Author &lt;author@example.org&gt;
+  Status: Draft
+  Type: Informational
+</code></pre>
+<h2>Abstract</h2>
+<p>%[2]s</p>
+</article></div></body></html>`, n, text)
+}
+
+type options struct {
+	workers     int
+	concurrency int
+	maxRetry    int
+	staleAfter  time.Duration
+	dispatch    bool // run the dispatcher loop in the background
+}
+
+// pipeline is the system under test: PostgreSQL, Redis, Asynq worker servers
+// running the real handler, the real fetcher, and the dispatcher.
+type pipeline struct {
+	t         *testing.T
+	pool      *pgxpool.Pool
+	store     *store.Store
+	redis     asynq.RedisClientOpt
+	inspector *asynq.Inspector
+	client    *asynq.Client
+	fixtures  *fixtureServer
+	registry  *sites.Registry
+	handler   *worker.Handler
+	disp      *dispatcher.Dispatcher
+	opts      options
+
+	processed []*atomic.Int64 // tasks run per worker server
+	servers   []*asynq.Server
+}
+
+func newPipeline(t *testing.T, opts options) *pipeline {
+	t.Helper()
+	if opts.concurrency == 0 {
+		opts.concurrency = 2
+	}
+	if opts.staleAfter == 0 {
+		opts.staleAfter = time.Hour // reconciliation only where a test asks for it
+	}
+	p := &pipeline{t: t, opts: opts}
+	p.pool = testenv.ResetDatabase(t)
+	p.store = store.New(p.pool)
+	p.redis = testenv.ResetRedis(t)
+	p.inspector = asynq.NewInspector(p.redis)
+	p.client = asynq.NewClient(p.redis)
+	t.Cleanup(func() { _ = p.inspector.Close(); _ = p.client.Close() })
+	p.fixtures = newFixtureServer(t)
+
+	u, err := url.Parse(p.fixtures.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	local := sites.Site{
+		Name: testSiteName, Scheme: u.Scheme, Host: u.Host,
+		Method: sites.FetchHTTP, FetchEnabled: true, Extract: bips.Extract,
+	}
+	// The real bips.dev definition (fetching disabled) is registered too.
+	if p.registry, err = sites.NewRegistry(bips.Site(), local); err != nil {
+		t.Fatal(err)
+	}
+	fetcher, err := fetch.New(fetch.Options{Timeout: 5 * time.Second, MaxBytes: 5 << 20, UserAgent: fetch.UserAgent("e2e@example.org")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	if testing.Verbose() {
+		logger = slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
+	}
+	p.handler = worker.NewHandler(p.store, p.registry, fetcher, logger)
+
+	if p.disp, err = dispatcher.New(p.store, p.redis, dispatcher.Options{
+		Interval: 50 * time.Millisecond, StaleAfter: opts.staleAfter, Batch: 100,
+		MaxRetry: opts.maxRetry, TaskTimeout: 30 * time.Second,
+	}, logger); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = p.disp.Close() })
+
+	for range opts.workers {
+		p.startWorker(p.handler)
+	}
+	if opts.dispatch {
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan struct{})
+		go func() { defer close(done); _ = p.disp.Run(ctx) }()
+		t.Cleanup(func() { cancel(); <-done })
+	}
+	return p
+}
+
+// startWorker starts one Asynq worker server (a stand-in for one worker
+// container) running h with the production server configuration, except
+// for millisecond retry delays and polling.
+func (p *pipeline) startWorker(h asynq.Handler) {
+	p.t.Helper()
+	counter := &atomic.Int64{}
+	p.processed = append(p.processed, counter)
+	counting := asynq.HandlerFunc(func(ctx context.Context, t *asynq.Task) error {
+		counter.Add(1)
+		return h.ProcessTask(ctx, t)
+	})
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	srv, _ := worker.NewServer(p.redis, p.handler, worker.ServerOptions{
+		Concurrency:     p.opts.concurrency,
+		Retry:           queue.RetryPolicy{Base: 20 * time.Millisecond, Max: 200 * time.Millisecond},
+		PollInterval:    20 * time.Millisecond,
+		ShutdownTimeout: 2 * time.Second,
+	}, logger)
+	mux := asynq.NewServeMux()
+	mux.Handle(queue.TypeCrawlURL, counting)
+	if err := srv.Start(mux); err != nil {
+		p.t.Fatalf("starting worker server: %v", err)
+	}
+	p.servers = append(p.servers, srv)
+	p.t.Cleanup(srv.Shutdown)
+}
+
+func (p *pipeline) runOnce() dispatcher.Stats {
+	p.t.Helper()
+	stats, err := p.disp.RunOnce(context.Background())
+	if err != nil {
+		p.t.Fatalf("dispatcher round: %v", err)
+	}
+	return stats
+}
+
+func (p *pipeline) count(query string, args ...any) int {
+	p.t.Helper()
+	var n int
+	if err := p.pool.QueryRow(context.Background(), query, args...).Scan(&n); err != nil {
+		p.t.Fatalf("count %q: %v", query, err)
+	}
+	return n
+}
+
+func (p *pipeline) crawlURL(id int64) store.CrawlURL {
+	p.t.Helper()
+	cu, err := p.store.GetCrawlURL(context.Background(), id)
+	if err != nil {
+		p.t.Fatal(err)
+	}
+	return cu
+}
+
+// ageQueued makes every queued row look stale to the dispatcher.
+func (p *pipeline) ageQueued() {
+	p.t.Helper()
+	if _, err := p.pool.Exec(context.Background(),
+		`UPDATE crawl_urls SET enqueued_at = now() - interval '1 day' WHERE state = 'queued'`); err != nil {
+		p.t.Fatal(err)
+	}
+}
+
+func (p *pipeline) taskInfo(id int64) (*asynq.TaskInfo, error) {
+	return p.inspector.GetTaskInfo(queue.Name, queue.TaskID(id))
+}
+
+func (p *pipeline) waitForCrawl(crawlID int64) store.CrawlSummary {
+	p.t.Helper()
+	var sum store.CrawlSummary
+	waitFor(p.t, 20*time.Second, fmt.Sprintf("crawl %d to finish", crawlID), func() bool {
+		var err error
+		sum, err = p.store.GetCrawlSummary(context.Background(), crawlID)
+		return err == nil && sum.Status == "finished"
+	})
+	return sum
+}
+
+func (p *pipeline) waitForTaskState(id int64, state asynq.TaskState) *asynq.TaskInfo {
+	p.t.Helper()
+	var info *asynq.TaskInfo
+	waitFor(p.t, 10*time.Second, fmt.Sprintf("task %s to be %s", queue.TaskID(id), state), func() bool {
+		var err error
+		info, err = p.taskInfo(id)
+		return err == nil && info.State == state
+	})
+	return info
+}
+
+func waitFor(t *testing.T, timeout time.Duration, what string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out after %s waiting for %s", timeout, what)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}

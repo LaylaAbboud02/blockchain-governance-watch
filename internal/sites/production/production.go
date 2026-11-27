@@ -3,6 +3,8 @@
 package production
 
 import (
+	"time"
+
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/sites"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/sites/bips"
 )
@@ -14,6 +16,8 @@ const (
 	DemoFixtureName   = "bips-fixtures"
 	DemoFixtureScheme = "http"
 	DemoFixtureHost   = "fixture-server:8080"
+	// DemoFixtureRateInterval allows 20 requests per second to the local fixture server.
+	DemoFixtureRateInterval = 50 * time.Millisecond
 )
 
 // DemoFixtureSite returns the local demo site. It uses the BIPs adapter, so
@@ -32,6 +36,8 @@ func DemoFixtureSite() sites.Site {
 		// BIPs, so following their links would only produce 404s. Pass
 		// -max-depth to crawlctl to see discovery.
 		Limits: sites.Limits{MaxPages: bips.DefaultMaxPages, MaxDepth: 0},
+		// A local container: fast, but still limited like every site.
+		RateInterval: DemoFixtureRateInterval,
 	}
 }
 

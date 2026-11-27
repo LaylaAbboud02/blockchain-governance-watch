@@ -44,6 +44,7 @@ func Site() sites.Site {
 		IsListing:    IsListing,
 		Links:        Links,
 		Limits:       sites.Limits{MaxPages: DefaultMaxPages, MaxDepth: DefaultMaxDepth},
+		RateInterval: RateInterval,
 	}
 }
 

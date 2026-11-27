@@ -3,6 +3,7 @@ package production
 import (
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/sites"
 )
@@ -63,5 +64,23 @@ func TestOnlyTheDemoFixtureSiteCanBeFetched(t *testing.T) {
 	}
 	if _, err := bips.CheckFetch("https://bips.dev/9/"); !errors.Is(err, sites.ErrFetchDisabled) {
 		t.Errorf("bips.dev CheckFetch() error = %v, want ErrFetchDisabled", err)
+	}
+}
+
+// TestEveryProductionSiteIsRateLimited: the worker's fetcher refuses a site
+// without a rate, and bips.dev keeps the 1 request/second recorded in
+// docs/compliance.md.
+func TestEveryProductionSiteIsRateLimited(t *testing.T) {
+	r, err := Registry()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range r.Sites() {
+		if s.RateInterval <= 0 {
+			t.Errorf("site %q has no rate limit", s.Name)
+		}
+	}
+	if b, _ := r.Lookup("bips"); b.RateInterval != time.Second {
+		t.Errorf("bips.dev rate interval = %v, want 1s", b.RateInterval)
 	}
 }

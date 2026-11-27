@@ -35,6 +35,11 @@ func TestLoadDefaults(t *testing.T) {
 	if cfg.CrawlerContact != "" {
 		t.Errorf("CrawlerContact = %q, want empty (optional)", cfg.CrawlerContact)
 	}
+	if cfg.WorkerConcurrency != DefaultWorkerConcurrency || cfg.CrawlMaxRetry != DefaultCrawlMaxRetry ||
+		cfg.RetryBaseDelay != DefaultRetryBaseDelay || cfg.DispatchInterval != DefaultDispatchInterval ||
+		cfg.DispatchStaleAfter != DefaultDispatchStaleAfter || cfg.DispatchBatch != DefaultDispatchBatch {
+		t.Errorf("queue settings = %+v, want defaults", cfg)
+	}
 }
 
 func TestLoadOverrides(t *testing.T) {
@@ -48,6 +53,13 @@ func TestLoadOverrides(t *testing.T) {
 		"FETCH_TIMEOUT":   "10s",
 		"FETCH_MAX_BYTES": "1048576",
 		"CRAWLER_CONTACT": " crawler-admin@example.org ",
+
+		"WORKER_CONCURRENCY":   "8",
+		"CRAWL_MAX_RETRY":      "0",
+		"RETRY_BASE_DELAY":     "500ms",
+		"DISPATCH_INTERVAL":    "1s",
+		"DISPATCH_STALE_AFTER": "2m",
+		"DISPATCH_BATCH":       "50",
 	}))
 	if err != nil {
 		t.Fatalf("Load() error = %v", err)
@@ -62,6 +74,13 @@ func TestLoadOverrides(t *testing.T) {
 		FetchTimeout:   10 * time.Second,
 		FetchMaxBytes:  1 << 20,
 		CrawlerContact: "crawler-admin@example.org",
+
+		WorkerConcurrency:  8,
+		CrawlMaxRetry:      0,
+		RetryBaseDelay:     500 * time.Millisecond,
+		DispatchInterval:   time.Second,
+		DispatchStaleAfter: 2 * time.Minute,
+		DispatchBatch:      50,
 	}
 	if cfg != want {
 		t.Errorf("Load() = %+v, want %+v", cfg, want)
@@ -86,6 +105,14 @@ func TestLoadInvalid(t *testing.T) {
 		{"contact closes the UA comment", map[string]string{"CRAWLER_CONTACT": "a@example.org) Evil/1.0"}},
 		{"contact with newline", map[string]string{"CRAWLER_CONTACT": "a@example.org\nX-Header: 1"}},
 		{"contact too long", map[string]string{"CRAWLER_CONTACT": strings.Repeat("a", MaxCrawlerContactLength+1)}},
+		{"worker concurrency zero", map[string]string{"WORKER_CONCURRENCY": "0"}},
+		{"worker concurrency not a number", map[string]string{"WORKER_CONCURRENCY": "four"}},
+		{"max retry negative", map[string]string{"CRAWL_MAX_RETRY": "-1"}},
+		{"max retry too large", map[string]string{"CRAWL_MAX_RETRY": "11"}},
+		{"retry base delay zero", map[string]string{"RETRY_BASE_DELAY": "0s"}},
+		{"dispatch interval not a duration", map[string]string{"DISPATCH_INTERVAL": "2"}},
+		{"stale after too long", map[string]string{"DISPATCH_STALE_AFTER": "48h"}},
+		{"dispatch batch too large", map[string]string{"DISPATCH_BATCH": "5000"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

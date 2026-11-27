@@ -23,10 +23,8 @@ type Config struct {
 	// APIBaseURL is the REST API's base URL, used by the web UI (API_BASE_URL).
 	APIBaseURL string
 	// DatabaseURL is the PostgreSQL connection URL (DATABASE_URL).
-	// Not used before the storage milestone.
 	DatabaseURL string
 	// RedisAddr is the Redis host:port (REDIS_ADDR).
-	// Not used before the queue milestone.
 	RedisAddr string
 
 	// FetchTimeout bounds one page fetch, including reading the body (FETCH_TIMEOUT).
@@ -37,6 +35,21 @@ type Config struct {
 	// User-Agent (CRAWLER_CONTACT, COMP-3). Optional while only local test
 	// servers are fetched; required before any live crawling (D-33).
 	CrawlerContact string
+
+	// WorkerConcurrency is the number of crawl tasks one worker container runs at once (WORKER_CONCURRENCY).
+	WorkerConcurrency int
+	// CrawlMaxRetry is how many times a failed crawl task is retried; a task
+	// runs at most CrawlMaxRetry+1 times (CRAWL_MAX_RETRY).
+	CrawlMaxRetry int
+	// RetryBaseDelay is the first retry delay; later retries back off exponentially (RETRY_BASE_DELAY).
+	RetryBaseDelay time.Duration
+	// DispatchInterval is how often the dispatcher claims and reconciles work (DISPATCH_INTERVAL).
+	DispatchInterval time.Duration
+	// DispatchStaleAfter is how long a row may stay queued before the
+	// dispatcher checks its task in the queue (DISPATCH_STALE_AFTER).
+	DispatchStaleAfter time.Duration
+	// DispatchBatch is the most rows the dispatcher claims or reconciles per round (DISPATCH_BATCH).
+	DispatchBatch int
 }
 
 // Defaults for optional settings.
@@ -47,6 +60,13 @@ const (
 
 	DefaultFetchTimeout  = 30 * time.Second
 	DefaultFetchMaxBytes = 5 << 20 // 5 MiB
+
+	DefaultWorkerConcurrency  = 4
+	DefaultCrawlMaxRetry      = 3
+	DefaultRetryBaseDelay     = 10 * time.Second
+	DefaultDispatchInterval   = 2 * time.Second
+	DefaultDispatchStaleAfter = 5 * time.Minute
+	DefaultDispatchBatch      = 100
 
 	// MaxFetchTimeout and MaxCrawlerContactLength reject values that are
 	// almost certainly mistakes.
@@ -66,6 +86,13 @@ func Load(getenv func(string) string) (Config, error) {
 		FetchTimeout:   DefaultFetchTimeout,
 		FetchMaxBytes:  DefaultFetchMaxBytes,
 		CrawlerContact: strings.TrimSpace(getenv("CRAWLER_CONTACT")),
+
+		WorkerConcurrency:  DefaultWorkerConcurrency,
+		CrawlMaxRetry:      DefaultCrawlMaxRetry,
+		RetryBaseDelay:     DefaultRetryBaseDelay,
+		DispatchInterval:   DefaultDispatchInterval,
+		DispatchStaleAfter: DefaultDispatchStaleAfter,
+		DispatchBatch:      DefaultDispatchBatch,
 	}
 
 	level := valueOr(getenv("LOG_LEVEL"), DefaultLogLevel)
@@ -77,12 +104,20 @@ func Load(getenv func(string) string) (Config, error) {
 		return Config{}, fmt.Errorf("API_BASE_URL: %w", err)
 	}
 
-	if v := getenv("FETCH_TIMEOUT"); v != "" {
-		d, err := time.ParseDuration(v)
-		if err != nil || d <= 0 || d > MaxFetchTimeout {
-			return Config{}, fmt.Errorf("FETCH_TIMEOUT: %q must be a duration between 0 and %s (e.g. 30s)", v, MaxFetchTimeout)
+	durations := []struct {
+		name string
+		dst  *time.Duration
+		max  time.Duration
+	}{
+		{"FETCH_TIMEOUT", &cfg.FetchTimeout, MaxFetchTimeout},
+		{"RETRY_BASE_DELAY", &cfg.RetryBaseDelay, time.Hour},
+		{"DISPATCH_INTERVAL", &cfg.DispatchInterval, time.Hour},
+		{"DISPATCH_STALE_AFTER", &cfg.DispatchStaleAfter, 24 * time.Hour},
+	}
+	for _, d := range durations {
+		if err := parseDuration(getenv(d.name), d.dst, d.max); err != nil {
+			return Config{}, fmt.Errorf("%s: %w", d.name, err)
 		}
-		cfg.FetchTimeout = d
 	}
 
 	if v := getenv("FETCH_MAX_BYTES"); v != "" {
@@ -91,6 +126,21 @@ func Load(getenv func(string) string) (Config, error) {
 			return Config{}, fmt.Errorf("FETCH_MAX_BYTES: %q must be a positive number of bytes", v)
 		}
 		cfg.FetchMaxBytes = n
+	}
+
+	ints := []struct {
+		name     string
+		dst      *int
+		min, max int
+	}{
+		{"WORKER_CONCURRENCY", &cfg.WorkerConcurrency, 1, 64},
+		{"CRAWL_MAX_RETRY", &cfg.CrawlMaxRetry, 0, 10},
+		{"DISPATCH_BATCH", &cfg.DispatchBatch, 1, 1000},
+	}
+	for _, n := range ints {
+		if err := parseInt(getenv(n.name), n.dst, n.min, n.max); err != nil {
+			return Config{}, fmt.Errorf("%s: %w", n.name, err)
+		}
 	}
 
 	if err := validateContact(cfg.CrawlerContact); err != nil {
@@ -112,6 +162,32 @@ func validateContact(contact string) error {
 			return fmt.Errorf("%q contains a character not allowed in a User-Agent comment", contact)
 		}
 	}
+	return nil
+}
+
+// parseDuration sets *dst from v (a Go duration such as "30s") unless v is empty.
+func parseDuration(v string, dst *time.Duration, max time.Duration) error {
+	if v == "" {
+		return nil
+	}
+	d, err := time.ParseDuration(v)
+	if err != nil || d <= 0 || d > max {
+		return fmt.Errorf("%q must be a duration greater than 0 and at most %s (e.g. 30s)", v, max)
+	}
+	*dst = d
+	return nil
+}
+
+// parseInt sets *dst from v unless v is empty.
+func parseInt(v string, dst *int, min, max int) error {
+	if v == "" {
+		return nil
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil || n < min || n > max {
+		return fmt.Errorf("%q must be a whole number from %d to %d", v, min, max)
+	}
+	*dst = n
 	return nil
 }
 

@@ -1,19 +1,24 @@
-// Command dispatcher reconciles pending crawl work in PostgreSQL with the job queue.
-//
-// Milestone 1 placeholder: it loads configuration and waits for a shutdown
-// signal. Reconciliation arrives with the queue milestone.
+// Command dispatcher moves pending crawl work from PostgreSQL into the job
+// queue and reconciles the two (see internal/dispatcher).
 package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
 	"os/signal"
 	"syscall"
 
+	"github.com/hibiken/asynq"
+	"github.com/jackc/pgx/v5/pgxpool"
+
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/config"
+	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/dispatcher"
+	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/queue"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/server"
+	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/store"
 )
 
 func main() {
@@ -28,13 +33,35 @@ func run() error {
 	if err != nil {
 		return fmt.Errorf("loading config: %w", err)
 	}
+	if cfg.DatabaseURL == "" || cfg.RedisAddr == "" {
+		return errors.New("DATABASE_URL and REDIS_ADDR are required")
+	}
 	logger := server.NewLogger(os.Stdout, "dispatcher", cfg.LogLevel)
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	logger.Info("dispatcher started (no reconciliation yet)")
-	<-ctx.Done()
+	pool, err := pgxpool.New(ctx, cfg.DatabaseURL)
+	if err != nil {
+		return fmt.Errorf("connecting to PostgreSQL: %w", err)
+	}
+	defer pool.Close()
+
+	d, err := dispatcher.New(store.New(pool), asynq.RedisClientOpt{Addr: cfg.RedisAddr, DB: queue.RedisDB}, dispatcher.Options{
+		Interval:    cfg.DispatchInterval,
+		StaleAfter:  cfg.DispatchStaleAfter,
+		Batch:       cfg.DispatchBatch,
+		MaxRetry:    cfg.CrawlMaxRetry,
+		TaskTimeout: cfg.FetchTimeout + queue.TaskTimeoutMargin,
+	}, logger)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = d.Close() }()
+
+	logger.Info("dispatcher started", "interval", cfg.DispatchInterval.String(),
+		"stale_after", cfg.DispatchStaleAfter.String(), "max_retry", cfg.CrawlMaxRetry)
+	err = d.Run(ctx)
 	logger.Info("dispatcher stopped")
-	return nil
+	return err
 }

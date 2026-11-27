@@ -11,7 +11,7 @@ COPY cmd ./cmd
 COPY internal ./internal
 
 ARG SERVICE
-RUN test -n "$SERVICE" || (echo "build arg SERVICE is required (api, web, worker, dispatcher)" >&2; exit 1)
+RUN test -n "$SERVICE" || (echo "build arg SERVICE is required (e.g. api, web, worker, dispatcher, migrate, crawlctl, fixtureserver)" >&2; exit 1)
 RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/app "./cmd/${SERVICE}"
 
 # Alpine (not distroless) so Compose health checks can use busybox wget.

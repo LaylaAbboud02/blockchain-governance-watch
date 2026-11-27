@@ -128,7 +128,7 @@ services:
       context: .
       args:
         SERVICE: dispatcher
-    environment: *app-env
+    environment: *crawl-env
     depends_on: *depends-on-stores
 
 volumes:

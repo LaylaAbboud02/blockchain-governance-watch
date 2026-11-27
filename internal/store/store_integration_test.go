@@ -5,7 +5,7 @@
 //	TEST_DATABASE_URL=postgres://... go test -tags integration ./internal/store/
 //
 // The database is wiped before each test, so its name must end in "_test"
-// (checkTestDatabaseURL); never point this at real data.
+// (testenv.CheckDatabaseURL); never point this at real data.
 package store
 
 import (
@@ -24,34 +24,14 @@ import (
 
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/document"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/migrations"
+	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/testenv"
 )
+
+func TestMain(m *testing.M) { os.Exit(testenv.RunSerialized(m)) }
 
 func newTestStore(t *testing.T) (*Store, *pgxpool.Pool) {
 	t.Helper()
-	url := os.Getenv("TEST_DATABASE_URL")
-	if err := checkTestDatabaseURL(url); err != nil {
-		t.Fatal(err)
-	}
-	ctx := context.Background()
-
-	db, err := sql.Open("pgx", url)
-	if err != nil {
-		t.Fatalf("opening database: %v", err)
-	}
-	defer func() { _ = db.Close() }()
-	if _, err := migrations.Up(ctx, db); err != nil {
-		t.Fatalf("migrating: %v", err)
-	}
-
-	pool, err := pgxpool.New(ctx, url)
-	if err != nil {
-		t.Fatalf("connecting: %v", err)
-	}
-	t.Cleanup(pool.Close)
-	if _, err := pool.Exec(ctx,
-		`TRUNCATE document_versions, fetches, pages, crawl_urls, crawls RESTART IDENTITY CASCADE`); err != nil {
-		t.Fatalf("truncating: %v", err)
-	}
+	pool := testenv.ResetDatabase(t)
 	return New(pool), pool
 }
 
@@ -464,3 +444,4 @@ func TestSchemaConstraintsRejectInvalidRows(t *testing.T) {
 		})
 	}
 }
+

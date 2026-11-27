@@ -2,7 +2,7 @@
 
 Per-site record of robots.txt rules, terms, content licensing and planned crawl limits (requirements COMP-1 to COMP-5; report section REP-8).
 
-**A site may only be crawled live after its section here is complete and the user has explicitly authorized it.** Until then the crawler refuses real-site fetching entirely: every real site has fetching disabled in code (D-27, D-32), and enabling one is its own reviewed change (D-49).
+**A site may only be crawled live after its section here is complete and the user has explicitly authorized it.** Enabling a site in code is its own reviewed change (D-32, D-49); since Checkpoint E2 only bips.dev is enabled, and it is fetched only with `CRAWLER_CONTACT` set and the site-wide stop in place (D-54). Enabling it does not authorize a crawl.
 
 ### Before any live crawling (all sites)
 
@@ -19,7 +19,7 @@ Live fetching stays disabled in code (`FetchEnabled: false`, D-32) until **all**
 
 ## Site A — bips.dev
 
-**Status: reviewed 2026-11-26; live-crawl readiness completed 2026-11-27 (Checkpoint D) without any request to bips.dev. Live crawling NOT yet authorized.** Three test fixtures fetched with explicit authorization on 2026-11-26 (see below).
+**Status: reviewed 2026-11-26; live-crawl readiness completed 2026-11-27 (Checkpoint D); fetching enabled in code 2026-11-27 (Checkpoint E2), without any request to bips.dev. Live crawling NOT yet authorized (Checkpoint E3).** Three test fixtures fetched with explicit authorization on 2026-11-26 (see below).
 
 ### How this was checked
 

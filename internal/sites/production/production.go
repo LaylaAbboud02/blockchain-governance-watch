@@ -11,8 +11,7 @@ import (
 
 // Demo fixture site (D-38): the Compose "fixture-server" service serves a
 // synthetic home page and the saved, licensed BIP fixtures on the internal
-// Docker network. It is the only site with fetching enabled, and only for
-// this exact origin.
+// Docker network. It is the only local site, and only for this exact origin.
 const (
 	DemoFixtureName   = "bips-fixtures"
 	DemoFixtureScheme = "http"
@@ -50,9 +49,20 @@ func DemoFixtureSite() sites.Site {
 	}
 }
 
-// Registry returns the production site registry: bips.dev (fetching
-// disabled until live crawling is authorized, D-27) and the local demo
-// fixture site. Sites B and C are added with their adapters.
+// SiteA returns bips.dev with fetching enabled (Checkpoint E2, D-49, D-54).
+// Only this production registry enables it: bips.Site() stays disabled, so
+// tests that use that definition can never reach bips.dev. Every request
+// still needs CRAWLER_CONTACT and the site-wide stop, and goes through
+// robots.txt and the shared 1 request/s limit; a live crawl is only started
+// after explicit authorization (docs/compliance.md).
+func SiteA() sites.Site {
+	s := bips.Site()
+	s.FetchEnabled = true
+	return s
+}
+
+// Registry returns the production site registry: bips.dev (SiteA) and the
+// local demo fixture site. Sites B and C are added with their adapters.
 func Registry() (*sites.Registry, error) {
-	return sites.NewRegistry(bips.Site(), DemoFixtureSite())
+	return sites.NewRegistry(SiteA(), DemoFixtureSite())
 }

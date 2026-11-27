@@ -67,10 +67,11 @@ func run() error {
 	if err != nil {
 		return fmt.Errorf("building site registry: %w", err)
 	}
-	// Fail closed: refuse to start if a real site can be fetched without a
-	// crawler contact (D-33, D-50). The fetcher checks it again per request.
+	// Without a crawler contact the worker still starts, so the local demo
+	// runs from a clean checkout (GR-4), but the fetcher refuses every real
+	// site before any network access (D-50, amended by D-54).
 	if err := registry.RequireContact(cfg.CrawlerContact); err != nil {
-		return err
+		logger.Warn("CRAWLER_CONTACT is not set: real sites are refused, only local sites are fetched", "error", err)
 	}
 	// Shared politeness state in Redis: the per-host rate limit (D-47) and
 	// the robots.txt cache (D-46). The site-wide stop is in PostgreSQL, with

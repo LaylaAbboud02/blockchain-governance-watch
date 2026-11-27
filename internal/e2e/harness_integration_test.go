@@ -3,6 +3,7 @@
 package e2e
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"io"
@@ -11,16 +12,19 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/PuerkitoBio/goquery"
 	"github.com/hibiken/asynq"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/dispatcher"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/fetch"
+	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/links"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/queue"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/sites"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/sites/bips"
@@ -131,6 +135,7 @@ type options struct {
 	maxRetry    int
 	staleAfter  time.Duration
 	dispatch    bool // run the dispatcher loop in the background
+	paged       bool // also register the paginated test site (pagedSiteName)
 }
 
 // pipeline is the system under test: PostgreSQL, Redis, Asynq worker servers
@@ -143,6 +148,7 @@ type pipeline struct {
 	inspector *asynq.Inspector
 	client    *asynq.Client
 	fixtures  *fixtureServer
+	paged     *fixtureServer // the paginated test site, when options.paged
 	registry  *sites.Registry
 	handler   *worker.Handler
 	disp      *dispatcher.Dispatcher
@@ -173,12 +179,21 @@ func newPipeline(t *testing.T, opts options) *pipeline {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The local test site behaves like bips.dev: same adapter, link rules
+	// and listing home page, but no default limits (seed URLs only unless a
+	// test sets them).
 	local := sites.Site{
 		Name: testSiteName, Scheme: u.Scheme, Host: u.Host,
-		Method: sites.FetchHTTP, FetchEnabled: true, Extract: bips.Extract,
+		Method: sites.FetchHTTP, FetchEnabled: true,
+		Extract: bips.Extract, IsListing: bips.IsListing, Links: bips.Links,
 	}
 	// The real bips.dev definition (fetching disabled) is registered too.
-	if p.registry, err = sites.NewRegistry(bips.Site(), local); err != nil {
+	list := []sites.Site{bips.Site(), local}
+	if opts.paged {
+		p.paged = newFixtureServer(t)
+		list = append(list, pagedSite(t, p.paged.URL))
+	}
+	if p.registry, err = sites.NewRegistry(list...); err != nil {
 		t.Fatal(err)
 	}
 	fetcher, err := fetch.New(fetch.Options{Timeout: 5 * time.Second, MaxBytes: 5 << 20, UserAgent: fetch.UserAgent("e2e@example.org")})
@@ -298,6 +313,62 @@ func (p *pipeline) waitForTaskState(id int64, state asynq.TaskState) *asynq.Task
 		return err == nil && info.State == state
 	})
 	return info
+}
+
+// pagedSiteName is a paginated test site: /list/<n>/ listing pages link to
+// the next listing page (pagination, same depth) and to BIP-style item pages
+// (one level deeper).
+const pagedSiteName = "paged-test"
+
+func pagedSite(t *testing.T, serverURL string) sites.Site {
+	t.Helper()
+	u, err := url.Parse(serverURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	isList := func(pageURL string) bool {
+		pu, err := url.Parse(pageURL)
+		return err == nil && strings.HasPrefix(pu.Path, "/list/")
+	}
+	return sites.Site{
+		Name: pagedSiteName, Scheme: u.Scheme, Host: u.Host,
+		Method: sites.FetchHTTP, FetchEnabled: true, Extract: bips.Extract,
+		IsListing: isList,
+		Links: func(pageURL, baseURL string, body []byte) ([]sites.Link, error) {
+			doc, err := goquery.NewDocumentFromReader(bytes.NewReader(body))
+			if err != nil {
+				return nil, err
+			}
+			base, _ := url.Parse(baseURL)
+			var out []sites.Link
+			for _, l := range links.Extract(doc.Find("body"), base, pageURL) {
+				link := sites.Link{URL: l.URL, Text: l.Text, Internal: strings.HasPrefix(l.URL, serverURL+"/")}
+				switch {
+				case link.Internal && isList(l.URL):
+					link.Follow = sites.FollowSameDepth
+				case link.Internal:
+					link.Follow = sites.Follow
+				}
+				out = append(out, link)
+			}
+			return out, nil
+		},
+	}
+}
+
+// listPage is a listing page with a "next" link (unless last) and item links.
+func listPage(next string, items ...int) []byte {
+	var b strings.Builder
+	b.WriteString("<html><body><ul>")
+	for _, n := range items {
+		fmt.Fprintf(&b, `<li><a href="/%d/">Item %d</a></li>`, n, n)
+	}
+	b.WriteString("</ul>")
+	if next != "" {
+		fmt.Fprintf(&b, `<a href="%s">Next page</a>`, next)
+	}
+	b.WriteString("</body></html>")
+	return []byte(b.String())
 }
 
 func waitFor(t *testing.T, timeout time.Duration, what string, cond func() bool) {

@@ -224,6 +224,19 @@ Role: paginated site with 500+ content pages found by following pagination (SITE
 
 **Open questions (Site C):** (1) What rate and identification does the current guidance ask for? (2) Which boards are in scope, and do they hold 500+ topics? (3) Is a challenge page in front of the forum today? (4) Are list pages and topic pages distinct URLs with stable pagination parameters?
 
+### Site C adapter status (M5 Checkpoint B, 2026-11-29)
+
+Scope decided by the user: **board 6 (Development & Technical Discussion)** only, prioritized before Site B. The adapter (`internal/sites/bitcointalk`) is built and tested on **local fixtures only**: synthetic pages, a generated synthetic forum, and sanitized copies of three pages the user saved manually in a browser. **No live crawl has taken place**, and every result (including the 535 topics found through pagination) comes from local tests. `FetchEnabled` is false and the site is not in the production registry, so it can be neither submitted nor fetched (D-61). No request was sent to bitcointalk.org by the crawler or any project tool. The provisional 2 s rate is **not** an authorization to crawl.
+
+**Remaining compliance blockers before any live Site C crawl:**
+
+1. Current **terms of service** and the administrator's crawling guidance read and recorded here.
+2. The live **robots.txt** reviewed (the synthetic forum's robots.txt is invented); the crawler enforces the real one at crawl time.
+3. A **rate** chosen at or below the guidance (provisional: 1 request per 2 s, shared by all workers) and a crawler contact set.
+4. **Accessibility** checked by hand: no login wall or bot challenge in front of board 6 (a challenge stops the site, D-51; it is never bypassed).
+5. ~~Selectors verified against manually saved browser snapshots~~ **Done 2026-11-29** on two listing pages and one topic page saved by the user as a guest (sanitized copies in `internal/sites/bitcointalk/testdata/`; architecture.md §5, M5-B). The snapshots were not fetched by the crawler, and say nothing about how the forum treats the crawler's User-Agent or request rate.
+6. A reviewed change that registers and enables the site, then a **separate explicit live-crawl authorization** with date and scope.
+
 ### Not done in this checkpoint
 
 No site was enabled, probed or crawled. No adapter exists for Site B or C, and both stay provisional (senior review 2026-11-29). The browser fetcher refuses every non-local site (D-60). Each site's section must be completed, and live crawling explicitly authorized, before any request (see "Before any live crawling" above).

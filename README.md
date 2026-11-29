@@ -254,6 +254,7 @@ internal/
   testenv/      safety checks and setup for integration tests
   sites/        code-defined site registry and live-fetch gate
     bips/       Site A adapter (bips.dev), its saved HTML fixtures and the synthetic home page
+    bitcointalk/ Site C adapter (bitcointalk.org board 6; disabled), sanitized snapshots, synthetic fixtures and a synthetic paginated forum
     production/ the sites the services know (bips.dev disabled, local demo fixture site)
 docs/           architecture, requirements and compliance
 ```

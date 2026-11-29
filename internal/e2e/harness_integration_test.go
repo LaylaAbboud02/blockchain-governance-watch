@@ -33,6 +33,7 @@ import (
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/robots"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/sites"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/sites/bips"
+	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/sites/bitcointalk"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/sitestop"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/store"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/testenv"
@@ -236,6 +237,9 @@ type options struct {
 	dispatch    bool // run the dispatcher loop in the background
 	paged       bool // also register the paginated test site (pagedSiteName)
 	practice    bool // also register Site A's practice copy (practiceSiteName)
+	// forum also registers Site C's practice copy (forumSiteName) on a
+	// local synthetic forum with these topics, 40 per listing page.
+	forum int
 	// rate is the local test site's request interval (default 1ms).
 	rate time.Duration
 	// robotsUnavailableTTL is how long an unavailable robots.txt is cached
@@ -292,6 +296,7 @@ type pipeline struct {
 	fixtures  *fixtureServer
 	paged     *fixtureServer // the paginated test site, when options.paged
 	practice  *fixtureServer // Site A's practice copy, when options.practice
+	forum     *forumServer   // Site C's practice copy, when options.forum > 0
 	registry  *sites.Registry
 	rdb       *redis.Client
 	stops     *sitestop.Stops // nil with options.noStop
@@ -327,6 +332,10 @@ func newPipeline(t *testing.T, opts options) *pipeline {
 	if opts.practice {
 		p.practice = newFixtureServer(t)
 		list = append(list, practiceSite(t, p.practice.URL))
+	}
+	if opts.forum > 0 {
+		p.forum = newForumServer(t, bitcointalk.SyntheticForum{Topics: opts.forum, PerPage: 40})
+		list = append(list, forumSite(t, p.forum.URL))
 	}
 	if p.registry, err = sites.NewRegistry(list...); err != nil {
 		t.Fatal(err)

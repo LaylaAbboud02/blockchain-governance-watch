@@ -1,5 +1,7 @@
 // Package fetch is the generic HTTP fetcher shared by all plain-HTTP sites
-// (T2-1). It enforces the site's origin before every request and redirect
+// (T2-1), and the only network path of the headless browser fetcher
+// (package browser), which sends the page and every request its scripts make
+// through FetchForBrowser. It enforces the site's origin before every request and redirect
 // (D-26) and the live-fetch gate (D-27), bounds time and response size, sends
 // the crawler's User-Agent (COMP-3) and classifies each result as OK,
 // retryable or permanent.
@@ -24,6 +26,7 @@ import (
 	"mime"
 	"net"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -241,6 +244,9 @@ type FetchOptions struct {
 	// NoCache asks intermediaries for a fresh response (Cache-Control and
 	// Pragma no-cache). Used to recover from an unexpected 304.
 	NoCache bool
+	// Accept replaces the default Accept header (HTML). The browser fetcher
+	// sets it for the scripts and data requests of a page.
+	Accept string
 }
 
 // Result is a completed HTTP exchange: a response arrived and its body was
@@ -329,7 +335,25 @@ func (f *Fetcher) Fetch(ctx context.Context, site sites.Site, rawURL string) (*R
 // no-cache for a recovery request. robots.txt and the rate limit apply as
 // for every request.
 func (f *Fetcher) FetchWith(ctx context.Context, site sites.Site, rawURL string, o FetchOptions) (*Result, error) {
-	requested, err := f.checkSite(site, rawURL)
+	return f.fetch(ctx, site, rawURL, o, sites.FetchHTTP)
+}
+
+// FetchForBrowser is FetchWith for a site fetched with the headless browser
+// (sites.FetchBrowser). The browser fetcher sends the page itself and every
+// request the browser makes through it, so each one passes the same checks as
+// a plain-HTTP fetch: origin and live-fetch gate, crawler contact, robots.txt,
+// the shared rate limit, the site-wide stop, same-site redirects, the timeout
+// and the size limit. A Result is returned for every content type, so the
+// browser can be given scripts and data as well as HTML.
+func (f *Fetcher) FetchForBrowser(ctx context.Context, site sites.Site, rawURL string, o FetchOptions) (*Result, error) {
+	return f.fetch(ctx, site, rawURL, o, sites.FetchBrowser)
+}
+
+// UserAgent is the User-Agent this fetcher sends (D-33).
+func (f *Fetcher) UserAgent() string { return f.userAgent }
+
+func (f *Fetcher) fetch(ctx context.Context, site sites.Site, rawURL string, o FetchOptions, method sites.FetchMethod) (*Result, error) {
+	requested, err := f.checkSite(site, rawURL, method)
 	if err != nil {
 		return nil, err
 	}
@@ -354,7 +378,11 @@ func (f *Fetcher) FetchWith(ctx context.Context, site sites.Site, rawURL string,
 		extra.Set("Cache-Control", "no-cache")
 		extra.Set("Pragma", "no-cache")
 	}
-	resp, ticket, err := f.send(ctx, site, requested, true, ticket, "text/html,application/xhtml+xml", extra)
+	accept := "text/html,application/xhtml+xml"
+	if o.Accept != "" {
+		accept = o.Accept
+	}
+	resp, ticket, err := f.send(ctx, site, requested, true, ticket, accept, extra)
 	if err != nil {
 		return nil, err
 	}
@@ -433,9 +461,10 @@ type RobotsResult struct {
 // FetchRobots fetches the site's /robots.txt. It returns a result for every
 // completed HTTP exchange, whatever the status and content type, and an
 // *Error otherwise. robots.txt is not gated, but it is rate-limited and its
-// redirects must stay on the site (D-46).
+// redirects must stay on the site (D-46). It is a plain HTTP request for
+// every site, browser sites included.
 func (f *Fetcher) FetchRobots(ctx context.Context, site sites.Site) (*RobotsResult, error) {
-	requested, err := f.checkSite(site, site.Scheme+"://"+site.Host+"/robots.txt")
+	requested, err := f.checkSite(site, site.Scheme+"://"+site.Host+"/robots.txt", sites.FetchHTTP, sites.FetchBrowser)
 	if err != nil {
 		return nil, err
 	}
@@ -468,11 +497,12 @@ func (f *Fetcher) FetchRobots(ctx context.Context, site sites.Site) (*RobotsResu
 	return r, nil
 }
 
-// checkSite checks the fetch method, the site's origin and live-fetch gate,
-// and the crawler contact, before any network access.
-func (f *Fetcher) checkSite(site sites.Site, rawURL string) (string, error) {
-	if site.Method != sites.FetchHTTP {
-		return "", &Error{Kind: KindRefused, URL: rawURL, Err: fmt.Errorf("site %q does not use plain HTTP", site.Name)}
+// checkSite checks the fetch method (one of methods), the site's origin and
+// live-fetch gate, and the crawler contact, before any network access.
+func (f *Fetcher) checkSite(site sites.Site, rawURL string, methods ...sites.FetchMethod) (string, error) {
+	if !slices.Contains(methods, site.Method) {
+		return "", &Error{Kind: KindRefused, URL: rawURL,
+			Err: fmt.Errorf("site %q uses fetch method %q, not %q", site.Name, site.Method, methods[0])}
 	}
 	norm, err := site.CheckFetch(rawURL)
 	if err != nil {

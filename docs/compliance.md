@@ -181,10 +181,49 @@ The crawler **stops the site by itself** on the first three (and on 401, 407, 45
 
 ---
 
-## Site B — gov.tools
+## Sites B and C — feasibility assessment (M5 Checkpoint A, 2026-11-29)
 
-**Status: preliminary only.** See [architecture.md §8](architecture.md) for the preliminary findings and risk R-2. To be completed before its adapter milestone.
+**Desk review only. No request was sent to gov.tools, bitcointalk.org or any other site for this assessment**, and nothing here authorizes a probe or a crawl. "Verified" below means recorded in this repository from the user's earlier manual checks (2026-11-25) or established by our own code and tests; everything else is an **unverified assumption** that the user must check by hand (in a browser, not with the crawler) before the site's adapter is built. Both candidates stay **provisional**.
 
-## Site C — bitcointalk.org
+### Site B — gov.tools (provisional)
 
-**Status: preliminary only.** See [architecture.md §8](architecture.md) for the preliminary findings and risk R-3. To be completed before its adapter milestone.
+Role: JavaScript-rendered site (SITE-3), at least 100 cleaned documents (DEL-3).
+
+| Topic | Verified | Unverified / open |
+|---|---|---|
+| Permission and terms | A preliminary terms and documentation review was done on 2026-11-25 (architecture.md §8); its outcome was not recorded. | **GovTool published updated terms in October 2026** (reported by the user). Whether the 2026-11-25 review covered that version, and whether the new terms restrict automated access, scraping, storage or reuse of the content, is **unknown**. Blocks everything else: if the terms forbid crawling, the site is replaced (COMP-2). |
+| robots.txt | `/robots.txt` answers HTTP 200 with the application's HTML (2026-11-25). Our parser finds no rule in such a file, so **everything would be allowed** (RFC 9309 behavior; pinned by `robots.TestHTMLServedAsRobotsTxtHasNoRules`). | **Decided (senior review 2026-11-29, D-60): not accepted as permission.** This is a **blocker for live enablement of Site B**: it fails closed until the invalid robots.txt response and the terms are resolved. |
+| Accessibility | — | Whether pages load without a wallet connection, login or bot challenge; whether a CDN challenge (e.g. Cloudflare) is in front of it. A challenge stops the site (D-51); it is never bypassed. |
+| Rendering and data origin | The headless foundation renders only with requests to the **site's own origin** (D-59). | Whether the page content comes from an API on **another host** (assumption: likely, for a single-page application). If so, the render would be blocked by design until a second, explicitly registered origin with its own robots.txt, terms and rate limit is approved. |
+| URLs | — | Whether detail URLs are distinct paths or use a `#fragment` (e.g. an action index). Our URL normalization drops fragments, so fragment-only differences would collapse into one page; it would need a site-specific canonical form. |
+| Content volume | — | The **≥100 cleaned documents** minimum (R-2) is still unverified: the number of governance actions (and any other document types, such as proposal discussions) reachable without login is unknown. DRep profiles would add personal data and are not assumed. |
+| Pagination / discovery | — | Whether the listing exposes links in the rendered DOM, or needs scrolling or a "load more" button (the foundation does not click or scroll). |
+| Resources | Measured locally on fixtures only: one render, including Chrome start-up, about 1.3 s; the whole browser test package about 18 s (including two deliberate 3 s render timeouts). | Chrome memory per tab on a real single-page application (assumption: roughly 100–300 MB per browser process plus tabs); requests per page (scripts and data calls), which each take one rate-limit slot. |
+| Theme (R-1) | Sites A and C are Bitcoin; gov.tools is Cardano. | Cross-site answers for Phase 2 may be weak. |
+
+**Recommendation: keep gov.tools provisional, but do not build its adapter until the October 2026 terms are reviewed by the user, and prepare a Bitcoin-themed alternative in parallel.** gov.tools has the most unknowns of the three sites (terms, data host, URL form, volume) and the weakest theme fit. No verified alternative exists yet. A replacement must be a governance or improvement-proposal site whose document content is **missing from its initial HTML** (so the browser is genuinely needed), served from its own origin, with terms that allow crawling and at least 100 documents. Forums that render server-side (for example Discourse sites, which serve the posts in `<noscript>` HTML) would probably **not** satisfy SITE-3.
+
+**Open questions (Site B):** (1) Do the October 2026 terms allow automated, rate-limited access and storage of the content for a course project? (2) Is the content served from gov.tools itself or from another host? (3) Distinct paths or fragments in detail URLs? (4) How many documents are reachable without login? (5) Resolved: an HTML robots.txt is not permission (D-60); how the site can be shown to permit crawling (a valid robots.txt, explicit terms or written permission) is open.
+
+### Site C — bitcointalk.org (provisional)
+
+Role: paginated site with 500+ content pages found by following pagination (SITE-4), at least 100 cleaned documents (DEL-3). Plain HTTP: no browser is needed or planned.
+
+| Topic | Verified | Unverified / open |
+|---|---|---|
+| Permission and terms | Historical forum-administrator guidance on polite scraping and rate limiting was found (2026-11-25, architecture.md §8). | Current terms of the forum and whether the old guidance still applies; the exact rate it asks for (assumption: no more than about one request per second, possibly slower); whether a contact is expected beforehand. |
+| robots.txt | Contains a sitemap directive and no explicit `Disallow` rules (2026-11-25). | Re-check on the day of any crawl; it may have changed. |
+| Rate limits and bot protection | — | **Historical rate-limit and bot-protection concerns** (reported by the user): the forum is known to throttle or block fast clients and may sit behind a challenge page. Our crawler stops the site on a 403, a challenge, 2 consecutive 429/5xx or a `Retry-After` over 6 h (D-51) and never bypasses it, so a strict limit can end the crawl early; it cannot be "solved" by the crawler. |
+| Pagination | Our crawler already supports pagination links at the same depth (`sites.FollowSameDepth`, D-42) and page and depth limits. | The board and topic URL forms (assumption: `index.php?board=N.<offset>` and `index.php?topic=N.<offset>`, query-string pagination), and how many topics one board page lists. |
+| Content volume | — | 500+ distinct topic pages are very likely available in one technical board (assumption), but the board scope must be chosen (R-3) and the count verified. |
+| Personal data | — | Posts carry user names and profile links; store names only, no profile scraping, as for BIP authors (D-34). |
+| Resources | Plain HTTP; the same path as bips.dev (217 documents in about 3 min 42 s at 1 request/s). | At 1 request/s, ~520 pages take about 9 minutes; at a slower limit the time grows proportionally. |
+| Theme (R-1) | Bitcoin, like Site A. | — |
+
+**Recommendation: keep bitcointalk.org provisional, conditional on the user reading the current terms and the administrator's guidance and on choosing a rate at or below what it asks for.** It fits the theme and the pagination requirement well; its risk is being stopped by throttling or a challenge, which our stop rules would turn into an early, documented end rather than a bypass. Alternatives to evaluate by hand, all **unverified**: Delving Bitcoin (Discourse; Bitcoin protocol development discussion, paginated topic lists) or a public archive of the bitcoin-dev mailing list (static, paginated).
+
+**Open questions (Site C):** (1) What rate and identification does the current guidance ask for? (2) Which boards are in scope, and do they hold 500+ topics? (3) Is a challenge page in front of the forum today? (4) Are list pages and topic pages distinct URLs with stable pagination parameters?
+
+### Not done in this checkpoint
+
+No site was enabled, probed or crawled. No adapter exists for Site B or C, and both stay provisional (senior review 2026-11-29). The browser fetcher refuses every non-local site (D-60). Each site's section must be completed, and live crawling explicitly authorized, before any request (see "Before any live crawling" above).

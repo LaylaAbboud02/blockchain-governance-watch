@@ -23,6 +23,7 @@ import (
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/ratelimit"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/robots"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/server"
+	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/sites"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/sites/production"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/sitestop"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/store"
@@ -100,7 +101,10 @@ func run() error {
 		return fmt.Errorf("creating fetcher: %w", err)
 	}
 
-	handler := worker.NewHandler(st, registry, fetcher, logger)
+	// Each site is fetched with its configured method (T2-3). No headless
+	// browser is deployed yet (O-4), so a browser site would be refused
+	// before any network access; the production registry has none.
+	handler := worker.NewHandler(st, registry, fetch.Methods{sites.FetchHTTP: fetcher}, logger)
 	srv, mux := worker.NewServer(
 		asynq.RedisClientOpt{Addr: cfg.RedisAddr, DB: queue.RedisDB},
 		handler,

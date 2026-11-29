@@ -205,6 +205,71 @@ Role: JavaScript-rendered site (SITE-3), at least 100 cleaned documents (DEL-3).
 
 **Open questions (Site B):** (1) Do the October 2026 terms allow automated, rate-limited access and storage of the content for a course project? (2) Is the content served from gov.tools itself or from another host? (3) Distinct paths or fragments in detail URLs? (4) How many documents are reachable without login? (5) Resolved: an HTML robots.txt is not permission (D-60); how the site can be shown to permit crawling (a valid robots.txt, explicit terms or written permission) is open.
 
+### Site B decision — GovTool's 2025 budget-proposal archive (Site B sprint, 2026-11-29)
+
+**Status after the user's checks (2026-11-29): technically ready, BLOCKED by D-60.** Original recommendation: CONDITIONAL GO for one narrow scope, `https://gov.tools/budget_discussion` and its proposal pages; NO-GO for the rest of gov.tools.** This is a recommendation from desk evidence, **not a compliance approval**: D-60 still blocks enablement until the user completes the manual checks below and decides how robots.txt is treated. **No request was sent to gov.tools** (or `be.gov.tools`, `docs.gov.tools`) by the crawler, a browser or any tool; the evidence comes from GovTool's public source repository on GitHub (IntersectMBO/govtool, read through the GitHub API on 2026-11-29).
+
+| Requirement | Evidence (GitHub source, release v3.0.0 = `main`, 2026-10-26) | Verdict |
+|---|---|---|
+| Terms compatible with an educational crawl | `docs/docs/legal/terms-of-use.md`, **"Last updated: 5 October 2026"** (the October 2026 terms). §6 forbids attacking, probing or disrupting the Services "with excessive automated requests"; no clause forbids crawling, scraping or storing public content. §5: proposal texts are the authors' content, public by design (§4); §7 asks API users not to overload and to follow the law when republishing. | Likely compatible at a slow rate, for study only. **User must read the published page** and confirm. |
+| Clear robots/access permission | No `robots.txt` in `govtool/frontend/public`; `govtool/frontend/nginx.conf` answers every unknown path with `index.html` (`try_files $uri $uri /index.html`). So the HTML at `/robots.txt` is the app's fallback: **no robots.txt is published**, rather than a malformed one. | **Open (D-60).** Under RFC 9309 a missing file allows everything, but D-60 does not accept it as permission. The user decides: accept "no robots.txt plus the terms", or ask the operator (Sireto BV, the GitHub repository or GovTool support). |
+| ≥ 100 public individual documents | `public/budget-proposals-2025/list.json`: `"count": 197`, generated 2026-10-07 from the former proposal forum; 197 per-proposal JSON files. | Met on paper (197). |
+| Content rendered by JavaScript, absent from the initial HTML | Every path is answered with the same Vite shell (`<div id="root">`); `pdf-ui/lib/budgetArchive.js` fetches `/budget-proposals-2025/<id>.json` and React renders it (`SingleBudgetDiscussion`). | Met on paper; the user confirms with View Source. |
+| No login, wallet, CAPTCHA or anti-bot bypass | Archive pages are read-only and render without a wallet (paths.ts: "serve the same page with or without a wallet"). Whether a CDN challenge is in front is **unknown**: a challenge stops the site (D-51, now also in the rendered DOM). | User checks in a normal browser. |
+| Stable discoverable URLs | `/budget_discussion/<numeric id>` (v3.0.0). Each list card has `<a href="/budget_discussion/<id>">` (React Router `Link`); the carousel keeps every card in the DOM. **Risk:** the `develop` branch renames them to `/budget/<id>` with a client-side redirect from the old paths; after such a release, old URLs would fail the navigation check and the adapter's paths must change. | Met today; monitor. |
+| Same-origin browser model (D-59) | The archive needs only same-origin files ("Nothing here calls a backend"). The rest of the app calls `be.gov.tools` (other origin, blocked without a request; the page must still render) and analytics (blocked). | Compatible for this scope only. Governance actions and DReps need `be.gov.tools`: out of scope. |
+| Theme fit (R-1) | Cardano treasury budget proposals: on-chain governance funding proposals with problem statements, deliverables and costs. | Acceptable as "governance and improvement processes across ecosystems"; weaker than a Bitcoin site. |
+
+**Blockers before any live request:** (1) **D-60 is unresolved** (decided by the user 2026-11-29): an HTTP 200 application page at `/robots.txt` is not explicit crawling permission, so Site B cannot be enabled until a valid robots.txt, written permission from the operator, or a reviewed decision provides it; (2) a reviewed code change that registers Site B, enables fetching and sets `browserRealSites = true`; (3) compliance approval; (4) separate authorizations for the pilot and then the crawl. **Alternative if D-60 cannot be resolved:** no other candidate is verified; a replacement must be chosen from new manual checks.
+
+**User's manual checks, 2026-11-29 (reported by the user; final):** (1) the archive and proposal pages load without login, wallet connection or bot challenge; (2) proposal 552 shows its content and "Read more"; (3) its content is absent from View Page Source (the initial HTML); (4) `552.json` is requested from gov.tools itself and holds the proposal's content; (5) with Chrome's cache disabled, `https://gov.tools/robots.txt` answers **HTTP 200 with the application's "Page not found" page**, not robots.txt directives; (6) the Terms of Use dated 5 October 2026 were reviewed and contain no additional restrictions. Two rendered snapshots were provided; the adapter was validated against them (architecture.md §5). **Decision on check 5: D-60 remains unresolved.** HTTP 200 with application HTML is **not** interpreted as explicit crawling permission. Site B stays unregistered, with fetching disabled and real-site browser access off; no live request, pilot or crawl is authorized.
+
+#### Manual checks for the user (in a normal browser; not the crawler)
+
+1. Open `https://gov.tools/budget_discussion`: the archive loads with no login, wallet prompt, cookie wall or challenge, and shows the proposals by category (about 197).
+2. Open one proposal, for example `https://gov.tools/budget_discussion/552`: it shows a title, an `@name` line, a "Read more" button that reveals the rest, and comments below.
+3. View Source (Cmd-Option-U) of that proposal: the proposal text must **not** be in it (only the empty shell).
+4. DevTools → Network, then reload: the proposal data comes from `https://gov.tools/budget-proposals-2025/552.json` (same origin). Note the number of script requests and any other hosts (`be.gov.tools`, analytics).
+5. Open `https://gov.tools/robots.txt`: confirm that it shows the app, not a robots.txt. Record your decision on D-60.
+6. Read the Terms of Use as published on `docs.gov.tools` (legal → Terms of Use): the date is 5 October 2026, and nothing forbids a slow, identified, educational crawl.
+7. Save two rendered snapshots for selector validation: on the list page and on a proposal **after clicking "Read more"**, DevTools → Elements → right-click `<html>` → Copy → Copy outerHTML, paste into `~/Downloads/govtool-list-rendered.html` and `~/Downloads/govtool-proposal-rendered.html`. I will check the adapter against them before the pilot.
+
+#### Deployment for the pilot (smallest option; needs approval)
+
+There is no Chrome image (O-4). The smallest option runs **one browser worker on the host** with the installed Chrome. The Compose workers keep serving the HTTP queue only.
+
+1. Publish PostgreSQL and Redis on loopback (recreates the two containers; **volumes are kept**):
+   `docker compose -f docker-compose.yml -f docker-compose.host-browser.yml up -d postgres redis`
+2. Start the browser worker (one tab; `<contact>` is your crawler contact):
+   `DATABASE_URL="postgres://bgw:${POSTGRES_PASSWORD:-bgw_local_dev}@127.0.0.1:55433/bgw?sslmode=disable" REDIS_ADDR=127.0.0.1:56380 BROWSER_WORKER=true WORKER_CONCURRENCY=1 CRAWLER_CONTACT='<contact>' go run ./cmd/worker`
+3. The dispatcher must run the new image so that it routes browser tasks: `docker compose up -d --build dispatcher` (no volume change).
+
+#### Pilot (needs the blockers above cleared and an explicit pilot authorization)
+
+- **Pilot A** (the list page only; robots.txt plus the page and its scripts and data): `docker compose run --rm crawlctl submit -max-depth 0 'https://gov.tools/budget_discussion'`
+  Check: done, stored as a listing; about 197 followed links (query below); count the requests per page in the worker log.
+- **Pilot B** (5 proposals taken from Pilot A's links): `docker compose run --rm crawlctl submit -max-depth 0 '<proposal URL 1>' … '<proposal URL 5>'`
+- **Success:** every URL done; 5 valid documents with `complete = true`, a title, a proposer, a category and the answer sections; `initial_body` without the proposal text and `body` with it (query below); no stop; no request outside gov.tools; the stored rendered HTML matches the saved snapshots.
+
+#### Full crawl (separate authorization after the pilot review)
+
+`docker compose run --rm crawlctl submit 'https://gov.tools/budget_discussion'` — site defaults: 250 URLs, depth 1, 1 request / 2 s shared. Expected: 1 list page and 197 proposals. Each rendered page makes several requests (the page, its scripts, its JSON file), so the duration is about 198 × (requests per page) × 2 s: **about 40 minutes at 6 requests per page**, to be measured in the pilot. For a shorter run that still gives 100+ documents: `-max-pages 120`.
+
+#### Evidence queries (read-only)
+
+Back up and record Site A's counts first, exactly as in the Site C plan (§6 below); Site A's rows must not change.
+
+Documents of the crawl:
+`docker compose exec -T postgres psql -U bgw -d bgw -c "SELECT count(*) AS documents, count(*) FILTER (WHERE v.fields->>'complete' = 'true') AS complete FROM document_versions v JOIN fetches f ON f.id = v.fetch_id JOIN crawl_urls c ON c.id = f.crawl_url_id WHERE c.crawl_id = <ID>;"`
+
+The browser was needed (content only in the rendered DOM):
+`docker compose exec -T postgres psql -U bgw -d bgw -c "SELECT count(*) FILTER (WHERE position('title-content' in convert_from(f.initial_body,'UTF8')) = 0 AND position('title-content' in convert_from(f.body,'UTF8')) > 0) AS rendered_only, count(*) AS proposal_fetches FROM fetches f JOIN crawl_urls c ON c.id = f.crawl_url_id WHERE c.crawl_id = <ID> AND c.url ~ '/budget_discussion/[0-9]+$';"`
+
+Scope:
+`docker compose exec -T postgres psql -U bgw -d bgw -c "SELECT CASE WHEN url = 'https://gov.tools/budget_discussion' THEN 'list' WHEN url ~ '^https://gov\.tools/budget_discussion/[0-9]+$' THEN 'proposal' ELSE 'OUT OF SCOPE' END AS kind, state, count(*) FROM crawl_urls WHERE crawl_id = <ID> GROUP BY 1, 2;"`
+
+**Stop at once** (`crawlctl stop-site -reason "<why>" govtool`, then stop the host worker with Ctrl-C; never `down -v`) on: any site stop (403, challenge in a response or the rendered page, auth or legal block, long `Retry-After`, repeated 429/5xx); a request or crawl URL outside the scope; a redirect to `/budget/...` (the URLs changed); more than 5 `invalid document` failures or any document holding comments or contact details; a maintenance page (HTTP 503); a complaint.
+
 ### Site C — bitcointalk.org (provisional)
 
 Role: paginated site with 500+ content pages found by following pagination (SITE-4), at least 100 cleaned documents (DEL-3). Plain HTTP: no browser is needed or planned.

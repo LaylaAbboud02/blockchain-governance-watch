@@ -2,7 +2,7 @@
 
 A distributed, fault-tolerant web crawler for blockchain governance proposals, improvement proposals and technical discussions, with an authenticated REST API and a server-rendered web UI. Built in Go.
 
-> **Status: Milestone 3 (polite, incremental crawling), Checkpoint E3.** Crawl runs flow from `crawlctl` through the dispatcher, the Asynq queue and scalable workers (HTTP fetcher, BIPs adapter, cleaning, validation, versioning) into PostgreSQL, with link discovery and crawl limits, robots.txt enforcement, a per-domain rate limit shared by all workers, conditional (incremental) re-crawls, and a site-wide stop on 403s, bot challenges or repeated throttling. Site A (bips.dev) is enabled, and one explicitly authorized live crawl was run on 2026-11-27 (217 cleaned BIP documents); every further live crawl needs its own authorization ([docs/compliance.md](docs/compliance.md)). Day to day it crawls the local demo fixture server and test servers. Authentication, the crawl API and search are not implemented yet. See [docs/requirements.md](docs/requirements.md) for progress and [docs/architecture.md](docs/architecture.md) for the design.
+> **Status: Milestone 4 (fault tolerance), Checkpoint B.** Crawl runs flow from `crawlctl` through the dispatcher, the Asynq queue and scalable workers (HTTP fetcher, BIPs adapter, cleaning, validation, versioning) into PostgreSQL, with link discovery and crawl limits, robots.txt enforcement, a per-domain rate limit shared by all workers, conditional (incremental) re-crawls, and a site-wide stop on 403s, bot challenges or repeated throttling. Site A (bips.dev) is enabled, and one explicitly authorized live crawl was run on 2026-11-27 (217 cleaned BIP documents); every further live crawl needs its own authorization ([docs/compliance.md](docs/compliance.md)). Day to day it crawls the local demo fixture server and test servers. Failures can be simulated on the local fixture server, and the dead-letter queue can be listed read-only with `crawlctl dlq list`. Authentication, the crawl API and search are not implemented yet. Admin retry from the dead-letter queue comes in a later checkpoint. See [docs/requirements.md](docs/requirements.md) for progress and [docs/architecture.md](docs/architecture.md) for the design.
 
 ## Services
 
@@ -146,6 +146,7 @@ Other things to try:
   ```
 
   The crawler also stops a site by itself on a 403, a bot challenge, a login or legal block, a `Retry-After` over 6 hours, or 2 consecutive 429/5xx responses. Only a person resumes it.
+- List the dead-letter queue (read-only): `docker compose run --rm crawlctl dlq list` (`-page N`, `-page-size N`, 1-100). Each archived crawl task is shown with its URL, crawl, last error, attempts and PostgreSQL state; entries where the PostgreSQL state disagrees with the archived task are marked DISCREPANCY. It shows the archived tasks Asynq retains (90 days, at most 10,000), not every failure ever recorded in PostgreSQL. For example, a crawl URL seeded as `'http://fixture-server:8080/9/?fail=404'` with `-max-depth 0` fails permanently and appears in the list.
 - See which worker processed each page: `docker compose logs worker | grep "crawl URL done"`. With four tiny local pages, one or two worker containers usually process every task before the others poll the queue again (Asynq checks for new work about once a second when idle). That is expected; scaling across workers is measured properly in the 500+ page benchmark.
 
 ### Not implemented yet
@@ -240,6 +241,7 @@ internal/
   robots/       robots.txt parser (RFC 9309) and the shared, Redis-cached checker
   ratelimit/    per-host request rate shared by all workers (Redis, Lua)
   sitestop/     site-wide stop: stop rules, the PostgreSQL stop record, manual resume
+  dlq/          read-only dead-letter queue listing (Asynq archive joined with PostgreSQL)
   failsim/      on-demand failures (delays, timeouts, error statuses, Retry-After) for the local test servers
   e2e/          end-to-end pipeline integration tests, including the failure scenarios
   testenv/      safety checks and setup for integration tests

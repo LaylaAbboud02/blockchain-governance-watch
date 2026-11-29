@@ -249,7 +249,7 @@ A plan only. **No step below is authorized by this document**: each numbered gat
 | Selectors, page index, 40 topics per listing page, windows-1252 decoding | **Verified on saved pages** (browser, guest, 2026-11-29) | sanitized `testdata/snapshot-*.html` |
 | Saved pages are not mistaken for bot challenges by the stop rules | **Verified locally** (2026-11-29, `sitestop.Classify` on the three snapshots: success) | `bitcointalk.TestSnapshotsAreNotBotChallenges` |
 | robots.txt fetched and enforced before every request; Disallow fails the URL; 401/403 stops the site | **Implemented** (D-45, D-46, D-53) | robots and e2e politeness tests |
-| Shared rate limit, provisional 1 request / 2 s, robots.txt included | **Implemented**; value **provisional** | D-47, D-61 |
+| Shared rate limit, provisional 1 request / 2 s, robots.txt included | **Implemented**; value **provisional**. **Exact send spacing not yet proven:** `TestRateLimitIsSharedByAllWorkers` (R-10) fails intermittently, locally and in a CI push run on 2026-11-29 (first gap 127.9 ms against a 150 ms interval); to be investigated before any live crawl | D-47, D-61, R-10 |
 | Site-wide stop on 403, 401/407/511, 451, challenge/CAPTCHA, `Retry-After` > 6 h, 2 consecutive 429/5xx; manual resume only | **Implemented** (D-51 to D-53) | sitestop and e2e tests |
 | `CRAWLER_CONTACT` required for every real-site request and submission | **Implemented** (D-50, D-54) | `fetch.TestContactRequiredForRealSites` |
 | Current **terms of service** allow automated, rate-limited reading and storing for a course project | **Manual** | user reads and records them here |
@@ -275,7 +275,7 @@ Children are added in page order, and the real listing page lists its 51 paginat
   Check: listing page `done`, stored as a listing (no version), its stored links include about 51 same-depth pagination links and exactly 40 followed topic links (query below).
 - **Pilot B** (about 12 requests): the second listing page and 11 topic URLs taken from Pilot A's stored followed links (the newest topics, including at least one with several pages).
   `docker compose run --rm crawlctl submit -max-depth 0 'https://bitcointalk.org/index.php?board=6.40' '<topic URL 1>' … '<topic URL 11>'`
-- **Success:** every URL `done`; 11 valid documents with title, author, `posted`, `posts` ≥ 1, `topic_pages`, readable non-ASCII text; robots.txt fetched once; no stop; spacing ≥ 2 s (worker log timestamps); no request outside these URLs. Then review the stored HTML of one listing and one topic against the snapshots before asking for the full crawl.
+- **Success:** every URL `done`; 11 valid documents with title, author, `posted`, `posts` ≥ 1, `topic_pages`, readable non-ASCII text; robots.txt fetched once; no stop; average spacing about 2 s or more; no request outside these URLs. **Worker log timestamps do not prove the spacing of individual requests:** they are written when a task logs (the logged `fetch_ms` includes the rate-limit wait) and `fetched_at` is when a response completed, not when the request was sent. An exact measurement of request send times is still required before any live crawl (R-10). Then review the stored HTML of one listing and one topic against the snapshots before asking for the full crawl.
 
 #### 4. Full crawl (needs a separate authorization after the pilot review)
 
@@ -286,7 +286,7 @@ Children are added in page order, and the real listing page lists its 51 paginat
 Watch (two terminals): `docker compose run --rm crawlctl status <crawl ID>` (repeat) and
 `docker compose logs -f worker | grep -E '"status":(40[0-9]|429|5[0-9][0-9])|"level":"(WARN|ERROR)"|site stopped'`
 
-**Abort at once** (`crawlctl stop-site -reason "<why>" bitcointalk`, then `docker compose stop worker dispatcher` if needed; never `down -v`) on: any site stop (403, challenge, auth/legal block, long `Retry-After`, repeated 429/5xx); any request or crawl URL outside board 6 listing pages and topic first pages; more than 5 `invalid document` failures, or any document whose text is garbled or contains signatures or poster details; a robots.txt `Disallow` for board or topic URLs; requests closer than 2 s; any complaint or request from the site.
+**Abort at once** (`crawlctl stop-site -reason "<why>" bitcointalk`, then `docker compose stop worker dispatcher` if needed; never `down -v`) on: any site stop (403, challenge, auth/legal block, long `Retry-After`, repeated 429/5xx); any request or crawl URL outside board 6 listing pages and topic first pages; more than 5 `invalid document` failures, or any document whose text is garbled or contains signatures or poster details; a robots.txt `Disallow` for board or topic URLs; requests clearly faster than one per 2 s on average (logs show only an approximation, not exact send times); any complaint or request from the site.
 
 **Success (full crawl):** no stop and no challenge; every crawl URL in scope; ≥ 500 distinct topic URLs reached through pagination (depth 1); ≥ 100 cleaned topic documents (expected ~535), each valid; failures, if any, explained.
 
@@ -314,4 +314,4 @@ Volumes stay as they are: `docker volume ls --filter name=blockchain-governance-
 
 ### Not done in this checkpoint
 
-No site was enabled, probed or crawled. No adapter exists for Site B or C, and both stay provisional (senior review 2026-11-29). The browser fetcher refuses every non-local site (D-60). Each site's section must be completed, and live crawling explicitly authorized, before any request (see "Before any live crawling" above).
+No site was enabled, probed or crawled. Site B has no adapter (gov.tools unresolved, D-60). Site C has an adapter (`internal/sites/bitcointalk`, M5 Checkpoint B, D-61), tested on local fixtures only and registered with fetching disabled; both sites stay provisional (senior review 2026-11-29). The browser fetcher refuses every non-local site (D-60). Each site's section must be completed, and live crawling explicitly authorized, before any request (see "Before any live crawling" above).

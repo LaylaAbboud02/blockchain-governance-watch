@@ -309,3 +309,37 @@ func TestOversizedResponsesStopTheSite(t *testing.T) {
 		})
 	}
 }
+
+// TestRenderedChallengeStopsTheSite (M5-B gate 1): a Turnstile widget that
+// JavaScript put into a rendered page stops the site; an ordinary rendered
+// page records nothing (no success, no throttling).
+func TestRenderedChallengeStopsTheSite(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	ordinary := []byte(`<!DOCTYPE html><html><head><title>Proposal</title></head><body><div id="root"><h2>Treasury</h2></div></body></html>`)
+	if err := e.stops.ObserveRendered(ctx, site, "https://bips.dev/1/", ordinary); err != nil {
+		t.Fatalf("ordinary page: %v", err)
+	}
+	if _, stopped := e.stopped(t); stopped {
+		t.Fatal("an ordinary rendered page stopped the site")
+	}
+	_, _, ok := Keys(site.Name)
+	if n, err := e.rdb.Exists(ctx, ok).Result(); err != nil || n != 0 {
+		t.Fatalf("a rendered page recorded a success (%d, %v)", n, err)
+	}
+
+	challenge := []byte(`<!DOCTYPE html><html><body><div id="root">` +
+		`<iframe src="https://challenges.cloudflare.com/cdn-cgi/challenge-platform/h/b/turnstile/if/ov2/av0"></iframe></div></body></html>`)
+	err := e.stops.ObserveRendered(ctx, site, "https://bips.dev/2/", challenge)
+	if !errors.Is(err, fetch.ErrSiteStopped) {
+		t.Fatalf("challenge page: %v, want the site stopped", err)
+	}
+	stop, stopped := e.stopped(t)
+	if !stopped || stop.Kind != store.StopChallenge || stop.URL != "https://bips.dev/2/" ||
+		!strings.Contains(stop.Reason, "rendered page") {
+		t.Fatalf("stop = %+v (%v)", stop, stopped)
+	}
+	if err := e.stops.Authorize(ctx, site); !errors.Is(err, fetch.ErrSiteStopped) {
+		t.Errorf("Authorize after the challenge: %v, want the stop", err)
+	}
+}

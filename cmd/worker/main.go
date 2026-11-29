@@ -1,6 +1,11 @@
 // Command worker runs a crawl worker: an Asynq server that processes crawl
 // tasks through the fetcher, the site adapters and PostgreSQL. It is
 // stateless; run several with `docker compose up --scale worker=N`.
+//
+// By default it serves the plain-HTTP queue. With BROWSER_WORKER=true it
+// serves the browser queue instead, rendering pages in one headless Chrome
+// (WORKER_CONCURRENCY tabs at most) whose every request goes through the
+// same policy-checked HTTP fetcher (D-59, D-63).
 package main
 
 import (
@@ -17,6 +22,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/redis/go-redis/v9"
 
+	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/browser"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/config"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/fetch"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/queue"
@@ -33,6 +39,11 @@ import (
 // shutdownTimeout is how long running tasks may finish before Asynq returns
 // them to the queue for another worker.
 const shutdownTimeout = 10 * time.Second
+
+// browserRealSites lets a browser worker render real sites. It stays false
+// until Site B is reviewed and approved (D-60): a browser site that is not
+// local is refused before any network access.
+const browserRealSites = false
 
 func main() {
 	if err := run(); err != nil {
@@ -81,13 +92,14 @@ func run() error {
 	defer func() { _ = rdb.Close() }()
 	limiter := ratelimit.New(rdb, ratelimit.DefaultMaxWait)
 	st := store.New(pool)
+	stops := sitestop.New(st, rdb, logger)
 
 	opts := fetch.Options{
 		Timeout:  cfg.FetchTimeout,
 		MaxBytes: cfg.FetchMaxBytes,
 		Contact:  cfg.CrawlerContact,
 		Limiter:  limiter,
-		Stopper:  sitestop.New(st, rdb, logger),
+		Stopper:  stops,
 	}
 	// robots.txt is fetched without the robots.txt gate, but rate-limited
 	// and under the site-wide stop.
@@ -101,14 +113,40 @@ func run() error {
 		return fmt.Errorf("creating fetcher: %w", err)
 	}
 
-	// Each site is fetched with its configured method (T2-3). No headless
-	// browser is deployed yet (O-4), so a browser site would be refused
-	// before any network access; the production registry has none.
-	handler := worker.NewHandler(st, registry, fetch.Methods{sites.FetchHTTP: fetcher}, logger)
+	// Each site is fetched with its configured method (T2-3), and each
+	// method has its own queue and workers (D-63): a plain-HTTP worker never
+	// receives a browser site's task, and a browser worker only those.
+	methods := fetch.Methods{sites.FetchHTTP: fetcher}
+	queueName := queue.Name
+	if cfg.BrowserWorker {
+		bf, err := browser.New(browser.Options{
+			HTTP:          fetcher,
+			ExecPath:      cfg.ChromePath,
+			MaxTabs:       cfg.WorkerConcurrency,
+			RenderTimeout: cfg.RenderTimeout,
+			MaxBytes:      cfg.FetchMaxBytes,
+			Rendered:      stops,
+			// Real sites stay refused before any network access until a
+			// reviewed change allows them (D-60).
+			AllowRealSites: browserRealSites,
+		})
+		if err != nil {
+			return fmt.Errorf("creating browser fetcher: %w", err)
+		}
+		// After the server's shutdown below: no render is running any more.
+		defer func() {
+			bf.Close()
+			logger.Info("browser stopped")
+		}()
+		methods = fetch.Methods{sites.FetchBrowser: bf}
+		queueName = queue.BrowserName
+	}
+	handler := worker.NewHandler(st, registry, methods, logger)
 	srv, mux := worker.NewServer(
 		asynq.RedisClientOpt{Addr: cfg.RedisAddr, DB: queue.RedisDB},
 		handler,
 		worker.ServerOptions{
+			Queue:           queueName,
 			Concurrency:     cfg.WorkerConcurrency,
 			Retry:           queue.RetryPolicy{Base: cfg.RetryBaseDelay},
 			ShutdownTimeout: shutdownTimeout,
@@ -118,7 +156,7 @@ func run() error {
 	if err := srv.Start(mux); err != nil {
 		return fmt.Errorf("starting worker: %w", err)
 	}
-	logger.Info("worker started", "concurrency", cfg.WorkerConcurrency, "queue", queue.Name)
+	logger.Info("worker started", "concurrency", cfg.WorkerConcurrency, "queue", queueName, "browser", cfg.BrowserWorker)
 
 	<-ctx.Done()
 	logger.Info("worker stopping")

@@ -1,0 +1,15 @@
+# OPTIONAL override for a browser worker run on the host with the installed
+# Chrome (D-63, O-4): no Chrome image is built. It publishes PostgreSQL and
+# Redis on 127.0.0.1 only. Using it recreates the two containers; their
+# volumes (pgdata, redisdata) are kept. Not used by the default stack.
+#
+#   docker compose -f docker-compose.yml -f docker-compose.host-browser.yml up -d postgres redis
+#
+# then run the browser worker on the host (see docs/compliance.md, Site B).
+services:
+  postgres:
+    ports:
+      - "127.0.0.1:${HOST_POSTGRES_PORT:-55433}:5432"
+  redis:
+    ports:
+      - "127.0.0.1:${HOST_REDIS_PORT:-56380}:6379"

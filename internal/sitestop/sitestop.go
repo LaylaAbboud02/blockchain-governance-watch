@@ -30,6 +30,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"strings"
 	"time"
 
@@ -170,6 +171,20 @@ func (s *Stops) Observe(ctx context.Context, site sites.Site, t fetch.Ticket, r 
 	}
 	return s.trip(ctx, store.SiteStop{Site: site.Name, Kind: v.Kind, Reason: v.Reason,
 		URL: r.URL, StatusCode: r.StatusCode, Evidence: evidence(r)})
+}
+
+// ObserveRendered applies the challenge rule to the DOM a headless browser
+// rendered (browser.RenderedObserver): a bot challenge or CAPTCHA that
+// JavaScript put into the page stops the site at once, like one in a
+// response (M5-B gate 1). Throttling is judged from responses only, so a
+// rendered page records no success and no throttling.
+func (s *Stops) ObserveRendered(ctx context.Context, site sites.Site, pageURL string, html []byte) error {
+	marker := challengeMarker(fetch.Response{Header: http.Header{"Content-Type": {"text/html"}}, Body: html})
+	if marker == "" {
+		return nil
+	}
+	return s.trip(ctx, store.SiteStop{Site: site.Name, Kind: store.StopChallenge, URL: pageURL,
+		Reason: "bot challenge in the rendered page: " + marker})
 }
 
 func (s *Stops) trip(ctx context.Context, stop store.SiteStop) error {

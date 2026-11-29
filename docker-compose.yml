@@ -30,6 +30,9 @@ x-crawl-env: &crawl-env
   DISPATCH_INTERVAL: ${DISPATCH_INTERVAL:-2s}
   DISPATCH_STALE_AFTER: ${DISPATCH_STALE_AFTER:-5m}
   DISPATCH_BATCH: ${DISPATCH_BATCH:-100}
+  # The dispatcher bounds browser tasks by FETCH_TIMEOUT + RENDER_TIMEOUT
+  # + 30s; the Compose workers serve the plain-HTTP queue only (D-63).
+  RENDER_TIMEOUT: ${RENDER_TIMEOUT:-60s}
 
 # Services that use the database start only after migrations succeed (D-21).
 x-depends-on-stores: &depends-on-stores

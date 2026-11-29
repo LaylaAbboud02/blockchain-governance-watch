@@ -486,7 +486,7 @@ func TestEnqueueConflictWithArchivedTask(t *testing.T) {
 	_, ids := p.submit("/1/")
 
 	task, _ := queue.NewTask(ids[0])
-	if _, err := p.client.Enqueue(task, queue.EnqueueOptions(ids[0], 2, time.Minute)...); err != nil {
+	if _, err := p.client.Enqueue(task, queue.EnqueueOptions(ids[0], queue.Name, 2, time.Minute)...); err != nil {
 		t.Fatal(err)
 	}
 	if err := p.inspector.ArchiveTask(queue.Name, queue.TaskID(ids[0])); err != nil {

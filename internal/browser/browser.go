@@ -19,15 +19,18 @@
 //     methods, images, fonts, stylesheets, media, frames, navigations away
 //     from the page, and requests beyond MaxRequests.
 //
-// The rendered DOM is read once Site.RenderWait matches.
+// The rendered DOM is read once Site.RenderWait matches, and checked for a
+// bot challenge (Options.Rendered) before it is used: a challenge that
+// JavaScript put into the page stops the site like one in a response.
 //
-// Only local test sites (sites.Site.Local) are rendered for now; every other
-// site is refused before any network access (D-60). No service links this
-// package yet.
+// Real sites are refused before any network access unless the Fetcher is
+// built with AllowRealSites and a RenderedObserver (D-60); the browser
+// worker (cmd/worker, BROWSER_WORKER) does not allow them yet.
 package browser
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"iter"
@@ -69,7 +72,25 @@ type Options struct {
 	MaxRequests int
 	// MaxBytes bounds the rendered HTML.
 	MaxBytes int64
+	// Rendered checks every rendered page before it is used (sitestop.Stops).
+	// Required for real sites; optional for local test sites.
+	Rendered RenderedObserver
+	// AllowRealSites lets sites that are not Local be rendered, given
+	// Rendered. False refuses them before any network access (D-60).
+	AllowRealSites bool
 }
+
+// RenderedObserver applies the site-wide stop rules to a rendered page
+// (implemented by sitestop.Stops). An error that wraps fetch.ErrSiteStopped
+// means the page stopped the site.
+type RenderedObserver interface {
+	ObserveRendered(ctx context.Context, site sites.Site, pageURL string, html []byte) error
+}
+
+// observeTimeout bounds checking a rendered page. Like the HTTP fetcher's
+// stop reporting, it is detached from the caller's cancellation, so a
+// challenge is recorded even during shutdown.
+const observeTimeout = 10 * time.Second
 
 // Fetcher renders pages of browser sites. It is safe for concurrent use. It
 // starts one Chrome process on first use (and again if it has died); Close
@@ -81,6 +102,8 @@ type Fetcher struct {
 	renderTimeout time.Duration
 	maxRequests   int
 	maxBytes      int64
+	rendered      RenderedObserver
+	allowReal     bool
 
 	mu      sync.Mutex
 	closed  bool
@@ -133,14 +156,16 @@ func New(opts Options) (*Fetcher, error) {
 		renderTimeout: opts.RenderTimeout,
 		maxRequests:   opts.MaxRequests,
 		maxBytes:      opts.MaxBytes,
+		rendered:      opts.Rendered,
+		allowReal:     opts.AllowRealSites,
 	}, nil
 }
 
 // ErrClosed means the Fetcher was closed.
 var ErrClosed = errors.New("browser fetcher closed")
 
-// ErrRealSite means a site that is not local was to be rendered. Only local
-// test sites (sites.Site.Local) are rendered in this foundation (D-60).
+// ErrRealSite means a site that is not local was to be rendered by a Fetcher
+// that does not allow real sites, or has no RenderedObserver (D-60).
 var ErrRealSite = errors.New("the browser fetcher renders local test sites only")
 
 // browserContext returns the running browser, starting it if needed.
@@ -194,16 +219,16 @@ func (f *Fetcher) process() *os.Process {
 // FetchWith implements fetch.PageFetcher for browser sites. The page is
 // fetched with the HTTP fetcher first; any outcome but OK (a 304 to a
 // conditional request, 404, 429, ...) is returned as it is, without rendering.
-// An OK page is rendered and its Result carries the rendered HTML as Body.
+// An OK page is rendered and checked (Options.Rendered); its Result carries
+// the rendered HTML as Body and the page as served as InitialBody.
 func (f *Fetcher) FetchWith(ctx context.Context, site sites.Site, rawURL string, o pagefetch.FetchOptions) (*pagefetch.Result, error) {
 	if site.Method != sites.FetchBrowser {
 		return nil, &pagefetch.Error{Kind: pagefetch.KindRefused, URL: rawURL,
 			Err: fmt.Errorf("site %q uses fetch method %q, not %q", site.Name, site.Method, sites.FetchBrowser)}
 	}
-	if !site.Local {
-		// Fail closed: no real site is rendered until the M5-B gates are in
-		// place (rendered challenge detection, a task deadline for renders,
-		// rendered-HTML persistence) and the site is approved (D-60).
+	if !site.Local && (!f.allowReal || f.rendered == nil) {
+		// Fail closed: a real site is rendered only by a Fetcher that allows
+		// it and checks every rendered page for a challenge (D-60).
 		return nil, &pagefetch.Error{Kind: pagefetch.KindRefused, URL: rawURL,
 			Err: fmt.Errorf("%w: site %q", ErrRealSite, site.Name)}
 	}
@@ -228,9 +253,34 @@ func (f *Fetcher) FetchWith(ctx context.Context, site sites.Site, rawURL string,
 	if err != nil {
 		return nil, err
 	}
+	if err := f.observe(ctx, site, res, html); err != nil {
+		return nil, err
+	}
 	out := *res
+	out.InitialBody = res.Body
 	out.Body = html
 	return &out, nil
+}
+
+// observe checks a rendered page with the site-wide stop rules. A stop is a
+// KindStopped error, and a failure to check a KindPolicy error: the page is
+// not used either way (fail closed).
+func (f *Fetcher) observe(parent context.Context, site sites.Site, page *pagefetch.Result, html []byte) error {
+	if f.rendered == nil {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(parent), observeTimeout)
+	defer cancel()
+	err := f.rendered.ObserveRendered(ctx, site, page.FinalURL, html)
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, pagefetch.ErrSiteStopped):
+		return &pagefetch.Error{Kind: pagefetch.KindStopped, Retryable: true, URL: page.RequestedURL, Err: err}
+	default:
+		return &pagefetch.Error{Kind: pagefetch.KindPolicy, Retryable: true, URL: page.RequestedURL,
+			Err: fmt.Errorf("checking the rendered page for a bot challenge: %w", err)}
+	}
 }
 
 // Render errors.
@@ -284,6 +334,9 @@ func (f *Fetcher) render(ctx context.Context, site sites.Site, page *pagefetch.R
 	); err != nil {
 		return nil, h.failure(err)
 	}
+	if err := expand(tab, site); err != nil {
+		return nil, h.failure(err)
+	}
 	html, err := chromedp.Run(tab, chromedp.OuterHTML(chromedp.CSS("html")))
 	if err != nil {
 		return nil, h.failure(err)
@@ -307,6 +360,26 @@ func (f *Fetcher) render(ctx context.Context, site sites.Site, page *pagefetch.R
 			Err: fmt.Errorf("%w: %d bytes exceed %d", errRenderTooBig, len(html), f.maxBytes)}
 	}
 	return []byte("<!DOCTYPE html>\n" + html), nil
+}
+
+// expand clicks the site's RenderClick button once, if the rendered page has
+// one, and waits for RenderClickWait. The click runs the page's own handler
+// (element.click()); any request it causes is answered like the others, and
+// a navigation it causes is caught by the location check.
+func expand(tab context.Context, site sites.Site) error {
+	if site.RenderClick == "" {
+		return nil
+	}
+	sel, err := json.Marshal(site.RenderClick)
+	if err != nil {
+		return err
+	}
+	clicked, err := chromedp.Run(tab, chromedp.Evaluate[bool](
+		`(() => { const b = document.querySelector(`+string(sel)+`); if (!b) return false; b.click(); return true; })()`))
+	if err != nil || !clicked {
+		return err
+	}
+	return chromedp.Do(tab, chromedp.WaitReady(chromedp.CSS(site.RenderClickWait)))
 }
 
 // handler answers the paused requests of one tab.

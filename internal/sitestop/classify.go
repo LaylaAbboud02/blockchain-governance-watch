@@ -41,13 +41,14 @@ type Verdict struct {
 // /cdn-cgi/challenge-platform/ into ordinary pages, so that path alone is not
 // a challenge.
 var challengeSelectors = []string{
-	"form#challenge-form",         // Cloudflare interstitial
-	"#challenge-error-text",       // Cloudflare interstitial
-	".cf-turnstile",               // Cloudflare Turnstile CAPTCHA
-	".g-recaptcha",                // Google reCAPTCHA
-	`iframe[src*="recaptcha"]`,    // Google reCAPTCHA
-	".h-captcha",                  // hCaptcha
-	`iframe[src*="hcaptcha.com"]`, // hCaptcha
+	"form#challenge-form",                      // Cloudflare interstitial
+	"#challenge-error-text",                    // Cloudflare interstitial
+	".cf-turnstile",                            // Cloudflare Turnstile CAPTCHA
+	`iframe[src*="challenges.cloudflare.com"]`, // Cloudflare Turnstile, as a rendered page holds it
+	".g-recaptcha",                             // Google reCAPTCHA
+	`iframe[src*="recaptcha"]`,                 // Google reCAPTCHA
+	".h-captcha",                               // hCaptcha
+	`iframe[src*="hcaptcha.com"]`,              // hCaptcha
 }
 
 // challengeTitles are page titles of bot-challenge interstitials, lower case.

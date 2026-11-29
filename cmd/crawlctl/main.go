@@ -287,7 +287,8 @@ func dlqRetry(ctx context.Context, cfg config.Config, st *store.Store, id int64,
 	client := asynq.NewClient(redisOpt)
 	defer func() { _ = client.Close() }()
 	r, err := dlq.Retry(ctx, insp, client, st, dlq.RetryOptions{
-		Registry: registry, MaxRetry: cfg.CrawlMaxRetry, TaskTimeout: cfg.FetchTimeout + queue.TaskTimeoutMargin,
+		Registry: registry, MaxRetry: cfg.CrawlMaxRetry,
+		TaskTimeouts: queue.NewTaskTimeouts(cfg.FetchTimeout, cfg.RenderTimeout),
 	}, id)
 	if err != nil {
 		return err

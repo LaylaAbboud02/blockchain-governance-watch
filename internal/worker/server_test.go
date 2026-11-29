@@ -44,3 +44,15 @@ func TestServerSchedulesRetriesWithThePolicy(t *testing.T) {
 		t.Errorf("poll intervals set without PollInterval: %v, %v", cfg.TaskCheckInterval, cfg.DelayedTaskCheckInterval)
 	}
 }
+
+// TestServerServesOneCrawlQueue: a worker serves the plain-HTTP queue by
+// default and only the browser queue in browser mode (D-63).
+func TestServerServesOneCrawlQueue(t *testing.T) {
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	if q := serverConfig(ServerOptions{Concurrency: 1}, logger).Queues; len(q) != 1 || q[queue.Name] != 1 {
+		t.Errorf("default queues = %v, want only %q", q, queue.Name)
+	}
+	if q := serverConfig(ServerOptions{Concurrency: 1, Queue: queue.BrowserName}, logger).Queues; len(q) != 1 || q[queue.BrowserName] != 1 {
+		t.Errorf("browser queues = %v, want only %q", q, queue.BrowserName)
+	}
+}

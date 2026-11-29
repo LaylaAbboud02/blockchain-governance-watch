@@ -22,7 +22,7 @@ import (
 
 func (p *pipeline) retryWith(insp dlq.RetryInspector, enq dlq.Enqueuer, id int64) (dlq.Retried, error) {
 	return dlq.Retry(bgctx, insp, enq, p.store, dlq.RetryOptions{
-		Registry: p.registry, MaxRetry: p.opts.maxRetry, TaskTimeout: 30 * time.Second}, id)
+		Registry: p.registry, MaxRetry: p.opts.maxRetry, TaskTimeouts: queue.NewTaskTimeouts(30*time.Second, 30*time.Second)}, id)
 }
 
 func (p *pipeline) retry(id int64) (dlq.Retried, error) {
@@ -207,7 +207,7 @@ func TestAdminRetryRefusesRealSites(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := p.client.Enqueue(task, queue.EnqueueOptions(id, 1, time.Minute)...); err != nil {
+		if _, err := p.client.Enqueue(task, queue.EnqueueOptions(id, queue.Name, 1, time.Minute)...); err != nil {
 			t.Fatal(err)
 		}
 		if err := p.inspector.ArchiveTask(queue.Name, queue.TaskID(id)); err != nil {

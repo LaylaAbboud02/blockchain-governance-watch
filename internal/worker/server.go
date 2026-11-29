@@ -1,6 +1,7 @@
 package worker
 
 import (
+	"cmp"
 	"fmt"
 	"log/slog"
 	"os"
@@ -13,6 +14,9 @@ import (
 
 // ServerOptions configure the Asynq server that runs crawl tasks.
 type ServerOptions struct {
+	// Queue is the crawl queue served: queue.Name (plain-HTTP sites, the
+	// default when empty) or queue.BrowserName (browser sites).
+	Queue       string
 	Concurrency int
 	Retry       queue.RetryPolicy
 	// PollInterval is how often an idle server checks for new and due-retry
@@ -36,7 +40,7 @@ func NewServer(redis asynq.RedisConnOpt, h *Handler, opts ServerOptions, logger 
 func serverConfig(opts ServerOptions, logger *slog.Logger) asynq.Config {
 	cfg := asynq.Config{
 		Concurrency:     opts.Concurrency,
-		Queues:          map[string]int{queue.Name: 1},
+		Queues:          map[string]int{cmp.Or(opts.Queue, queue.Name): 1},
 		RetryDelayFunc:  opts.Retry.Delay,
 		ShutdownTimeout: opts.ShutdownTimeout,
 		Logger:          asynqLogger{logger.With("component", "asynq")},

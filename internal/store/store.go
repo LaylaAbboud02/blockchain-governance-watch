@@ -185,6 +185,34 @@ func (s *Store) StaleQueued(ctx context.Context, olderThan time.Duration, limit 
 	return ids, nil
 }
 
+// SitesOf returns the site of each crawl URL, for routing its task to the
+// queue of the site's fetch method. IDs that do not exist are left out.
+func (s *Store) SitesOf(ctx context.Context, ids []int64) (map[int64]string, error) {
+	out := make(map[int64]string, len(ids))
+	if len(ids) == 0 {
+		return out, nil
+	}
+	rows, err := s.pool.Query(ctx, `
+		SELECT cu.id, c.site FROM crawl_urls cu JOIN crawls c ON c.id = cu.crawl_id
+		WHERE cu.id = ANY($1)`, ids)
+	if err != nil {
+		return nil, fmt.Errorf("reading the sites of crawl URLs: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id int64
+		var site string
+		if err := rows.Scan(&id, &site); err != nil {
+			return nil, fmt.Errorf("reading the sites of crawl URLs: %w", err)
+		}
+		out[id] = site
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("reading the sites of crawl URLs: %w", err)
+	}
+	return out, nil
+}
+
 // RefreshQueued resets enqueued_at of a queued crawl URL whose task exists or
 // was just re-enqueued. It returns false, changing nothing, if the row is no
 // longer queued (for example a worker completed it meanwhile).
@@ -374,7 +402,12 @@ type Fetch struct {
 	ContentType  string
 	ETag         string
 	LastModified string
-	Body         []byte
+	// Body is the response body; for a browser site, the rendered DOM the
+	// document was extracted from.
+	Body []byte
+	// InitialBody is the page as the site served it, before rendering;
+	// browser sites only, nil otherwise (D-63).
+	InitialBody []byte
 }
 
 // Link is a link found on a page, stored in page_links (T4-11).
@@ -582,10 +615,10 @@ func (s *Store) CompleteCrawlURL(ctx context.Context, o Outcome) (Completion, er
 
 		f := o.Fetch
 		if err := tx.QueryRow(ctx, `
-			INSERT INTO fetches (crawl_url_id, page_id, status_code, fetched_at, content_type, etag, last_modified, body)
-			VALUES ($1, $2, $3, $4, NULLIF($5, ''), NULLIF($6, ''), NULLIF($7, ''), $8)
+			INSERT INTO fetches (crawl_url_id, page_id, status_code, fetched_at, content_type, etag, last_modified, body, initial_body)
+			VALUES ($1, $2, $3, $4, NULLIF($5, ''), NULLIF($6, ''), NULLIF($7, ''), $8, $9)
 			RETURNING id`,
-			o.CrawlURLID, c.PageID, f.StatusCode, f.FetchedAt, f.ContentType, f.ETag, f.LastModified, f.Body,
+			o.CrawlURLID, c.PageID, f.StatusCode, f.FetchedAt, f.ContentType, f.ETag, f.LastModified, f.Body, f.InitialBody,
 		).Scan(&c.FetchID); err != nil {
 			return fmt.Errorf("inserting fetch: %w", err)
 		}

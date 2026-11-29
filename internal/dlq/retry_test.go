@@ -79,7 +79,7 @@ func retryOpts(t *testing.T) RetryOptions {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return RetryOptions{Registry: reg, MaxRetry: 3, TaskTimeout: time.Minute}
+	return RetryOptions{Registry: reg, MaxRetry: 3, TaskTimeouts: queue.NewTaskTimeouts(time.Minute, time.Minute)}
 }
 
 func TestRetryEligibleEntry(t *testing.T) {
@@ -92,7 +92,7 @@ func TestRetryEligibleEntry(t *testing.T) {
 	if strings.Join(f.calls, "|") != strings.Join(want, "|") {
 		t.Errorf("calls = %v\nwant    %v", f.calls, want)
 	}
-	if len(f.enqueued) != len(queue.EnqueueOptions(5, 3, time.Minute)) {
+	if len(f.enqueued) != len(queue.EnqueueOptions(5, queue.Name, 3, time.Minute)) {
 		t.Errorf("enqueue options = %v, want the dispatcher's", f.enqueued)
 	}
 	if r.CrawlURLID != 5 || r.CrawlID != 7 || r.Site != production.DemoFixtureName || r.Attempts != 4 ||

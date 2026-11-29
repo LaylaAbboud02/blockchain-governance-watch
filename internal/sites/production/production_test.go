@@ -224,18 +224,28 @@ func TestNoProductionSiteUsesTheBrowserYet(t *testing.T) {
 	}
 }
 
-// The browser fetcher is not deployed (O-4): no service may link it, so it
-// cannot be used for a real site by accident. Lifting this is part of the
-// approved browser-worker deployment (M5-B or later).
-func TestNoServiceLinksTheBrowserFetcher(t *testing.T) {
+// TestOnlyTheWorkerLinksTheBrowserFetcher: the browser fetcher and chromedp
+// are linked into the worker command only, which starts Chrome only in
+// browser mode (BROWSER_WORKER, D-63); no other service can start a browser.
+func TestOnlyTheWorkerLinksTheBrowserFetcher(t *testing.T) {
 	const module = "github.com/LaylaAbboud02/blockchain-governance-watch"
-	out, err := exec.Command("go", "list", "-deps", module+"/cmd/...").Output()
+	cmds, err := exec.Command("go", "list", module+"/cmd/...").Output()
 	if err != nil {
 		t.Fatalf("go list: %v", err)
 	}
-	for _, pkg := range strings.Fields(string(out)) {
-		if pkg == module+"/internal/browser" || strings.HasPrefix(pkg, "github.com/chromedp/") {
-			t.Errorf("a service links %s", pkg)
+	for _, cmd := range strings.Fields(string(cmds)) {
+		out, err := exec.Command("go", "list", "-deps", cmd).Output()
+		if err != nil {
+			t.Fatalf("go list %s: %v", cmd, err)
+		}
+		links := false
+		for _, pkg := range strings.Fields(string(out)) {
+			if pkg == module+"/internal/browser" || strings.HasPrefix(pkg, "github.com/chromedp/") {
+				links = true
+			}
+		}
+		if want := cmd == module+"/cmd/worker"; links != want {
+			t.Errorf("%s links the browser fetcher: %v, want %v", cmd, links, want)
 		}
 	}
 }

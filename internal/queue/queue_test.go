@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/hibiken/asynq"
+
+	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/sites"
 )
 
 func TestTaskRoundTrip(t *testing.T) {
@@ -118,7 +120,7 @@ func TestRetryPolicyNeverShortensLongRetryAfter(t *testing.T) {
 }
 
 func TestEnqueueOptions(t *testing.T) {
-	opts := EnqueueOptions(7, 3, time.Minute)
+	opts := EnqueueOptions(7, BrowserName, 3, time.Minute)
 	if len(opts) != 4 {
 		t.Fatalf("len(opts) = %d", len(opts))
 	}
@@ -128,7 +130,32 @@ func TestEnqueueOptions(t *testing.T) {
 			t.Errorf("opts[%d] = %v, want type %v", i, o, want[i])
 		}
 	}
-	if opts[0].Value() != "crawl-url-7" || opts[1].Value() != Name || opts[2].Value() != 3 || opts[3].Value() != time.Minute {
+	if opts[0].Value() != "crawl-url-7" || opts[1].Value() != BrowserName || opts[2].Value() != 3 || opts[3].Value() != time.Minute {
 		t.Errorf("option values = %v %v %v %v", opts[0].Value(), opts[1].Value(), opts[2].Value(), opts[3].Value())
+	}
+}
+
+func TestBrowserSitesHaveTheirOwnQueue(t *testing.T) {
+	if NameFor(sites.FetchHTTP) != Name || NameFor(sites.FetchBrowser) != BrowserName || Name == BrowserName {
+		t.Fatalf("queues: http %q, browser %q", NameFor(sites.FetchHTTP), NameFor(sites.FetchBrowser))
+	}
+	if NameFor("") != Name {
+		t.Errorf("an unknown method goes to %q, want the HTTP queue (its worker refuses it)", NameFor(""))
+	}
+}
+
+// TestBrowserTaskTimeoutCoversTheRender: a browser task may fetch the page
+// for up to the fetch timeout and then render it for up to the render
+// timeout, so its run bound must exceed both together (M5-B gate 2).
+func TestBrowserTaskTimeoutCoversTheRender(t *testing.T) {
+	tt := NewTaskTimeouts(30*time.Second, 60*time.Second)
+	if tt.HTTP != 30*time.Second+TaskTimeoutMargin {
+		t.Errorf("HTTP bound = %v", tt.HTTP)
+	}
+	if tt.Browser <= 90*time.Second || tt.Browser != 90*time.Second+TaskTimeoutMargin {
+		t.Errorf("browser bound = %v, want fetch + render + margin", tt.Browser)
+	}
+	if tt.For(BrowserName) != tt.Browser || tt.For(Name) != tt.HTTP || !tt.Valid() || (TaskTimeouts{}).Valid() {
+		t.Error("For or Valid wrong")
 	}
 }

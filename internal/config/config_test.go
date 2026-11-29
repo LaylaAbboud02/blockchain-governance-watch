@@ -40,6 +40,9 @@ func TestLoadDefaults(t *testing.T) {
 		cfg.DispatchStaleAfter != DefaultDispatchStaleAfter || cfg.DispatchBatch != DefaultDispatchBatch {
 		t.Errorf("queue settings = %+v, want defaults", cfg)
 	}
+	if cfg.RenderTimeout != DefaultRenderTimeout || cfg.BrowserWorker || cfg.ChromePath != "" {
+		t.Errorf("browser settings = %v/%v/%q, want 60s, an HTTP worker, no Chrome path", cfg.RenderTimeout, cfg.BrowserWorker, cfg.ChromePath)
+	}
 }
 
 func TestLoadOverrides(t *testing.T) {
@@ -60,6 +63,10 @@ func TestLoadOverrides(t *testing.T) {
 		"DISPATCH_INTERVAL":    "1s",
 		"DISPATCH_STALE_AFTER": "2m",
 		"DISPATCH_BATCH":       "50",
+
+		"RENDER_TIMEOUT": "90s",
+		"BROWSER_WORKER": "true",
+		"CHROME_PATH":    " /usr/bin/chromium ",
 	}))
 	if err != nil {
 		t.Fatalf("Load() error = %v", err)
@@ -81,6 +88,10 @@ func TestLoadOverrides(t *testing.T) {
 		DispatchInterval:   time.Second,
 		DispatchStaleAfter: 2 * time.Minute,
 		DispatchBatch:      50,
+
+		RenderTimeout: 90 * time.Second,
+		BrowserWorker: true,
+		ChromePath:    "/usr/bin/chromium",
 	}
 	if cfg != want {
 		t.Errorf("Load() = %+v, want %+v", cfg, want)
@@ -113,6 +124,8 @@ func TestLoadInvalid(t *testing.T) {
 		{"dispatch interval not a duration", map[string]string{"DISPATCH_INTERVAL": "2"}},
 		{"stale after too long", map[string]string{"DISPATCH_STALE_AFTER": "48h"}},
 		{"dispatch batch too large", map[string]string{"DISPATCH_BATCH": "5000"}},
+		{"render timeout too long", map[string]string{"RENDER_TIMEOUT": "1h"}},
+		{"browser worker not a boolean", map[string]string{"BROWSER_WORKER": "yes"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

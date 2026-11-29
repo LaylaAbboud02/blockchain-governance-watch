@@ -284,6 +284,10 @@ type Result struct {
 	ETag         string
 	LastModified string
 	Body         []byte
+	// InitialBody is set for browser sites only: the page as the site
+	// served it, before rendering. Body is then the rendered DOM, which the
+	// site adapter extracts from (D-63).
+	InitialBody []byte
 
 	Outcome Outcome
 	// Reason explains a Retryable, Permanent or NotModified outcome.

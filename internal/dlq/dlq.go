@@ -77,6 +77,7 @@ const (
 
 // Entry is one archived crawl task and its crawl URL row.
 type Entry struct {
+	Queue        string // queue.Name or queue.BrowserName
 	TaskID       string
 	CrawlURLID   int64 // 0 if the task is unreadable
 	Retried      int   // retries before the last run; attempts = Retried+1
@@ -105,51 +106,94 @@ type Page struct {
 // Pages is the number of pages for Total entries.
 func (p Page) Pages() int { return (p.Total + p.PageSize - 1) / p.PageSize }
 
-// List returns one page (1-based) of the crawl queue's archived tasks,
-// oldest archived first, with their crawl URL rows. A missing queue is an
-// empty DLQ. A task whose row is missing or whose payload cannot be read is
+// List returns one page (1-based) of the archived tasks of the crawl queues
+// (queue.Names: plain-HTTP tasks first, then browser tasks; each oldest
+// archived first), with their crawl URL rows. A missing queue has no
+// entries. A task whose row is missing or whose payload cannot be read is
 // still listed, with its status; a database or Redis failure is an error.
 func List(ctx context.Context, insp Inspector, st Store, page, pageSize int) (Page, error) {
 	if page < 1 || pageSize < 1 || pageSize > MaxPageSize {
 		return Page{}, fmt.Errorf("dlq: invalid page %d or page size %d (1-%d)", page, pageSize, MaxPageSize)
 	}
 	p := Page{Page: page, PageSize: pageSize}
-	// Asynq creates the queue with its first task. GetQueueInfo does not
+	// Asynq creates a queue with its first task. GetQueueInfo does not
 	// return asynq.ErrQueueNotFound for a missing queue, so look first.
 	names, err := insp.Queues()
 	if err != nil {
 		return Page{}, fmt.Errorf("dlq: listing queues: %w", err)
 	}
-	if !slices.Contains(names, queue.Name) {
-		return p, nil
+	type archived struct {
+		queue string
+		n     int
 	}
-	info, err := insp.GetQueueInfo(queue.Name)
-	if err != nil {
-		return Page{}, fmt.Errorf("dlq: reading queue %q: %w", queue.Name, err)
+	var queues []archived
+	for _, q := range queue.Names {
+		if !slices.Contains(names, q) {
+			continue
+		}
+		info, err := insp.GetQueueInfo(q)
+		if err != nil {
+			return Page{}, fmt.Errorf("dlq: reading queue %q: %w", q, err)
+		}
+		if info.Archived > 0 {
+			queues = append(queues, archived{q, info.Archived})
+			p.Total += info.Archived
+		}
 	}
-	p.Total = info.Archived
-	if p.Total == 0 {
-		return p, nil
-	}
-	tasks, err := insp.ListArchivedTasks(queue.Name, asynq.Page(page), asynq.PageSize(pageSize))
-	if errors.Is(err, asynq.ErrQueueNotFound) {
-		return p, nil
-	}
-	if err != nil {
-		return Page{}, fmt.Errorf("dlq: listing archived tasks: %w", err)
-	}
-	for _, t := range tasks {
-		e, err := entry(ctx, st, t)
+	// The page is the range [start, end) of the queues' tasks one after the other.
+	start, end, base := (page-1)*pageSize, page*pageSize, 0
+	for _, q := range queues {
+		lo, hi := max(start-base, 0), min(end-base, q.n)
+		base += q.n
+		if lo >= hi {
+			continue
+		}
+		tasks, err := archivedRange(insp, q.queue, lo, hi, pageSize)
 		if err != nil {
 			return Page{}, err
 		}
-		p.Entries = append(p.Entries, e)
+		for _, t := range tasks {
+			e, err := entry(ctx, st, t)
+			if err != nil {
+				return Page{}, err
+			}
+			p.Entries = append(p.Entries, e)
+		}
 	}
 	return p, nil
 }
 
+// listArchived reads one Asynq page of a queue's archived tasks (a variable
+// so tests can page without Asynq's opaque list options).
+var listArchived = func(insp Inspector, q string, page, pageSize int) ([]*asynq.TaskInfo, error) {
+	return insp.ListArchivedTasks(q, asynq.Page(page), asynq.PageSize(pageSize))
+}
+
+// archivedRange returns the archived tasks [lo, hi) of one queue, reading
+// the (at most two) Asynq pages of pageSize that hold them.
+func archivedRange(insp Inspector, q string, lo, hi, pageSize int) ([]*asynq.TaskInfo, error) {
+	first, last := lo/pageSize+1, (hi-1)/pageSize+1
+	var tasks []*asynq.TaskInfo
+	for pg := first; pg <= last; pg++ {
+		got, err := listArchived(insp, q, pg, pageSize)
+		if errors.Is(err, asynq.ErrQueueNotFound) {
+			return nil, nil
+		}
+		if err != nil {
+			return nil, fmt.Errorf("dlq: listing archived tasks of queue %q: %w", q, err)
+		}
+		tasks = append(tasks, got...)
+	}
+	from := lo - (first-1)*pageSize
+	to := min(hi-(first-1)*pageSize, len(tasks))
+	if from >= to {
+		return nil, nil
+	}
+	return tasks[from:to], nil
+}
+
 func entry(ctx context.Context, st Store, t *asynq.TaskInfo) (Entry, error) {
-	e := Entry{TaskID: t.ID, Retried: t.Retried, MaxRetry: t.MaxRetry, LastErr: t.LastErr, LastFailedAt: t.LastFailedAt}
+	e := Entry{Queue: t.Queue, TaskID: t.ID, Retried: t.Retried, MaxRetry: t.MaxRetry, LastErr: t.LastErr, LastFailedAt: t.LastFailedAt}
 	id, err := queue.ParseTask(asynq.NewTask(t.Type, t.Payload))
 	if err != nil {
 		e.Status, e.Note = UnreadableTask, "not a readable crawl task: "+err.Error()
@@ -195,23 +239,27 @@ func Write(w io.Writer, p Page) error {
 	var b strings.Builder
 	switch {
 	case p.Total == 0:
-		fmt.Fprintf(&b, "dead-letter queue is empty: no archived tasks in queue %q\n", queue.Name)
+		fmt.Fprintf(&b, "dead-letter queue is empty: no archived tasks in queues %s\n", queueList())
 	case len(p.Entries) == 0:
 		fmt.Fprintf(&b, "dead-letter queue: %d archived task(s); page %d is past the last page (last page %d, page size %d)\n",
 			p.Total, p.Page, p.Pages(), p.PageSize)
 	default:
 		first := (p.Page-1)*p.PageSize + 1
-		fmt.Fprintf(&b, "dead-letter queue: %d archived task(s) in queue %q; showing %d-%d (page %d of %d), oldest archived first\n",
-			p.Total, queue.Name, first, first+len(p.Entries)-1, p.Page, p.Pages())
+		fmt.Fprintf(&b, "dead-letter queue: %d archived task(s) in queues %s; showing %d-%d (page %d of %d), oldest archived first\n",
+			p.Total, queueList(), first, first+len(p.Entries)-1, p.Page, p.Pages())
 	}
 	discrepancies := 0
 	for _, e := range p.Entries {
 		b.WriteString("\n")
 		if e.CrawlURLID > 0 {
-			fmt.Fprintf(&b, "crawl URL %d  task %s\n", e.CrawlURLID, e.TaskID)
+			fmt.Fprintf(&b, "crawl URL %d  task %s", e.CrawlURLID, e.TaskID)
 		} else {
-			fmt.Fprintf(&b, "task %s\n", e.TaskID)
+			fmt.Fprintf(&b, "task %s", e.TaskID)
 		}
+		if e.Queue == queue.BrowserName {
+			fmt.Fprintf(&b, "  (queue %s)", e.Queue)
+		}
+		b.WriteString("\n")
 		if e.Row != nil {
 			fmt.Fprintf(&b, "  url          %s\n", e.Row.URL)
 			fmt.Fprintf(&b, "  crawl        %d (site %s)\n", e.Row.CrawlID, e.Row.Site)
@@ -243,3 +291,6 @@ func orNone(s string) string {
 	}
 	return s
 }
+
+// queueList is the crawl queues for people: "crawl, crawl-browser".
+func queueList() string { return strings.Join(queue.Names, ", ") }

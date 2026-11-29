@@ -12,12 +12,18 @@ import (
 	"time"
 
 	"github.com/hibiken/asynq"
+
+	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/sites"
 )
 
 // Names shared by the dispatcher and the workers.
 const (
-	// Name is the Asynq queue that holds crawl tasks.
+	// Name is the Asynq queue that holds the crawl tasks of plain-HTTP sites.
 	Name = "crawl"
+	// BrowserName is the Asynq queue that holds the crawl tasks of
+	// headless-browser sites. Only browser workers serve it, so plain-HTTP
+	// workers never receive a page they cannot render (O-4, D-63).
+	BrowserName = "crawl-browser"
 	// TypeCrawlURL is the task type for fetching and storing one crawl URL.
 	TypeCrawlURL = "crawl:url"
 )
@@ -26,9 +32,48 @@ const (
 // different one (see internal/testenv).
 const RedisDB = 0
 
+// Names are all crawl queues, for the dead-letter queue and admin retries.
+var Names = []string{Name, BrowserName}
+
+// NameFor returns the queue of a site's tasks: browser sites have their own.
+func NameFor(m sites.FetchMethod) string {
+	if m == sites.FetchBrowser {
+		return BrowserName
+	}
+	return Name
+}
+
 // TaskTimeoutMargin is added to the fetch timeout to bound one task run,
 // leaving time for extraction and the database transaction.
 const TaskTimeoutMargin = 30 * time.Second
+
+// TaskTimeouts bound one task run per queue.
+type TaskTimeouts struct {
+	HTTP    time.Duration // plain-HTTP sites: the page fetch and the margin
+	Browser time.Duration // browser sites: the page fetch, the render and the margin
+}
+
+// NewTaskTimeouts returns the task bounds for a fetch timeout and a render
+// timeout. A browser task fetches the page (fetchTimeout), then renders it
+// (renderTimeout, which includes the page's own requests and their
+// rate-limit waits), so its bound is the sum plus the margin.
+func NewTaskTimeouts(fetchTimeout, renderTimeout time.Duration) TaskTimeouts {
+	return TaskTimeouts{
+		HTTP:    fetchTimeout + TaskTimeoutMargin,
+		Browser: fetchTimeout + renderTimeout + TaskTimeoutMargin,
+	}
+}
+
+// For returns the bound of a run in the given queue.
+func (t TaskTimeouts) For(queueName string) time.Duration {
+	if queueName == BrowserName {
+		return t.Browser
+	}
+	return t.HTTP
+}
+
+// Valid reports whether both bounds are positive.
+func (t TaskTimeouts) Valid() bool { return t.HTTP > 0 && t.Browser > 0 }
 
 // Payload is the body of a crawl task: only the crawl URL's ID. Everything
 // else is read from PostgreSQL, the source of truth (D-5).
@@ -70,13 +115,13 @@ func ParseTask(t *asynq.Task) (int64, error) {
 }
 
 // EnqueueOptions returns the Asynq options for a crawl URL's task: its fixed
-// task ID, the crawl queue, the retry limit and the per-run timeout. Tasks
+// task ID, its queue (NameFor), the retry limit and the per-run timeout. Tasks
 // are not retained after completion, so a task ID only conflicts while the
 // task is still pending, scheduled, active, waiting to retry or archived.
-func EnqueueOptions(crawlURLID int64, maxRetry int, timeout time.Duration) []asynq.Option {
+func EnqueueOptions(crawlURLID int64, queueName string, maxRetry int, timeout time.Duration) []asynq.Option {
 	return []asynq.Option{
 		asynq.TaskID(TaskID(crawlURLID)),
-		asynq.Queue(Name),
+		asynq.Queue(queueName),
 		asynq.MaxRetry(maxRetry),
 		asynq.Timeout(timeout),
 	}

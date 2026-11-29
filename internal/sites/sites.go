@@ -87,6 +87,13 @@ type Site struct {
 	// page has been rendered. Required for FetchBrowser sites, which are
 	// read when it appears; unused for others.
 	RenderWait string
+	// RenderClick, for browser sites, is the CSS selector of an in-page
+	// button that reveals more of the content (for example "Read more"). If
+	// the rendered page has it, it is clicked once after RenderWait matched,
+	// and the DOM is read once RenderClickWait matches. Pages without it are
+	// read as they are. Both or neither are set.
+	RenderClick     string
+	RenderClickWait string
 	// FetchEnabled allows network requests to this site. It is false for every
 	// real site until live crawling is explicitly authorized (D-27, D-32,
 	// D-49). Tests enable it for local servers.
@@ -135,12 +142,15 @@ func (s Site) Validate() error {
 	}
 	switch s.Method {
 	case FetchHTTP:
-		if s.RenderWait != "" {
-			errs = append(errs, errors.New("render wait selector set for a plain-HTTP site"))
+		if s.RenderWait != "" || s.RenderClick != "" || s.RenderClickWait != "" {
+			errs = append(errs, errors.New("render selectors set for a plain-HTTP site"))
 		}
 	case FetchBrowser:
 		if strings.TrimSpace(s.RenderWait) == "" {
 			errs = append(errs, errors.New("browser site needs a render wait selector"))
+		}
+		if (strings.TrimSpace(s.RenderClick) == "") != (strings.TrimSpace(s.RenderClickWait) == "") {
+			errs = append(errs, errors.New("render click and render click wait selectors go together"))
 		}
 	default:
 		errs = append(errs, fmt.Errorf("unsupported fetch method %q", s.Method))

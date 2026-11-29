@@ -50,6 +50,17 @@ type Config struct {
 	DispatchStaleAfter time.Duration
 	// DispatchBatch is the most rows the dispatcher claims or reconciles per round (DISPATCH_BATCH).
 	DispatchBatch int
+
+	// RenderTimeout bounds one headless-browser render, after the page
+	// itself was fetched (RENDER_TIMEOUT). The dispatcher adds it to the
+	// task bound of browser sites.
+	RenderTimeout time.Duration
+	// BrowserWorker makes a worker serve the browser queue with a headless
+	// Chrome instead of the plain-HTTP queue (BROWSER_WORKER=true).
+	BrowserWorker bool
+	// ChromePath is the Chrome or Chromium binary of a browser worker
+	// (CHROME_PATH); empty means the usual install locations.
+	ChromePath string
 }
 
 // Defaults for optional settings.
@@ -67,6 +78,7 @@ const (
 	DefaultDispatchInterval   = 2 * time.Second
 	DefaultDispatchStaleAfter = 5 * time.Minute
 	DefaultDispatchBatch      = 100
+	DefaultRenderTimeout      = 60 * time.Second
 
 	// MaxFetchTimeout and MaxCrawlerContactLength reject values that are
 	// almost certainly mistakes.
@@ -93,6 +105,8 @@ func Load(getenv func(string) string) (Config, error) {
 		DispatchInterval:   DefaultDispatchInterval,
 		DispatchStaleAfter: DefaultDispatchStaleAfter,
 		DispatchBatch:      DefaultDispatchBatch,
+		RenderTimeout:      DefaultRenderTimeout,
+		ChromePath:         strings.TrimSpace(getenv("CHROME_PATH")),
 	}
 
 	level := valueOr(getenv("LOG_LEVEL"), DefaultLogLevel)
@@ -113,6 +127,7 @@ func Load(getenv func(string) string) (Config, error) {
 		{"RETRY_BASE_DELAY", &cfg.RetryBaseDelay, time.Hour},
 		{"DISPATCH_INTERVAL", &cfg.DispatchInterval, time.Hour},
 		{"DISPATCH_STALE_AFTER", &cfg.DispatchStaleAfter, 24 * time.Hour},
+		{"RENDER_TIMEOUT", &cfg.RenderTimeout, MaxFetchTimeout},
 	}
 	for _, d := range durations {
 		if err := parseDuration(getenv(d.name), d.dst, d.max); err != nil {
@@ -141,6 +156,14 @@ func Load(getenv func(string) string) (Config, error) {
 		if err := parseInt(getenv(n.name), n.dst, n.min, n.max); err != nil {
 			return Config{}, fmt.Errorf("%s: %w", n.name, err)
 		}
+	}
+
+	switch v := getenv("BROWSER_WORKER"); v {
+	case "", "false":
+	case "true":
+		cfg.BrowserWorker = true
+	default:
+		return Config{}, fmt.Errorf("BROWSER_WORKER: %q must be true or false", v)
 	}
 
 	if err := validateContact(cfg.CrawlerContact); err != nil {

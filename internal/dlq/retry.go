@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"time"
 
 	"github.com/hibiken/asynq"
 
@@ -35,13 +34,13 @@ type RetryStore interface {
 	RequeueFailed(ctx context.Context, id int64) (store.Requeued, error)
 }
 
-// RetryOptions configure an admin retry. MaxRetry and TaskTimeout are the
-// dispatcher's (CRAWL_MAX_RETRY, FETCH_TIMEOUT + queue.TaskTimeoutMargin),
-// so the new task is like any other.
+// RetryOptions configure an admin retry. MaxRetry and TaskTimeouts are the
+// dispatcher's (CRAWL_MAX_RETRY, queue.NewTaskTimeouts), so the new task is
+// like any other, in the queue of its site's fetch method.
 type RetryOptions struct {
-	Registry    *sites.Registry
-	MaxRetry    int
-	TaskTimeout time.Duration
+	Registry     *sites.Registry
+	MaxRetry     int
+	TaskTimeouts queue.TaskTimeouts
 }
 
 // Retried describes a crawl URL an admin retry put back into the queue.
@@ -73,7 +72,7 @@ func Retry(ctx context.Context, insp RetryInspector, enq Enqueuer, st RetryStore
 	if id <= 0 {
 		return Retried{}, fmt.Errorf("%w: invalid crawl URL ID %d", ErrNotEligible, id)
 	}
-	if opts.Registry == nil || opts.MaxRetry < 0 || opts.TaskTimeout <= 0 {
+	if opts.Registry == nil || opts.MaxRetry < 0 || !opts.TaskTimeouts.Valid() {
 		return Retried{}, fmt.Errorf("dlq: invalid retry options %+v", opts)
 	}
 	taskID := queue.TaskID(id)
@@ -81,12 +80,22 @@ func Retry(ctx context.Context, insp RetryInspector, enq Enqueuer, st RetryStore
 		return Retried{}, fmt.Errorf("%w: crawl URL %d: %s", ErrNotEligible, id, fmt.Sprintf(format, args...))
 	}
 
-	info, err := insp.GetTaskInfo(queue.Name, taskID)
-	if errors.Is(err, asynq.ErrTaskNotFound) || errors.Is(err, asynq.ErrQueueNotFound) {
-		return refuse("no task %s in the dead-letter queue", taskID)
+	// The task is in the queue of its site's method: look in each.
+	var info *asynq.TaskInfo
+	archivedIn := ""
+	for _, q := range queue.Names {
+		i, err := insp.GetTaskInfo(q, taskID)
+		if errors.Is(err, asynq.ErrTaskNotFound) || errors.Is(err, asynq.ErrQueueNotFound) {
+			continue
+		}
+		if err != nil {
+			return Retried{}, fmt.Errorf("dlq: looking up task %s: %w", taskID, err)
+		}
+		info, archivedIn = i, q
+		break
 	}
-	if err != nil {
-		return Retried{}, fmt.Errorf("dlq: looking up task %s: %w", taskID, err)
+	if info == nil {
+		return refuse("no task %s in the dead-letter queue", taskID)
 	}
 	if info.State != asynq.TaskStateArchived {
 		return refuse("task %s is %s, not archived", taskID, info.State)
@@ -136,14 +145,15 @@ func Retry(ctx context.Context, insp RetryInspector, enq Enqueuer, st RetryStore
 		PreviousError: req.PreviousError, ArchivedError: info.LastErr, Attempts: info.Retried + 1}
 
 	// (2) Remove the archived task, which holds the task ID.
-	if err := insp.DeleteTask(queue.Name, taskID); err != nil && !errors.Is(err, asynq.ErrTaskNotFound) {
+	if err := insp.DeleteTask(archivedIn, taskID); err != nil && !errors.Is(err, asynq.ErrTaskNotFound) {
 		return r, fmt.Errorf("dlq: crawl URL %d is queued but its archived task could not be deleted (%w); "+
 			"the dispatcher marks it failed again after DISPATCH_STALE_AFTER, then it can be retried", id, err)
 	}
 	// (3) A fresh task, as the dispatcher would create it.
 	task, err := queue.NewTask(id)
 	if err == nil {
-		_, err = enq.EnqueueContext(ctx, task, queue.EnqueueOptions(id, opts.MaxRetry, opts.TaskTimeout)...)
+		q := queue.NameFor(site.Method)
+		_, err = enq.EnqueueContext(ctx, task, queue.EnqueueOptions(id, q, opts.MaxRetry, opts.TaskTimeouts.For(q))...)
 	}
 	if err != nil {
 		return r, fmt.Errorf("dlq: crawl URL %d is queued but its task could not be enqueued (%w); "+

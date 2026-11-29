@@ -18,6 +18,7 @@ import (
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/dispatcher"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/queue"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/server"
+	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/sites/production"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/store"
 )
 
@@ -47,12 +48,19 @@ func run() error {
 	}
 	defer pool.Close()
 
+	// The registry gives each crawl URL's site its fetch method, which
+	// selects the task's queue (browser sites have their own, D-63).
+	registry, err := production.Registry()
+	if err != nil {
+		return fmt.Errorf("building site registry: %w", err)
+	}
 	d, err := dispatcher.New(store.New(pool), asynq.RedisClientOpt{Addr: cfg.RedisAddr, DB: queue.RedisDB}, dispatcher.Options{
-		Interval:    cfg.DispatchInterval,
-		StaleAfter:  cfg.DispatchStaleAfter,
-		Batch:       cfg.DispatchBatch,
-		MaxRetry:    cfg.CrawlMaxRetry,
-		TaskTimeout: cfg.FetchTimeout + queue.TaskTimeoutMargin,
+		Interval:     cfg.DispatchInterval,
+		StaleAfter:   cfg.DispatchStaleAfter,
+		Batch:        cfg.DispatchBatch,
+		MaxRetry:     cfg.CrawlMaxRetry,
+		TaskTimeouts: queue.NewTaskTimeouts(cfg.FetchTimeout, cfg.RenderTimeout),
+		Registry:     registry,
 	}, logger)
 	if err != nil {
 		return err

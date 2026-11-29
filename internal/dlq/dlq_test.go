@@ -92,7 +92,7 @@ func TestEmptyDLQ(t *testing.T) {
 			if err := Write(&b, p); err != nil {
 				t.Fatal(err)
 			}
-			if got := b.String(); got != "dead-letter queue is empty: no archived tasks in queue \"crawl\"\n" {
+			if got := b.String(); got != "dead-letter queue is empty: no archived tasks in queues crawl, crawl-browser\n" {
 				t.Errorf("output = %q", got)
 			}
 		})
@@ -147,7 +147,7 @@ func TestStatusesAgainstPostgreSQL(t *testing.T) {
 	}
 	out := b.String()
 	for _, s := range []string{
-		`dead-letter queue: 6 archived task(s) in queue "crawl"; showing 1-6 (page 1 of 1), oldest archived first`,
+		`dead-letter queue: 6 archived task(s) in queues crawl, crawl-browser; showing 1-6 (page 1 of 1), oldest archived first`,
 		"crawl URL 1  task crawl-url-1",
 		"  url          http://fixture-server:8080/1/",
 		"  crawl        7 (site bips-fixtures)",
@@ -226,5 +226,79 @@ func TestFailuresAreErrors(t *testing.T) {
 		if _, err := List(context.Background(), c.insp, c.st, 1, 10); !errors.Is(err, boom) {
 			t.Errorf("%s: err = %v, want boom", name, err)
 		}
+	}
+}
+
+// pagedInspector holds archived tasks per queue and pages them like Asynq.
+type pagedInspector map[string][]*asynq.TaskInfo
+
+func (f pagedInspector) Queues() ([]string, error) {
+	var names []string
+	for q := range f {
+		names = append(names, q)
+	}
+	return names, nil
+}
+
+func (f pagedInspector) GetQueueInfo(q string) (*asynq.QueueInfo, error) {
+	return &asynq.QueueInfo{Queue: q, Archived: len(f[q])}, nil
+}
+
+func (f pagedInspector) ListArchivedTasks(string, ...asynq.ListOption) ([]*asynq.TaskInfo, error) {
+	panic("paged through listPage")
+}
+
+func (f pagedInspector) listPage(q string, page, size int) ([]*asynq.TaskInfo, error) {
+	all := f[q]
+	from, to := min((page-1)*size, len(all)), min(page*size, len(all))
+	return all[from:to], nil
+}
+
+// TestListCoversTheBrowserQueue: archived tasks of browser sites are listed
+// after those of plain-HTTP sites, and pages run across both queues.
+func TestListCoversTheBrowserQueue(t *testing.T) {
+	insp := pagedInspector{}
+	orig := listArchived
+	listArchived = func(_ Inspector, q string, page, size int) ([]*asynq.TaskInfo, error) {
+		return insp.listPage(q, page, size)
+	}
+	t.Cleanup(func() { listArchived = orig })
+	rows := map[int64]store.CrawlURL{}
+	for id := int64(1); id <= 7; id++ {
+		q := queue.Name
+		if id > 3 {
+			q = queue.BrowserName
+		}
+		task := archivedTask(id, 0, 3, "boom")
+		task.Queue = q
+		insp[q] = append(insp[q], task)
+		rows[id] = row(id, store.StateFailed, "boom")
+	}
+	var got []int64
+	for page := 1; page <= 3; page++ {
+		p, err := List(context.Background(), insp, fakeStore{rows: rows}, page, 3)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if p.Total != 7 || p.Pages() != 3 {
+			t.Fatalf("page %d: total %d, pages %d", page, p.Total, p.Pages())
+		}
+		for _, e := range p.Entries {
+			got = append(got, e.CrawlURLID)
+			if want := map[bool]string{true: queue.BrowserName, false: queue.Name}[e.CrawlURLID > 3]; e.Queue != want {
+				t.Errorf("crawl URL %d listed in queue %q, want %q", e.CrawlURLID, e.Queue, want)
+			}
+		}
+	}
+	if fmt.Sprint(got) != "[1 2 3 4 5 6 7]" {
+		t.Errorf("listed %v, want every task once, HTTP queue first", got)
+	}
+	var b strings.Builder
+	p, _ := List(context.Background(), insp, fakeStore{rows: rows}, 2, 3)
+	if err := Write(&b, p); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(b.String(), "task crawl-url-5  (queue crawl-browser)") {
+		t.Errorf("browser entries not marked:\n%s", b.String())
 	}
 }

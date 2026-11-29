@@ -260,6 +260,11 @@ type options struct {
 	// long, after its rate-limit slot: a stand-in for a cold or stalled
 	// PostgreSQL/Redis call between the slot and the request (R-10).
 	slowFirstAuthorize time.Duration
+	// archive also registers Site B's practice copy (archiveSiteName) on a
+	// local synthetic budget-proposal archive with this many proposals, and
+	// starts browserWorkers browser workers (default 1) on the browser queue.
+	archive        int
+	browserWorkers int
 }
 
 // withDefaults fills in the options a test did not set.
@@ -301,6 +306,7 @@ type pipeline struct {
 	paged     *fixtureServer // the paginated test site, when options.paged
 	practice  *fixtureServer // Site A's practice copy, when options.practice
 	forum     *forumServer   // Site C's practice copy, when options.forum > 0
+	archive   *archiveServer // Site B's practice copy, when options.archive > 0
 	registry  *sites.Registry
 	rdb       *redis.Client
 	stops     *sitestop.Stops // nil with options.noStop
@@ -310,6 +316,8 @@ type pipeline struct {
 
 	processed []*atomic.Int64 // tasks run per worker server
 	servers   []*asynq.Server
+	// browserProcessed counts the tasks run by browser workers.
+	browserProcessed []*atomic.Int64
 }
 
 func newPipeline(t *testing.T, opts options) *pipeline {
@@ -341,6 +349,10 @@ func newPipeline(t *testing.T, opts options) *pipeline {
 		p.forum = newForumServer(t, bitcointalk.SyntheticForum{Topics: opts.forum, PerPage: 40})
 		list = append(list, forumSite(t, p.forum.URL))
 	}
+	if opts.archive > 0 {
+		p.archive = newArchiveServer(t, opts.archive)
+		list = append(list, archiveSite(t, p.archive.URL))
+	}
 	if p.registry, err = sites.NewRegistry(list...); err != nil {
 		t.Fatal(err)
 	}
@@ -352,7 +364,8 @@ func newPipeline(t *testing.T, opts options) *pipeline {
 
 	if p.disp, err = dispatcher.New(p.store, p.redis, dispatcher.Options{
 		Interval: 50 * time.Millisecond, StaleAfter: opts.staleAfter, Batch: 100,
-		MaxRetry: opts.maxRetry, TaskTimeout: 30 * time.Second,
+		MaxRetry: opts.maxRetry, TaskTimeouts: queue.NewTaskTimeouts(30*time.Second, 30*time.Second),
+		Registry: p.registry,
 	}, logger); err != nil {
 		t.Fatal(err)
 	}
@@ -360,6 +373,12 @@ func newPipeline(t *testing.T, opts options) *pipeline {
 
 	for range opts.workers {
 		p.startWorker(p.handler)
+	}
+	if opts.archive > 0 {
+		bh := newBrowserHandler(t, p.store, rdb, p.registry, opts, logger)
+		for range max(opts.browserWorkers, 1) {
+			p.startWorkerOn(bh, queue.BrowserName)
+		}
 	}
 	if opts.dispatch {
 		ctx, cancel := context.WithCancel(context.Background())
@@ -401,6 +420,14 @@ func testLogger() *slog.Logger {
 func newHandler(t testing.TB, st *store.Store, rdb *redis.Client, registry *sites.Registry, opts options,
 	logger *slog.Logger) (*worker.Handler, *sitestop.Stops) {
 	t.Helper()
+	fetcher, stops := newPageFetcher(t, st, rdb, opts, logger)
+	return worker.NewHandler(st, registry, fetcher, logger), stops
+}
+
+// newPageFetcher is the worker's policy-checked HTTP fetcher (see newHandler).
+func newPageFetcher(t testing.TB, st *store.Store, rdb *redis.Client, opts options,
+	logger *slog.Logger) (*fetch.Fetcher, *sitestop.Stops) {
+	t.Helper()
 	fopts := fetch.Options{Timeout: opts.fetchTimeout, MaxBytes: 5 << 20, Contact: "e2e@example.org",
 		Limiter: ratelimit.New(rdb, 10*time.Second)}
 	var stops *sitestop.Stops
@@ -424,7 +451,7 @@ func newHandler(t testing.TB, st *store.Store, rdb *redis.Client, registry *site
 	if err != nil {
 		t.Fatal(err)
 	}
-	return worker.NewHandler(st, registry, fetcher, logger), stops
+	return fetcher, stops
 }
 
 // serverOptions is the production worker server configuration, except for
@@ -443,14 +470,27 @@ func serverOptions(opts options) worker.ServerOptions {
 // for millisecond retry delays and polling.
 func (p *pipeline) startWorker(h asynq.Handler) *asynq.Server {
 	p.t.Helper()
+	return p.startWorkerOn(h, queue.Name)
+}
+
+// startWorkerOn starts a worker server on the given crawl queue: a
+// plain-HTTP worker (queue.Name) or a browser worker (queue.BrowserName).
+func (p *pipeline) startWorkerOn(h asynq.Handler, queueName string) *asynq.Server {
+	p.t.Helper()
 	counter := &atomic.Int64{}
-	p.processed = append(p.processed, counter)
+	if queueName == queue.BrowserName {
+		p.browserProcessed = append(p.browserProcessed, counter)
+	} else {
+		p.processed = append(p.processed, counter)
+	}
 	counting := asynq.HandlerFunc(func(ctx context.Context, t *asynq.Task) error {
 		counter.Add(1)
 		return h.ProcessTask(ctx, t)
 	})
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	srv, _ := worker.NewServer(p.redis, p.handler, serverOptions(p.opts), logger)
+	so := serverOptions(p.opts)
+	so.Queue = queueName
+	srv, _ := worker.NewServer(p.redis, p.handler, so, logger)
 	mux := asynq.NewServeMux()
 	mux.Handle(queue.TypeCrawlURL, counting)
 	if err := srv.Start(mux); err != nil {

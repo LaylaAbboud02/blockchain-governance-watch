@@ -254,6 +254,10 @@ func TestRendersContentAbsentFromInitialHTML(t *testing.T) {
 	if !strings.Contains(body, `<article id="content"><h1>Synthetic treasury withdrawal</h1><p>`+rendered+`</p></article>`) {
 		t.Fatalf("rendered body lacks the JavaScript content:\n%s", body)
 	}
+	// The page as served is kept too, as evidence that the content was not in it.
+	if string(res.InitialBody) != string(initial) {
+		t.Errorf("initial body = %q, want the page as served", res.InitialBody)
+	}
 
 	// The page, its script and its data request, once each and nothing else:
 	// the stylesheet is blocked without a request.
@@ -526,5 +530,90 @@ func TestTabsAreClosedAndCloseStopsTheBrowser(t *testing.T) {
 	_, err = f.FetchWith(context.Background(), site, srv.URL+"/action/1", pagefetch.FetchOptions{})
 	if !errors.Is(err, ErrClosed) {
 		t.Fatalf("fetch after Close: %v, want ErrClosed", err)
+	}
+}
+
+// challengeObserver stands in for sitestop.Stops: it stops the site when a
+// rendered page holds the marker, and records every page it checked.
+type challengeObserver struct {
+	mu      sync.Mutex
+	checked []string
+	err     error // returned for every page, when set
+}
+
+var errStoppedForTest = fmt.Errorf("bot challenge in the rendered page: %w", pagefetch.ErrSiteStopped)
+
+func (o *challengeObserver) ObserveRendered(_ context.Context, _ sites.Site, pageURL string, html []byte) error {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.checked = append(o.checked, pageURL)
+	if o.err != nil {
+		return o.err
+	}
+	if strings.Contains(string(html), `class="cf-turnstile"`) {
+		return errStoppedForTest
+	}
+	return nil
+}
+
+// TestRenderedChallengeStopsTheSite (M5-B gate 1): a challenge that
+// JavaScript puts into the page, absent from the HTML as served, is found in
+// the rendered DOM; the fetch fails as a site stop, so the worker parks the
+// URL, and the page is not used.
+func TestRenderedChallengeStopsTheSite(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/page", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		_, _ = w.Write([]byte(`<!DOCTYPE html><html><head><script src="/challenge.js" defer></script></head><body></body></html>`))
+	})
+	mux.HandleFunc("/challenge.js", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/javascript")
+		_, _ = w.Write([]byte(`const c = document.createElement("div"); c.className = "cf-turnstile";
+const d = document.createElement("div"); d.id = "content"; document.body.append(c, d);`))
+	})
+	srv := newServer(t, mux)
+	obs := &challengeObserver{}
+	f := newFetcher(t, &policies{}, Options{Rendered: obs})
+	res, err := f.FetchWith(context.Background(), browserSite(t, srv.URL), srv.URL+"/page", pagefetch.FetchOptions{})
+	if fe := fetchErr(t, err); fe.Kind != pagefetch.KindStopped || !errors.Is(err, pagefetch.ErrSiteStopped) || res != nil {
+		t.Fatalf("result %v, error %v; want a site stop and no page", res, err)
+	}
+	if len(obs.checked) != 1 || obs.checked[0] != srv.URL+"/page" {
+		t.Errorf("checked %v, want the page once", obs.checked)
+	}
+}
+
+// TestRenderedPageIsNotUsedWhenTheCheckFails: the page is not used when the
+// rendered page cannot be checked (fail closed).
+func TestRenderedPageIsNotUsedWhenTheCheckFails(t *testing.T) {
+	srv := newServer(t, fixtureMux(t))
+	f := newFetcher(t, &policies{}, Options{Rendered: &challengeObserver{err: errors.New("PostgreSQL down")}})
+	res, err := f.FetchWith(context.Background(), browserSite(t, srv.URL), srv.URL+"/action/1", pagefetch.FetchOptions{})
+	if fe := fetchErr(t, err); fe.Kind != pagefetch.KindPolicy || !fe.Retryable || res != nil {
+		t.Fatalf("result %v, error %v; want a retryable policy error and no page", res, err)
+	}
+}
+
+// TestRealSitesNeedTheSwitchAndTheCheck: a real site is refused, before any
+// network access, unless the Fetcher allows real sites and checks rendered
+// pages; the worker allows none yet (D-60).
+func TestRealSitesNeedTheSwitchAndTheCheck(t *testing.T) {
+	real := sites.Site{Name: "real", Scheme: "https", Host: "governance.example", Method: sites.FetchBrowser,
+		FetchEnabled: true, RenderWait: "#content", RateInterval: time.Second,
+		Extract: func(string, []byte) (document.Document, error) { return document.Document{}, nil }}
+	for name, opts := range map[string]Options{
+		"switch without the check": {AllowRealSites: true},
+		"check without the switch": {Rendered: &challengeObserver{}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFetcher(t, &policies{}, opts)
+			_, err := f.FetchWith(context.Background(), real, "https://governance.example/actions/1", pagefetch.FetchOptions{})
+			if !errors.Is(err, ErrRealSite) {
+				t.Fatalf("error = %v, want the real-site refusal", err)
+			}
+			if f.process() != nil {
+				t.Fatal("browser was started for a refused site")
+			}
+		})
 	}
 }

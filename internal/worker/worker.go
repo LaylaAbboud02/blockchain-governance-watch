@@ -276,6 +276,7 @@ func toFetch(r *fetch.Result) store.Fetch {
 		ETag:         r.ETag,
 		LastModified: r.LastModified,
 		Body:         r.Body,
+		InitialBody:  r.InitialBody,
 	}
 }
 

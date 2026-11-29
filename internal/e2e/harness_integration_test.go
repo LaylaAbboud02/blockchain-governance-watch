@@ -249,6 +249,9 @@ type options struct {
 	// retryBase and retryMax are the workers' retry policy (default 20ms
 	// doubling to at most 200ms).
 	retryBase, retryMax time.Duration
+	// local marks the test site Local, like the demo fixture site: the only
+	// kind of site an admin retry accepts (D-58).
+	local bool
 }
 
 // withDefaults fills in the options a test did not set.
@@ -313,7 +316,9 @@ func newPipeline(t *testing.T, opts options) *pipeline {
 	p.fixtures = newFixtureServer(t)
 
 	// The real bips.dev definition (fetching disabled) is registered too.
-	list := []sites.Site{bips.Site(), localSite(t, p.fixtures.URL, opts.rate)}
+	test := localSite(t, p.fixtures.URL, opts.rate)
+	test.Local = opts.local
+	list := []sites.Site{bips.Site(), test}
 	var err error
 	if opts.paged {
 		p.paged = newFixtureServer(t)

@@ -116,8 +116,24 @@ func TestUnavailableRobotsExhaustsRetries(t *testing.T) {
 // TestRateLimitIsSharedByAllWorkers: four worker servers together send at
 // most one request per interval to the host, robots.txt included (POL-2).
 func TestRateLimitIsSharedByAllWorkers(t *testing.T) {
+	checkSharedRateLimit(t, 0)
+}
+
+// TestRateLimitHoldsWhenARequestIsDelayedAfterItsSlot is the deterministic
+// form of R-10: the first request (robots.txt) is held up for 60 ms between
+// its rate-limit slot and its send (a slow site-stop authorization, like a
+// cold or stalled PostgreSQL or Redis call). The next request must still
+// not follow it closer than the interval; it is sent later instead.
+func TestRateLimitHoldsWhenARequestIsDelayedAfterItsSlot(t *testing.T) {
+	checkSharedRateLimit(t, 60*time.Millisecond)
+}
+
+// checkSharedRateLimit crawls 8 pages with four worker servers and checks the
+// request spacing measured at the server. slowFirst delays the first request
+// after its slot.
+func checkSharedRateLimit(t *testing.T, slowFirst time.Duration) {
 	const interval = 150 * time.Millisecond
-	p := newPipeline(t, options{workers: 4, concurrency: 2, dispatch: true, rate: interval})
+	p := newPipeline(t, options{workers: 4, concurrency: 2, dispatch: true, rate: interval, slowFirstAuthorize: slowFirst})
 	const pages = 8
 	var paths []string
 	for n := 1; n <= pages; n++ {

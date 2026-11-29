@@ -140,6 +140,7 @@ type policies struct {
 	mu         sync.Mutex
 	allowed    []string
 	waits      int
+	claims     int
 	authorized int
 	observed   []string
 	disallow   func(url string) bool
@@ -163,11 +164,18 @@ func (p *policies) Wait(context.Context, string, time.Duration) error {
 	return nil
 }
 
-func (p *policies) Authorize(context.Context, sites.Site) (pagefetch.Ticket, error) {
+func (p *policies) Claim(context.Context, string, time.Duration, func(context.Context) error) (int64, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.claims++
+	return int64(p.claims), nil
+}
+
+func (p *policies) Authorize(context.Context, sites.Site) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.authorized++
-	return pagefetch.Ticket{Seq: int64(p.authorized)}, nil
+	return nil
 }
 
 func (p *policies) Observe(_ context.Context, _ sites.Site, _ pagefetch.Ticket, r pagefetch.Response) error {
@@ -266,8 +274,9 @@ func TestRendersContentAbsentFromInitialHTML(t *testing.T) {
 	if got := p.checkedURLs(); !slices.Equal(got, full) {
 		t.Errorf("robots.txt checks = %v, want %v", got, full)
 	}
-	if p.waits != 3 || p.authorized != 3 || len(p.observed) != 3 {
-		t.Errorf("rate-limit waits %d, authorizations %d, observed %d; want 3 each", p.waits, p.authorized, len(p.observed))
+	if p.waits != 3 || p.claims != 3 || p.authorized != 3 || len(p.observed) != 3 {
+		t.Errorf("rate-limit waits %d, claims %d, authorizations %d, observed %d; want 3 each",
+			p.waits, p.claims, p.authorized, len(p.observed))
 	}
 }
 

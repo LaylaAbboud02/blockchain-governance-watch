@@ -9,17 +9,20 @@
 // responses stop it too. Only a person resumes a site (Resume).
 //
 // Consecutive throttling is judged in the order requests were sent, not the
-// order responses arrive: every authorized request gets the site's next
-// sequence number (Redis), and Redis keeps the numbers of recent throttled
-// and successful requests. The site stops as soon as two throttled requests
+// order responses arrive: every request gets a release number from the
+// shared rate limiter, assigned atomically with its release, so numbers
+// follow the actual send order (fetch.Ticket, R-10 review), and Redis keeps
+// the numbers of recent throttled and successful requests. The site stops as soon as two throttled requests
 // are known with no success sent between them. A success that is still on
 // its way cannot delay a stop; at worst it would have shown that the two
 // were not consecutive, so out-of-order responses can make a stop come
 // sooner, never later.
 //
-// The race that remains: a request authorized just before another worker
-// records a stop is still sent. After the stop is committed, no new request
-// passes Authorize.
+// The race that remains: a request checked just before another worker
+// records a stop is still sent. The last check comes right before the
+// release (it is repeated after every wait for the release), so the window
+// is one check plus the release, not the wait. After the stop is committed,
+// no new request passes Authorize.
 package sitestop
 
 import (
@@ -50,9 +53,11 @@ const counterTTL = time.Hour
 // are kept per site.
 const keepOutcomes = 1000
 
-// Keys returns the Redis keys of a site's throttling state: the request
-// sequence number, and sorted sets of the sequence numbers of recent
-// throttled and successful requests. Resume deletes them (D-53).
+// Keys returns the Redis keys of a site's throttling state: the former
+// request sequence number (no longer written: release numbers come from the
+// rate limiter; still deleted on resume), and sorted sets of the release
+// numbers of recent throttled and successful requests. Resume deletes them
+// (D-53).
 func Keys(site string) (seq, throttled, ok string) {
 	return "bgw:site-seq:" + site, "bgw:site-throttled:" + site, "bgw:site-ok:" + site
 }
@@ -90,12 +95,6 @@ func (e *StoppedError) Error() string {
 
 func (e *StoppedError) Unwrap() error { return fetch.ErrSiteStopped }
 
-// nextSeq numbers a request: KEYS[1] sequence key, ARGV[1] TTL in ms.
-var nextSeq = redis.NewScript(`
-local seq = redis.call('INCR', KEYS[1])
-redis.call('PEXPIRE', KEYS[1], ARGV[1])
-return seq`)
-
 // observeThrottle records a throttled request and returns the sequence
 // number of another throttled request with no known success sent between
 // the two (0 if there is none): KEYS[1] throttled set, KEYS[2] success set,
@@ -129,26 +128,22 @@ redis.call('ZREMRANGEBYRANK', KEYS[1], 0, -(tonumber(ARGV[3]) + 1))
 redis.call('PEXPIRE', KEYS[1], ARGV[2])
 return 0`)
 
-// Authorize implements fetch.Stopper. It is called immediately before each
-// request: a stopped site, or a check that cannot be made, sends nothing.
-func (s *Stops) Authorize(ctx context.Context, site sites.Site) (fetch.Ticket, error) {
+// Authorize implements fetch.Stopper. It is called before each request is
+// released, and again after every wait for the release: a stopped site, or
+// a check that cannot be made, sends nothing. It has no side effects.
+func (s *Stops) Authorize(ctx context.Context, site sites.Site) error {
 	stop, ok, err := s.store.ActiveSiteStop(ctx, site.Name)
 	if err != nil {
-		return fetch.Ticket{}, err
+		return err
 	}
 	if ok {
-		return fetch.Ticket{}, &StoppedError{Stop: stop}
+		return &StoppedError{Stop: stop}
 	}
-	seqKey, _, _ := Keys(site.Name)
-	seq, err := nextSeq.Run(ctx, s.rdb, []string{seqKey}, counterTTL.Milliseconds()).Int64()
-	if err != nil {
-		return fetch.Ticket{}, fmt.Errorf("sitestop: numbering a request to %q: %w", site.Name, err)
-	}
-	return fetch.Ticket{Seq: seq}, nil
+	return nil
 }
 
 // Observe implements fetch.Stopper: it applies the stop rules to the
-// response of the request t authorized.
+// response of the request t released.
 func (s *Stops) Observe(ctx context.Context, site sites.Site, t fetch.Ticket, r fetch.Response) error {
 	v := Classify(r)
 	_, throttled, ok := Keys(site.Name)

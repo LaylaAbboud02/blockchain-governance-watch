@@ -256,6 +256,10 @@ type options struct {
 	// local marks the test site Local, like the demo fixture site: the only
 	// kind of site an admin retry accepts (D-58).
 	local bool
+	// slowFirstAuthorize delays the first site-stop authorization by this
+	// long, after its rate-limit slot: a stand-in for a cold or stalled
+	// PostgreSQL/Redis call between the slot and the request (R-10).
+	slowFirstAuthorize time.Duration
 }
 
 // withDefaults fills in the options a test did not set.
@@ -407,6 +411,9 @@ func newHandler(t testing.TB, st *store.Store, rdb *redis.Client, registry *site
 		stops = sitestop.New(st, rdb, logger)
 		fopts.Stopper = stops
 	}
+	if opts.slowFirstAuthorize > 0 {
+		fopts.Stopper = &slowFirstAuthorize{Stopper: fopts.Stopper, delay: opts.slowFirstAuthorize}
+	}
 	robotsFetcher, err := fetch.New(fopts)
 	if err != nil {
 		t.Fatal(err)
@@ -454,12 +461,23 @@ func (p *pipeline) startWorker(h asynq.Handler) *asynq.Server {
 	return srv
 }
 
+// slowFirstAuthorize delays the first Authorize call (options.slowFirstAuthorize).
+type slowFirstAuthorize struct {
+	fetch.Stopper
+	delay time.Duration
+	once  sync.Once
+}
+
+func (s *slowFirstAuthorize) Authorize(ctx context.Context, site sites.Site) error {
+	s.once.Do(func() { time.Sleep(s.delay) })
+	return s.Stopper.Authorize(ctx, site)
+}
+
 // neverStop is a fetch.Stopper that never stops a site (options.noStop).
 type neverStop struct{}
 
-func (neverStop) Authorize(context.Context, sites.Site) (fetch.Ticket, error) {
-	return fetch.Ticket{}, nil
-}
+func (neverStop) Authorize(context.Context, sites.Site) error { return nil }
+
 func (neverStop) Observe(context.Context, sites.Site, fetch.Ticket, fetch.Response) error {
 	return nil
 }

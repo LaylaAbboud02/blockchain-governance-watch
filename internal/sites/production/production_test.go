@@ -13,6 +13,8 @@ import (
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/robots"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/sites"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/sites/bips"
+	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/sites/bitcointalk"
+	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/submit"
 )
 
 func TestRegistry(t *testing.T) {
@@ -41,11 +43,12 @@ func TestRegistry(t *testing.T) {
 	}
 }
 
-// TestOnlyApprovedSitesCanBeFetched guards D-27, D-38, D-49 and D-54.
+// TestOnlyApprovedSitesCanBeFetched guards D-27, D-38, D-49, D-54 and D-61.
 // Exactly two sites can be fetched: bips.dev (enabled in Checkpoint E2,
 // a real site that needs CRAWLER_CONTACT) and the demo fixture site at
-// exactly http://fixture-server:8080, the only site marked Local. Enabling
-// any other site must be a deliberate, reviewed change to this test.
+// exactly http://fixture-server:8080, the only site marked Local.
+// bitcointalk.org (Site C) is registered with fetching DISABLED. Enabling
+// it, or any other site, must be a deliberate, reviewed change to this test.
 func TestOnlyApprovedSitesCanBeFetched(t *testing.T) {
 	r, err := Registry()
 	if err != nil {
@@ -54,6 +57,13 @@ func TestOnlyApprovedSitesCanBeFetched(t *testing.T) {
 	for _, s := range r.Sites() {
 		isDemo := s.Name == DemoFixtureName && s.Scheme == "http" && s.Host == "fixture-server:8080"
 		isSiteA := s.Name == bips.Name && s.Scheme == "https" && s.Host == bips.Host
+		isSiteC := s.Name == bitcointalk.Name && s.Scheme == "https" && s.Host == bitcointalk.Host
+		if s.Name == bitcointalk.Name && !isSiteC {
+			t.Errorf("site C has origin %s://%s, want exactly https://bitcointalk.org", s.Scheme, s.Host)
+		}
+		if isSiteC && s.FetchEnabled {
+			t.Errorf("bitcointalk.org has fetching enabled; it stays disabled until explicitly approved (D-61)")
+		}
 		if s.FetchEnabled && !isDemo && !isSiteA {
 			t.Errorf("site %q (%s://%s) has fetching enabled; only bips.dev and the demo site may (D-49)", s.Name, s.Scheme, s.Host)
 		}
@@ -228,4 +238,69 @@ func TestNoServiceLinksTheBrowserFetcher(t *testing.T) {
 			t.Errorf("a service links %s", pkg)
 		}
 	}
+}
+
+// TestSiteCRegisteredButDisabled checks the bitcointalk.org definition the
+// services know (D-61): board 6 scope, limits, the provisional 2 s rate, and
+// the closed live-fetch gate. Nothing can reach the site: submission and
+// the fetcher (pages and robots.txt) refuse it before any network access,
+// even with a contact and a site-wide stop; a closed local proxy catches any
+// regression.
+func TestSiteCRegisteredButDisabled(t *testing.T) {
+	t.Setenv("HTTPS_PROXY", "http://127.0.0.1:1")
+	t.Setenv("HTTP_PROXY", "http://127.0.0.1:1")
+	r, err := Registry()
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, ok := r.Lookup(bitcointalk.Name)
+	if !ok {
+		t.Fatal("bitcointalk.org is not registered")
+	}
+	if c.Scheme != "https" || c.Host != "bitcointalk.org" || c.Local || c.Method != sites.FetchHTTP {
+		t.Errorf("origin %s://%s, local %v, method %s", c.Scheme, c.Host, c.Local, c.Method)
+	}
+	if c.Limits != (sites.Limits{MaxPages: 600, MaxDepth: 1}) || c.RateInterval != 2*time.Second {
+		t.Errorf("limits %+v, rate %v; want 600 pages, depth 1, 1 request / 2 s (D-61)", c.Limits, c.RateInterval)
+	}
+	if bitcointalk.SeedURL != "https://bitcointalk.org/index.php?board=6.0" || !c.IsListing(bitcointalk.SeedURL) {
+		t.Errorf("seed %q is not the board 6 listing page", bitcointalk.SeedURL)
+	}
+	if norm, err := c.CheckURL(bitcointalk.SeedURL); err != nil || norm != bitcointalk.SeedURL {
+		t.Errorf("CheckURL(seed) = %q, %v", norm, err)
+	}
+	if c.NeedsContact() {
+		t.Error("a disabled site needs no contact; RequireContact must not list it")
+	}
+
+	// Refused everywhere while disabled.
+	if _, err := c.CheckFetch(bitcointalk.SeedURL); !errors.Is(err, sites.ErrFetchDisabled) {
+		t.Errorf("CheckFetch(seed) = %v, want ErrFetchDisabled", err)
+	}
+	if _, _, err := submit.Validate(r, []string{bitcointalk.SeedURL}); !errors.Is(err, sites.ErrFetchDisabled) {
+		t.Errorf("submit.Validate(seed) = %v, want ErrFetchDisabled", err)
+	}
+	f, err := fetch.New(fetch.Options{Timeout: time.Second, MaxBytes: 1 << 20,
+		Contact: "crawler@example.org", Stopper: openStop{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Fetch(context.Background(), c, bitcointalk.SeedURL); !errors.Is(err, sites.ErrFetchDisabled) {
+		t.Errorf("Fetch(seed) = %v, want ErrFetchDisabled", err)
+	}
+	if _, err := f.FetchRobots(context.Background(), c); !errors.Is(err, sites.ErrFetchDisabled) {
+		t.Errorf("FetchRobots() = %v, want ErrFetchDisabled", err)
+	}
+}
+
+// openStop is a site-wide stop that would allow every request, so only the
+// live-fetch gate can refuse one.
+type openStop struct{}
+
+func (openStop) Authorize(context.Context, sites.Site) (fetch.Ticket, error) {
+	return fetch.Ticket{}, nil
+}
+
+func (openStop) Observe(context.Context, sites.Site, fetch.Ticket, fetch.Response) error {
+	return errors.New("no request may be sent")
 }

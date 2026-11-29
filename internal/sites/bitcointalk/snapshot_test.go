@@ -7,13 +7,16 @@ package bitcointalk
 import (
 	"bytes"
 	"fmt"
+	"net/http"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/PuerkitoBio/goquery"
 
+	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/fetch"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/sites"
+	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/sitestop"
 )
 
 // listedTopics returns the canonical URLs of the topics in a listing page's
@@ -204,5 +207,18 @@ func TestSnapshotTopicPage(t *testing.T) {
 	}
 	if len(ls) == 0 {
 		t.Error("no links recorded from the posts")
+	}
+}
+
+// TestSnapshotsAreNotBotChallenges: the site-wide stop rules (D-51) treat the
+// real pages as ordinary successful responses, so a normal page cannot stop
+// the site by mistake.
+func TestSnapshotsAreNotBotChallenges(t *testing.T) {
+	header := http.Header{"Content-Type": {"text/html; charset=ISO-8859-1"}}
+	for _, f := range []string{"snapshot-board-6.0.html", "snapshot-board-6.40.html", "snapshot-topic-5595857.html"} {
+		v := sitestop.Classify(fetch.Response{StatusCode: http.StatusOK, Header: header, Body: fixture(t, f)})
+		if v.Signal != sitestop.Success {
+			t.Errorf("%s: classified %v (%s: %s), want success", f, v.Signal, v.Kind, v.Reason)
+		}
 	}
 }

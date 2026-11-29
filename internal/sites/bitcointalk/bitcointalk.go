@@ -60,9 +60,10 @@ const (
 // guidance before any live crawl (docs/compliance.md).
 const RateInterval = 2 * time.Second
 
-// Site returns the bitcointalk.org definition with fetching disabled. It is
-// not in the production registry; enabling it needs the compliance review
-// and a separate live-crawl authorization (D-32, D-49).
+// Site returns the bitcointalk.org definition with fetching disabled. The
+// production registry registers it unchanged (production.SiteC); enabling it
+// needs the compliance review, an explicitly approved change, and a separate
+// live-crawl authorization (D-32, D-49, D-61).
 func Site() sites.Site {
 	return sites.Site{
 		Name:         Name,

@@ -7,6 +7,7 @@ import (
 
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/sites"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/sites/bips"
+	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/sites/bitcointalk"
 )
 
 // Demo fixture site (D-38): the Compose "fixture-server" service serves a
@@ -61,8 +62,19 @@ func SiteA() sites.Site {
 	return s
 }
 
-// Registry returns the production site registry: bips.dev (SiteA) and the
-// local demo fixture site. Sites B and C are added with their adapters.
+// SiteC returns bitcointalk.org board 6 (D-61) with fetching DISABLED. It
+// is registered so the services and crawlctl know the site (status,
+// stop-site), but the fetcher refuses it before any network access and
+// crawlctl submit refuses it. Enabling it is its own reviewed change, after
+// the compliance checklist and explicit approval (docs/compliance.md); it
+// does not authorize a crawl.
+func SiteC() sites.Site {
+	return bitcointalk.Site()
+}
+
+// Registry returns the production site registry: bips.dev (SiteA),
+// bitcointalk.org board 6 (SiteC, disabled) and the local demo fixture site.
+// Site B is added with its adapter.
 func Registry() (*sites.Registry, error) {
-	return sites.NewRegistry(SiteA(), DemoFixtureSite())
+	return sites.NewRegistry(SiteA(), SiteC(), DemoFixtureSite())
 }

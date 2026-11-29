@@ -39,8 +39,15 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
+      - name: Chrome for the browser tests
+        # internal/browser renders local fixtures in the runner's preinstalled
+        # Chrome; the tests fail (never skip) in CI when no browser is found.
+        run: google-chrome --version
       - name: go test
         run: go test -race ./...
+      - name: Browser tests ran (not skipped)
+        shell: bash # -o pipefail: a failing go test fails the step
+        run: go test -race -count=1 -v ./internal/browser | tee browser-tests.log && ! grep -q -- '--- SKIP' browser-tests.log
 
   integration:
     name: Integration tests

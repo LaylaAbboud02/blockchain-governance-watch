@@ -260,6 +260,11 @@ type options struct {
 	// long, after its rate-limit slot: a stand-in for a cold or stalled
 	// PostgreSQL/Redis call between the slot and the request (R-10).
 	slowFirstAuthorize time.Duration
+	// archive also registers Site B's practice copy (archiveSiteName) on a
+	// local synthetic budget-proposal archive with this many proposals, and
+	// starts browserWorkers browser workers (default 1) on the browser queue.
+	archive        int
+	browserWorkers int
 }
 
 // withDefaults fills in the options a test did not set.
@@ -301,6 +306,7 @@ type pipeline struct {
 	paged     *fixtureServer // the paginated test site, when options.paged
 	practice  *fixtureServer // Site A's practice copy, when options.practice
 	forum     *forumServer   // Site C's practice copy, when options.forum > 0
+	archive   *archiveServer // Site B's practice copy, when options.archive > 0
 	registry  *sites.Registry
 	rdb       *redis.Client
 	stops     *sitestop.Stops // nil with options.noStop
@@ -343,7 +349,10 @@ func newPipeline(t *testing.T, opts options) *pipeline {
 		p.forum = newForumServer(t, bitcointalk.SyntheticForum{Topics: opts.forum, PerPage: 40})
 		list = append(list, forumSite(t, p.forum.URL))
 	}
-
+	if opts.archive > 0 {
+		p.archive = newArchiveServer(t, opts.archive)
+		list = append(list, archiveSite(t, p.archive.URL))
+	}
 	if p.registry, err = sites.NewRegistry(list...); err != nil {
 		t.Fatal(err)
 	}
@@ -365,7 +374,12 @@ func newPipeline(t *testing.T, opts options) *pipeline {
 	for range opts.workers {
 		p.startWorker(p.handler)
 	}
-
+	if opts.archive > 0 {
+		bh := newBrowserHandler(t, p.store, rdb, p.registry, opts, logger)
+		for range max(opts.browserWorkers, 1) {
+			p.startWorkerOn(bh, queue.BrowserName)
+		}
+	}
 	if opts.dispatch {
 		ctx, cancel := context.WithCancel(context.Background())
 		done := make(chan struct{})

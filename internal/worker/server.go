@@ -25,6 +25,15 @@ type ServerOptions struct {
 
 // NewServer returns an Asynq server that processes the crawl queue with h.
 func NewServer(redis asynq.RedisConnOpt, h *Handler, opts ServerOptions, logger *slog.Logger) (*asynq.Server, *asynq.ServeMux) {
+	mux := asynq.NewServeMux()
+	mux.Handle(queue.TypeCrawlURL, h)
+	return asynq.NewServer(redis, serverConfig(opts, logger)), mux
+}
+
+// serverConfig is the Asynq configuration of a worker server. Every retry,
+// including that of a task recovered from a crashed worker (its lease
+// expired), is scheduled by opts.Retry.
+func serverConfig(opts ServerOptions, logger *slog.Logger) asynq.Config {
 	cfg := asynq.Config{
 		Concurrency:     opts.Concurrency,
 		Queues:          map[string]int{queue.Name: 1},
@@ -37,9 +46,7 @@ func NewServer(redis asynq.RedisConnOpt, h *Handler, opts ServerOptions, logger 
 		cfg.TaskCheckInterval = opts.PollInterval
 		cfg.DelayedTaskCheckInterval = opts.PollInterval
 	}
-	mux := asynq.NewServeMux()
-	mux.Handle(queue.TypeCrawlURL, h)
-	return asynq.NewServer(redis, cfg), mux
+	return cfg
 }
 
 // asynqLogger routes Asynq's own log lines to slog.

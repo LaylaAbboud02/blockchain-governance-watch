@@ -124,6 +124,10 @@ services:
         SERVICE: worker
     environment: *crawl-env
     depends_on: *depends-on-stores
+    # Longer than the worker's 10s Asynq ShutdownTimeout (cmd/worker), so a
+    # "docker compose stop" lets running tasks finish or be returned to the
+    # queue before Docker sends SIGKILL (D-56).
+    stop_grace_period: 15s
 
   dispatcher:
     build:

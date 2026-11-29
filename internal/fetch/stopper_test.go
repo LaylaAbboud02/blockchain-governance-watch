@@ -19,7 +19,7 @@ import (
 type fakeStopper struct {
 	mu        sync.Mutex
 	events    *[]string // shared with a recording limiter, when set
-	seq       int64
+	checks    int
 	observed  []Response
 	tickets   []Ticket
 	authorize func(n int) error // n counts authorizations from 1
@@ -32,17 +32,15 @@ func (s *fakeStopper) record(e string) {
 	}
 }
 
-func (s *fakeStopper) Authorize(_ context.Context, _ sites.Site) (Ticket, error) {
+func (s *fakeStopper) Authorize(_ context.Context, _ sites.Site) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.seq++
+	s.checks++
 	s.record("authorize")
 	if s.authorize != nil {
-		if err := s.authorize(int(s.seq)); err != nil {
-			return Ticket{}, err
-		}
+		return s.authorize(s.checks)
 	}
-	return Ticket{Seq: s.seq}, nil
+	return nil
 }
 
 func (s *fakeStopper) Observe(ctx context.Context, _ sites.Site, t Ticket, r Response) error {
@@ -67,9 +65,16 @@ func (l recordingLimiter) Wait(context.Context, string, time.Duration) error {
 	return nil
 }
 
-func (l recordingLimiter) Claim(context.Context, string, time.Duration) error {
+// Claim releases at once, numbering releases from 1.
+func (l recordingLimiter) Claim(context.Context, string, time.Duration, func(context.Context) error) (int64, error) {
 	*l.events = append(*l.events, "claim")
-	return nil
+	n := 0
+	for _, e := range *l.events {
+		if e == "claim" {
+			n++
+		}
+	}
+	return int64(n), nil
 }
 
 var errStopped = fmt.Errorf("%w: test stop", ErrSiteStopped)
@@ -369,5 +374,47 @@ func TestSuccessIsObservedOnce(t *testing.T) {
 	}
 	if len(st.observed) != 1 || string(st.observed[0].Body) != page {
 		t.Errorf("observed %d responses, want once with the full body", len(st.observed))
+	}
+}
+
+// waitingLimiter makes every release wait once, calling the recheck, as the
+// real limiter does after a wait.
+type waitingLimiter struct{ n int64 }
+
+func (*waitingLimiter) Wait(context.Context, string, time.Duration) error { return nil }
+
+func (l *waitingLimiter) Claim(ctx context.Context, _ string, _ time.Duration, recheck func(context.Context) error) (int64, error) {
+	if recheck != nil {
+		if err := recheck(ctx); err != nil {
+			return 0, err
+		}
+	}
+	l.n++
+	return l.n, nil
+}
+
+// The stop is checked again after a wait for the release: a site stopped
+// during the wait sends nothing, for pages and robots.txt alike (review of
+// PR #19, issue 1).
+func TestStopIsRecheckedAfterTheReleaseWait(t *testing.T) {
+	srv := newCountingServer(t, htmlHandler(page))
+	// The first check passes; the check after the wait finds the site stopped.
+	st := &fakeStopper{authorize: func(n int) error {
+		if n%2 == 0 {
+			return errStopped
+		}
+		return nil
+	}}
+	f := newFetcher(t, Options{Limiter: &waitingLimiter{}, Stopper: st})
+	site := limitedSite(t, srv.URL)
+	_, err := f.Fetch(context.Background(), site, srv.URL+"/9/")
+	wantFetchError(t, err, KindStopped, true)
+	_, err = f.FetchRobots(context.Background(), site)
+	wantFetchError(t, err, KindStopped, true)
+	if srv.count("/9/") != 0 || srv.count("/robots.txt") != 0 {
+		t.Errorf("requests sent after the site was stopped during the wait")
+	}
+	if st.checks != 4 {
+		t.Errorf("stop checks = %d, want 4 (before and after each wait)", st.checks)
 	}
 }

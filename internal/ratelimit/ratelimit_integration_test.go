@@ -262,14 +262,14 @@ func TestClaimSpacesSendsAfterADelayedRequest(t *testing.T) {
 			errs <- err
 			return
 		}
-		if err := l.Claim(ctx, host, interval); err != nil {
+		if _, err := l.Claim(ctx, host, interval, nil); err != nil {
 			errs <- err
 			return
 		}
 		bDone <- time.Now()
 	}()
 	time.Sleep(delay) // A is held up after its slot
-	if err := l.Claim(ctx, host, interval); err != nil {
+	if _, err := l.Claim(ctx, host, interval, nil); err != nil {
 		t.Fatal(err)
 	}
 	aSent := time.Now()
@@ -304,7 +304,7 @@ func TestConcurrentClaimsAreSpaced(t *testing.T) {
 						return
 					}
 				}
-				err := l.Claim(context.Background(), "example.test", interval)
+				_, err := l.Claim(context.Background(), "example.test", interval, nil)
 				mu.Lock()
 				defer mu.Unlock()
 				var b *BusyError
@@ -343,15 +343,96 @@ func TestConcurrentClaimsAreSpaced(t *testing.T) {
 func TestClaimTooFarAwayIsBusy(t *testing.T) {
 	l := New(client(t), 100*time.Millisecond)
 	ctx := context.Background()
-	if err := l.Claim(ctx, "example.test", 2*time.Second); err != nil {
+	if _, err := l.Claim(ctx, "example.test", 2*time.Second, nil); err != nil {
 		t.Fatal(err)
 	}
-	err := l.Claim(ctx, "example.test", 2*time.Second)
+	_, err := l.Claim(ctx, "example.test", 2*time.Second, nil)
 	var busy *BusyError
 	if !errors.As(err, &busy) || busy.RetryAfter() < time.Second {
 		t.Fatalf("second claim = %v, want BusyError with a retry after about 2s", err)
 	}
-	if err := l.Claim(ctx, "example.test", 0); err == nil {
+	if _, err := l.Claim(ctx, "example.test", 0, nil); err == nil {
 		t.Fatal("Claim accepted a zero interval")
+	}
+}
+
+// TestReleaseNumbersFollowReleaseOrder: the number Claim returns is assigned
+// in the same atomic step as the release, so numbers increase in the order
+// requests are actually released, also when workers contend (the site-wide
+// stop judges consecutive throttling by these numbers).
+func TestReleaseNumbersFollowReleaseOrder(t *testing.T) {
+	l := New(client(t), 2*time.Second)
+	const interval = 40 * time.Millisecond
+	type release struct {
+		seq int64
+		at  time.Time
+	}
+	var mu sync.Mutex
+	var got []release
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Go(func() {
+			seq, err := l.Claim(context.Background(), "example.test", interval, nil)
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			mu.Lock()
+			got = append(got, release{seq, time.Now()})
+			mu.Unlock()
+		})
+	}
+	wg.Wait()
+	slices.SortFunc(got, func(a, b release) int { return a.at.Compare(b.at) })
+	for i, r := range got {
+		if r.seq != int64(i+1) {
+			t.Fatalf("release %d got number %d; numbers in release order: %v", i+1, r.seq, got)
+		}
+	}
+}
+
+// TestClaimRechecksAfterEveryWait: a request that must wait for its release
+// runs the caller's check after each wait; when the check fails (the site
+// was stopped meanwhile), nothing is released and no number is used. A
+// request released at once is not rechecked.
+func TestClaimRechecksAfterEveryWait(t *testing.T) {
+	l := New(client(t), 2*time.Second)
+	ctx := context.Background()
+	const host, interval = "example.test", 150 * time.Millisecond
+	var checks atomic.Int32
+	count := func(context.Context) error { checks.Add(1); return nil }
+
+	if seq, err := l.Claim(ctx, host, interval, count); err != nil || seq != 1 {
+		t.Fatalf("first claim = %d, %v", seq, err)
+	}
+	if checks.Load() != 0 {
+		t.Errorf("a request released at once was rechecked %d times", checks.Load())
+	}
+	// Released an interval after the first: one wait, one recheck.
+	if seq, err := l.Claim(ctx, host, interval, count); err != nil || seq != 2 {
+		t.Fatalf("second claim = %d, %v", seq, err)
+	}
+	if checks.Load() != 1 {
+		t.Errorf("rechecks = %d, want 1 (one wait)", checks.Load())
+	}
+	// The check after the wait fails: nothing is released.
+	stopped := errors.New("site stopped meanwhile")
+	if _, err := l.Claim(ctx, host, interval, func(context.Context) error { return stopped }); !errors.Is(err, stopped) {
+		t.Fatalf("claim with a failing recheck = %v, want the check's error", err)
+	}
+	// No number was used by the refused claim.
+	if seq, err := l.Claim(ctx, host, interval, nil); err != nil || seq != 3 {
+		t.Fatalf("claim after the refused one = %d, %v; want number 3", seq, err)
+	}
+}
+
+// TestClaimFailsClosedWithoutRedis: nothing is released when Redis cannot
+// be reached.
+func TestClaimFailsClosedWithoutRedis(t *testing.T) {
+	rdb := client(t)
+	l := New(rdb, time.Second)
+	_ = rdb.Close()
+	if _, err := l.Claim(context.Background(), "example.test", time.Second, nil); err == nil {
+		t.Fatal("Claim succeeded with Redis closed")
 	}
 }

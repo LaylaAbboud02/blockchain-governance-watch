@@ -52,11 +52,14 @@ func (l *fakeLimiter) Wait(_ context.Context, host string, interval time.Duratio
 	return l.err
 }
 
-func (l *fakeLimiter) Claim(_ context.Context, host string, interval time.Duration) error {
+func (l *fakeLimiter) Claim(_ context.Context, host string, interval time.Duration, _ func(context.Context) error) (int64, error) {
 	l.mu.Lock()
+	defer l.mu.Unlock()
 	l.claims = append(l.claims, fmt.Sprintf("%s every %v", host, interval))
-	l.mu.Unlock()
-	return l.claimErr
+	if l.claimErr != nil {
+		return 0, l.claimErr
+	}
+	return int64(len(l.claims)), nil
 }
 
 // claimLimiter fails the claims for which fail(n) returns an error; n
@@ -70,12 +73,15 @@ type claimLimiter struct {
 
 func (l *claimLimiter) Wait(context.Context, string, time.Duration) error { return nil }
 
-func (l *claimLimiter) Claim(_ context.Context, host string, _ time.Duration) error {
+func (l *claimLimiter) Claim(_ context.Context, host string, _ time.Duration, _ func(context.Context) error) (int64, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.n++
 	l.claims = append(l.claims, host)
-	return l.fail(l.n)
+	if err := l.fail(l.n); err != nil {
+		return 0, err
+	}
+	return int64(l.n), nil
 }
 
 // A redirect whose send cannot be claimed is not followed: the first
@@ -270,7 +276,9 @@ func (f limiterFunc) Wait(ctx context.Context, host string, d time.Duration) err
 	return f(ctx, host, d)
 }
 
-func (limiterFunc) Claim(context.Context, string, time.Duration) error { return nil }
+func (limiterFunc) Claim(context.Context, string, time.Duration, func(context.Context) error) (int64, error) {
+	return 1, nil
+}
 
 func TestSiteWithoutRateIsRefusedWhenLimiting(t *testing.T) {
 	srv := newCountingServer(t, htmlHandler(page))

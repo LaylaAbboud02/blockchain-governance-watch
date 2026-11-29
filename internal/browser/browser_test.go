@@ -164,18 +164,18 @@ func (p *policies) Wait(context.Context, string, time.Duration) error {
 	return nil
 }
 
-func (p *policies) Claim(context.Context, string, time.Duration) error {
+func (p *policies) Claim(context.Context, string, time.Duration, func(context.Context) error) (int64, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.claims++
-	return nil
+	return int64(p.claims), nil
 }
 
-func (p *policies) Authorize(context.Context, sites.Site) (pagefetch.Ticket, error) {
+func (p *policies) Authorize(context.Context, sites.Site) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.authorized++
-	return pagefetch.Ticket{Seq: int64(p.authorized)}, nil
+	return nil
 }
 
 func (p *policies) Observe(_ context.Context, _ sites.Site, _ pagefetch.Ticket, r pagefetch.Response) error {

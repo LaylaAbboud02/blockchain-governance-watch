@@ -13,6 +13,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -36,6 +37,9 @@ type env struct {
 	store *store.Store
 	pool  *pgxpool.Pool
 	rdb   *redis.Client
+	// next stands in for the rate limiter's release numbers, which the
+	// fetcher puts in each ticket in release order (fetch.Limiter.Claim).
+	next *atomic.Int64
 }
 
 func newEnv(t *testing.T) env {
@@ -45,16 +49,18 @@ func newEnv(t *testing.T) env {
 	opt := testenv.ResetRedis(t)
 	rdb := redis.NewClient(&redis.Options{Addr: opt.Addr, DB: opt.DB})
 	t.Cleanup(func() { _ = rdb.Close() })
-	return env{stops: New(st, rdb, slog.New(slog.NewTextHandler(io.Discard, nil))), store: st, pool: pool, rdb: rdb}
+	return env{stops: New(st, rdb, slog.New(slog.NewTextHandler(io.Discard, nil))), store: st, pool: pool, rdb: rdb,
+		next: &atomic.Int64{}}
 }
 
-func (e env) authorize(t *testing.T) fetch.Ticket {
+// release checks the stop as the fetcher does before a release, and returns
+// the ticket of the next released request.
+func (e env) release(t *testing.T) fetch.Ticket {
 	t.Helper()
-	tk, err := e.stops.Authorize(context.Background(), site)
-	if err != nil {
+	if err := e.stops.Authorize(context.Background(), site); err != nil {
 		t.Fatalf("Authorize: %v", err)
 	}
-	return tk
+	return fetch.Ticket{Seq: e.next.Add(1)}
 }
 
 func status(code int) fetch.Response {
@@ -80,36 +86,37 @@ func (e env) stopped(t *testing.T) (store.SiteStop, bool) {
 	return s, ok
 }
 
-func TestAuthorizeNumbersRequestsAndRefusesAStoppedSite(t *testing.T) {
+// Authorize only checks: it writes nothing (release numbers come from the
+// rate limiter, at the release), and it refuses a stopped site.
+func TestAuthorizeChecksOnlyAndRefusesAStoppedSite(t *testing.T) {
 	e := newEnv(t)
-	a, b := e.authorize(t), e.authorize(t)
-	if b.Seq != a.Seq+1 {
-		t.Errorf("sequence %d then %d, want consecutive", a.Seq, b.Seq)
+	a := e.release(t)
+	_ = e.release(t)
+	seqKey, _, _ := Keys(site.Name)
+	if n, err := e.rdb.Exists(context.Background(), seqKey).Result(); err != nil || n != 0 {
+		t.Errorf("Authorize wrote the sequence key (exists %d, %v); it must have no side effects", n, err)
 	}
 	if e.observe(t, a, 403) != true {
 		t.Fatal("HTTP 403 did not stop the site")
 	}
-	_, err := e.stops.Authorize(context.Background(), site)
+	err := e.stops.Authorize(context.Background(), site)
 	var se *StoppedError
 	if !errors.As(err, &se) || !errors.Is(err, fetch.ErrSiteStopped) || se.Stop.Kind != store.StopForbidden {
 		t.Errorf("Authorize after a 403 = %v, want a forbidden stop", err)
 	}
 }
 
-// Fail closed: if PostgreSQL or Redis cannot be reached, nothing is authorized.
+// Fail closed: if PostgreSQL cannot be reached, nothing is authorized. (A
+// request whose release cannot be numbered because Redis is unreachable
+// fails in the rate limiter's Claim, and is not sent either.)
 func TestAuthorizeFailsClosed(t *testing.T) {
-	e := newEnv(t)
-	_ = e.rdb.Close()
-	if _, err := e.stops.Authorize(context.Background(), site); err == nil || errors.Is(err, fetch.ErrSiteStopped) {
-		t.Errorf("Authorize with Redis closed = %v, want an error", err)
-	}
 	pool := testenv.ResetDatabase(t)
 	opt := testenv.ResetRedis(t)
 	rdb := redis.NewClient(&redis.Options{Addr: opt.Addr, DB: opt.DB})
 	defer func() { _ = rdb.Close() }()
 	s := New(store.New(pool), rdb, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	pool.Close()
-	if _, err := s.Authorize(context.Background(), site); err == nil {
+	if err := s.Authorize(context.Background(), site); err == nil {
 		t.Error("Authorize with PostgreSQL closed succeeded")
 	}
 }
@@ -117,10 +124,10 @@ func TestAuthorizeFailsClosed(t *testing.T) {
 func TestTwoConsecutiveThrottlesStop(t *testing.T) {
 	for _, codes := range [][2]int{{429, 429}, {503, 429}, {520, 502}} {
 		e := newEnv(t)
-		if e.observe(t, e.authorize(t), codes[0]) {
+		if e.observe(t, e.release(t), codes[0]) {
 			t.Fatalf("%v: one throttling response stopped the site", codes)
 		}
-		if !e.observe(t, e.authorize(t), codes[1]) {
+		if !e.observe(t, e.release(t), codes[1]) {
 			t.Fatalf("%v: two consecutive throttling responses did not stop the site", codes)
 		}
 		if s, ok := e.stopped(t); !ok || s.Kind != store.StopThrottled || s.StatusCode != codes[1] {
@@ -132,12 +139,12 @@ func TestTwoConsecutiveThrottlesStop(t *testing.T) {
 func TestASuccessSentBetweenThrottlesResets(t *testing.T) {
 	e := newEnv(t)
 	for _, code := range []int{429, 200, 503, 304, 429, 404} {
-		if e.observe(t, e.authorize(t), code) {
+		if e.observe(t, e.release(t), code) {
 			t.Fatalf("stopped at HTTP %d; every throttle was followed by a success", code)
 		}
 	}
 	// 404 is neutral: it neither resets nor counts.
-	if !e.observe(t, e.authorize(t), 429) {
+	if !e.observe(t, e.release(t), 429) {
 		t.Error("429, 404, 429 did not stop the site")
 	}
 }
@@ -165,7 +172,7 @@ func TestOutOfOrderResponses(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			e := newEnv(t)
-			tickets := []fetch.Ticket{e.authorize(t), e.authorize(t), e.authorize(t)}
+			tickets := []fetch.Ticket{e.release(t), e.release(t), e.release(t)}
 			got := -1
 			for i, a := range tt.order {
 				if e.observe(t, tickets[a.req], a.code) && got == -1 {
@@ -187,11 +194,10 @@ func TestConcurrentThrottlesRecordOneStop(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			tk, err := e.stops.Authorize(context.Background(), site)
-			if err != nil {
+			if err := e.stops.Authorize(context.Background(), site); err != nil {
 				return // stopped meanwhile
 			}
-			_ = e.stops.Observe(context.Background(), site, tk, status(429))
+			_ = e.stops.Observe(context.Background(), site, fetch.Ticket{Seq: e.next.Add(1)}, status(429))
 		}()
 	}
 	wg.Wait()
@@ -212,8 +218,8 @@ func TestResume(t *testing.T) {
 	if err := e.stops.Resume(ctx, site, "nothing to resume"); !errors.Is(err, ErrNotStopped) {
 		t.Errorf("Resume of a running site = %v, want ErrNotStopped", err)
 	}
-	e.observe(t, e.authorize(t), 429)
-	if !e.observe(t, e.authorize(t), 429) {
+	e.observe(t, e.release(t), 429)
+	if !e.observe(t, e.release(t), 429) {
 		t.Fatal("not stopped")
 	}
 	if err := e.rdb.Set(ctx, robots.CacheKey(site), `{"state":"allow_all"}`, time.Hour).Err(); err != nil {
@@ -233,7 +239,7 @@ func TestResume(t *testing.T) {
 		t.Error("still stopped after Resume")
 	}
 	// One throttle after resuming does not stop the site again: the old one was cleared.
-	if e.observe(t, e.authorize(t), 429) {
+	if e.observe(t, e.release(t), 429) {
 		t.Error("a single 429 after resuming stopped the site")
 	}
 }

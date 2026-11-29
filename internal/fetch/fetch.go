@@ -29,6 +29,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/sites"
@@ -98,31 +99,39 @@ type Gate interface {
 type Limiter interface {
 	// Wait reserves a request slot for the host and waits for it.
 	Wait(ctx context.Context, host string, interval time.Duration) error
-	// Claim is called last before the request is sent (after the site-stop
-	// authorization): it waits until at least interval has passed since the
-	// previous request to the host was claimed, so a delay after the slot
-	// cannot bring two claims closer together (R-10). Connection set-up after
-	// the claim is not covered: arrival spacing at the server is not
-	// guaranteed when a connection is slow to open.
-	Claim(ctx context.Context, host string, interval time.Duration) error
+	// Claim releases the request; it is called last, after the site-stop
+	// check. It waits until at least interval has passed since the previous
+	// request to the host was released, so a delay after the slot cannot
+	// bring two releases closer together (R-10), and returns the request's
+	// release number: assigned atomically with the release, it increases in
+	// the order requests to the host are released. After every wait it calls
+	// recheck (the site-stop check) and returns its error, so a request is
+	// never released on a stale check. Connection set-up after the release
+	// is not covered: arrival spacing at the server is not guaranteed when a
+	// connection is slow to open.
+	Claim(ctx context.Context, host string, interval time.Duration, recheck func(context.Context) error) (int64, error)
 }
 
 // Stopper is the site-wide stop shared by all workers (D-51).
 type Stopper interface {
-	// Authorize is called immediately before each request is sent. It
+	// Authorize checks the stop before a request is released: after the
+	// rate-limit slot, and again after every wait for the release (so the
+	// last check always comes right before it). It has no side effects. It
 	// returns an error wrapping ErrSiteStopped if the site is stopped, or
 	// another error if that cannot be checked; nothing is sent then.
-	Authorize(ctx context.Context, site sites.Site) (Ticket, error)
-	// Observe reports the response to the request t authorized. It returns
+	Authorize(ctx context.Context, site sites.Site) error
+	// Observe reports the response to the request t released. It returns
 	// an error wrapping ErrSiteStopped if the response stopped the site (or
 	// it already was), or another error if the stop rules could not be
 	// applied; the response is not used then.
 	Observe(ctx context.Context, site sites.Site, t Ticket, r Response) error
 }
 
-// Ticket identifies an authorized request. Seq increases with every
-// authorization for a site, so responses arriving out of order can be
-// put back in the order the requests were sent (D-51).
+// Ticket identifies a released request. Seq is its release number from the
+// Limiter, which increases in the order requests to the host are released,
+// so responses arriving out of order can be put back in the order the
+// requests were sent (D-51). Without a Limiter (tests only), the Fetcher
+// numbers its own requests.
 type Ticket struct{ Seq int64 }
 
 // Response is what a Stopper is told about a completed request.
@@ -181,6 +190,8 @@ type Fetcher struct {
 	contact      string
 	userAgent    string
 	maxRedirects int
+	// seq numbers requests when there is no limiter (tests only).
+	seq atomic.Int64
 }
 
 // New returns a Fetcher with its own HTTP transport.
@@ -532,12 +543,13 @@ func (f *Fetcher) checkSite(site sites.Site, rawURL string, methods ...sites.Fet
 }
 
 // policies asks the gate (when gated), waits for a request slot, checks the
-// site stop (D-51) and finally claims the send time, so the request is
-// released at least an interval after the previous one to the host however
-// long the steps after the slot took (R-10); connection set-up still follows. Nothing is sent if any step fails; a
-// ticket from an authorization whose claim fails is never used, which the
-// stop rules treat like a request without a success (they can only stop
-// sooner).
+// site stop (D-51) and finally releases the request (Limiter.Claim), so it
+// leaves at least an interval after the previous one to the host however
+// long the steps after the slot took (R-10); connection set-up still
+// follows. If the release has to wait, the stop is checked again after each
+// wait, so the request is never sent on a stale check, and its ticket is
+// numbered at the release itself, in release order. Nothing is sent if any
+// step fails.
 func (f *Fetcher) policies(ctx context.Context, site sites.Site, target string, gated bool) (Ticket, error) {
 	if gated && f.gate != nil {
 		if err := f.gate.Allow(ctx, site, target); err != nil {
@@ -549,20 +561,21 @@ func (f *Fetcher) policies(ctx context.Context, site sites.Site, target string, 
 			return Ticket{}, err
 		}
 	}
-	var ticket Ticket
+	var recheck func(context.Context) error
 	if f.stopper != nil {
-		t, err := f.stopper.Authorize(ctx, site)
-		if err != nil {
+		if err := f.stopper.Authorize(ctx, site); err != nil {
 			return Ticket{}, err
 		}
-		ticket = t
+		recheck = func(ctx context.Context) error { return f.stopper.Authorize(ctx, site) }
 	}
-	if f.limiter != nil {
-		if err := f.limiter.Claim(ctx, site.Host, site.RateInterval); err != nil {
-			return Ticket{}, err
-		}
+	if f.limiter == nil {
+		return Ticket{Seq: f.seq.Add(1)}, nil
 	}
-	return ticket, nil
+	seq, err := f.limiter.Claim(ctx, site.Host, site.RateInterval, recheck)
+	if err != nil {
+		return Ticket{}, err
+	}
+	return Ticket{Seq: seq}, nil
 }
 
 // observe reports a response to the Stopper. A stop becomes a KindStopped

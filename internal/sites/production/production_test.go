@@ -131,8 +131,8 @@ func TestSiteANeverFetchedWithoutContactOrStop(t *testing.T) {
 // stoppedSite is a site-wide stop that reports every site as stopped.
 type stoppedSite struct{}
 
-func (stoppedSite) Authorize(context.Context, sites.Site) (fetch.Ticket, error) {
-	return fetch.Ticket{}, fmt.Errorf("%w: test", fetch.ErrSiteStopped)
+func (stoppedSite) Authorize(context.Context, sites.Site) error {
+	return fmt.Errorf("%w: test", fetch.ErrSiteStopped)
 }
 
 func (stoppedSite) Observe(context.Context, sites.Site, fetch.Ticket, fetch.Response) error {
@@ -297,9 +297,7 @@ func TestSiteCRegisteredButDisabled(t *testing.T) {
 // live-fetch gate can refuse one.
 type openStop struct{}
 
-func (openStop) Authorize(context.Context, sites.Site) (fetch.Ticket, error) {
-	return fetch.Ticket{}, nil
-}
+func (openStop) Authorize(context.Context, sites.Site) error { return nil }
 
 func (openStop) Observe(context.Context, sites.Site, fetch.Ticket, fetch.Response) error {
 	return errors.New("no request may be sent")

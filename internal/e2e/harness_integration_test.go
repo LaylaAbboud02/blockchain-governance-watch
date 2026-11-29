@@ -468,7 +468,7 @@ type slowFirstAuthorize struct {
 	once  sync.Once
 }
 
-func (s *slowFirstAuthorize) Authorize(ctx context.Context, site sites.Site) (fetch.Ticket, error) {
+func (s *slowFirstAuthorize) Authorize(ctx context.Context, site sites.Site) error {
 	s.once.Do(func() { time.Sleep(s.delay) })
 	return s.Stopper.Authorize(ctx, site)
 }
@@ -476,9 +476,8 @@ func (s *slowFirstAuthorize) Authorize(ctx context.Context, site sites.Site) (fe
 // neverStop is a fetch.Stopper that never stops a site (options.noStop).
 type neverStop struct{}
 
-func (neverStop) Authorize(context.Context, sites.Site) (fetch.Ticket, error) {
-	return fetch.Ticket{}, nil
-}
+func (neverStop) Authorize(context.Context, sites.Site) error { return nil }
+
 func (neverStop) Observe(context.Context, sites.Site, fetch.Ticket, fetch.Response) error {
 	return nil
 }

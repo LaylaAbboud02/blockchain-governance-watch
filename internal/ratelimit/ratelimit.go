@@ -4,17 +4,22 @@
 // own clock, so worker clocks do not matter) and waits until it starts.
 //
 // Work still happens between a slot and the request (the site-stop check,
-// which queries PostgreSQL and Redis), and it can be slow (a cold
-// connection, a stall). So, as the last step before sending, the request
-// also claims the host's send time (Claim): a request is sent only once the
-// previous one to the host was claimed at least an interval ago, by Redis'
-// clock. All workers together therefore claim at most one request per
-// interval for a host, even when one request was delayed after its slot (R-10).
+// which queries PostgreSQL), and it can be slow (a cold connection, a
+// stall). So, as the last step before sending, the request is released
+// (Claim): only once the previous request to the host was released at least
+// an interval ago, by Redis' clock. The same atomic step gives the request
+// its release number, so numbers follow the order requests are actually
+// released, which the site-wide stop relies on to judge consecutive
+// throttling. All workers together therefore release at most one request
+// per interval for a host, even when one request was delayed after its slot
+// (R-10). A request that has to wait for its release re-runs the caller's
+// check (the site stop) after every wait, so it is never released on a stale
+// check.
 //
-// Limitation: the claim is taken before the HTTP client connects. Opening a
+// Limitation: the release happens before the HTTP client connects. Opening a
 // new connection (TCP, TLS, a proxy) and writing the request happen after
 // it, so a request whose connection set-up is slow can still reach the
-// remote server less than an interval before the next one. The claim spaces
+// remote server less than an interval before the next one. The release spaces
 // what the crawler starts to send; it cannot guarantee the spacing of
 // arrivals at the server.
 package ratelimit
@@ -44,26 +49,30 @@ const LateTolerance = 10 * time.Millisecond
 const maxLateWakes = 3
 
 // keyPrefix namespaces the limiter's slot keys, sentKeyPrefix its send-time
-// keys (the Redis time of the host's last claimed send, in µs).
+// keys (the Redis time of the host's last release, in µs) and seqKeyPrefix
+// its release counters. A counter has no expiry, so release numbers never
+// restart while older numbers may still be in use.
 const (
 	keyPrefix     = "bgw:rate:"
 	sentKeyPrefix = "bgw:rate-sent:"
+	seqKeyPrefix  = "bgw:rate-seq:"
 )
 
-// claim atomically claims the host's send time. KEYS[1]: the host's
-// send-time key. ARGV[1]: interval in µs. Returns 0 when the send was
-// claimed (the key now holds Redis' current time), otherwise the µs to wait
-// until an interval has passed since the last claimed send.
+// claim atomically releases a request to the host: KEYS[1] the host's
+// send-time key, KEYS[2] its release counter, ARGV[1] the interval in µs.
+// Returns {1, release number} when the request is released (the send-time
+// key now holds Redis' current time), otherwise {0, µs to wait} until an
+// interval has passed since the last release; nothing is changed then.
 var claim = redis.NewScript(`
 local t = redis.call('TIME')
 local now = tonumber(t[1]) * 1000000 + tonumber(t[2])
 local last = tonumber(redis.call('GET', KEYS[1]) or '0')
 local wait = last + tonumber(ARGV[1]) - now
 if wait > 0 then
-  return wait
+  return {0, wait}
 end
 redis.call('SET', KEYS[1], string.format('%.0f', now), 'PX', math.ceil(tonumber(ARGV[1]) / 1000) + 1000)
-return 0
+return {1, redis.call('INCR', KEYS[2])}
 `)
 
 // reserve atomically reserves the next free slot of a host.
@@ -167,34 +176,46 @@ func (l *Limiter) Wait(ctx context.Context, host string, interval time.Duration)
 	return &BusyError{Host: host, Wait: interval}
 }
 
-// Claim is the last step before a request to host is sent, after Wait and
-// any other check: it returns once at least interval has passed since the
-// previous request claimed by any worker, by Redis' clock, and records this
-// one. Waiting here only ever delays a request. When several workers wait
-// for the same moment, one claims it and the others wait again; a request
-// gives up with a *BusyError (nothing claimed, retried later) only once its
-// waits would add up to more than the max wait. It returns the context's
-// error if ctx ends first.
-func (l *Limiter) Claim(ctx context.Context, host string, interval time.Duration) error {
+// Claim releases a request to host, as the last step before it is sent,
+// after Wait and the caller's check. It returns once at least interval has
+// passed since the previous request to the host was released by any worker,
+// by Redis' clock, with this request's release number: numbers increase in
+// release order. Waiting here only ever delays a request. After every wait,
+// Claim calls recheck (when not nil) before trying again and returns its
+// error, so the caller's check is never older than one recheck at the
+// release. When several workers wait for the same moment, one is released
+// and the others wait again; a request gives up with a *BusyError (nothing
+// released, retried later) only once its waits would add up to more than the
+// max wait. It returns the context's error if ctx ends first.
+func (l *Limiter) Claim(ctx context.Context, host string, interval time.Duration, recheck func(context.Context) error) (int64, error) {
 	if interval <= 0 {
-		return errors.New("ratelimit: interval must be positive")
+		return 0, errors.New("ratelimit: interval must be positive")
 	}
 	var waited time.Duration
 	for {
-		us, err := claim.Run(ctx, l.rdb, []string{sentKeyPrefix + host}, interval.Microseconds()).Int64()
+		res, err := claim.Run(ctx, l.rdb, []string{sentKeyPrefix + host, seqKeyPrefix + host},
+			interval.Microseconds()).Int64Slice()
 		if err != nil {
-			return fmt.Errorf("ratelimit: claiming a send to %s: %w", host, err)
+			return 0, fmt.Errorf("ratelimit: releasing a request to %s: %w", host, err)
 		}
-		if us <= 0 {
-			return nil
+		if len(res) != 2 {
+			return 0, fmt.Errorf("ratelimit: unexpected script result %v", res)
 		}
-		wait := time.Duration(us) * time.Microsecond
+		if res[0] == 1 {
+			return res[1], nil
+		}
+		wait := time.Duration(res[1]) * time.Microsecond
 		if waited+wait > l.maxWait {
-			return &BusyError{Host: host, Wait: wait}
+			return 0, &BusyError{Host: host, Wait: wait}
 		}
 		if err := l.sleep(ctx, wait); err != nil {
-			return err
+			return 0, err
 		}
 		waited += wait
+		if recheck != nil {
+			if err := recheck(ctx); err != nil {
+				return 0, err
+			}
+		}
 	}
 }

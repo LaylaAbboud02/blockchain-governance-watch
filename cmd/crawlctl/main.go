@@ -8,6 +8,9 @@
 //	                               stop every request to a site, from every worker (D-51)
 //	crawlctl resume-site -note TEXT SITE
 //	                               resume a stopped site (D-53); only a person does this
+//	crawlctl dlq list [-page N] [-page-size N]
+//	                               list the dead-letter queue (archived crawl tasks) with
+//	                               their PostgreSQL state; read-only
 //
 // Without flags a crawl is a full crawl with its site's limits (bips.dev: 250
 // pages, depth 1). An incremental crawl sends If-None-Match/If-Modified-Since
@@ -32,10 +35,12 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/hibiken/asynq"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/redis/go-redis/v9"
 
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/config"
+	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/dlq"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/queue"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/sites"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/sites/production"
@@ -57,6 +62,10 @@ const usage = `usage:
   crawlctl resume-site -note TEXT SITE
                                  resume a stopped site after the cause is understood;
                                  robots.txt is fetched again before any page
+  crawlctl dlq list [-page N] [-page-size N]
+                                 list the dead-letter queue: archived crawl tasks with
+                                 URL, crawl, last error, attempts and PostgreSQL state,
+                                 oldest first (page size 1-100, default 20); read-only
 `
 
 // errUsage reports invalid arguments; main prints the usage text.
@@ -78,7 +87,22 @@ func run(args []string, out io.Writer) error {
 	}
 	opts := submit.Defaults()
 	var text string // stop-site reason or resume-site note
+	page, pageSize := 1, dlq.DefaultPageSize
 	switch args[0] {
+	case "dlq":
+		if args[1] != "list" {
+			return fmt.Errorf("%w: unknown dlq command %q", errUsage, args[1])
+		}
+		fs := flag.NewFlagSet("dlq list", flag.ContinueOnError)
+		fs.SetOutput(io.Discard)
+		fs.IntVar(&page, "page", 1, "page to show, from 1")
+		fs.IntVar(&pageSize, "page-size", dlq.DefaultPageSize, "entries per page")
+		if err := fs.Parse(args[2:]); err != nil {
+			return fmt.Errorf("%w: %v", errUsage, err)
+		}
+		if fs.NArg() != 0 || page < 1 || pageSize < 1 || pageSize > dlq.MaxPageSize {
+			return fmt.Errorf("%w: dlq list needs -page >= 1 and -page-size 1-%d", errUsage, dlq.MaxPageSize)
+		}
 	case "status":
 		if len(args) != 2 {
 			return errUsage
@@ -129,6 +153,8 @@ func run(args []string, out io.Writer) error {
 	st := store.New(pool)
 
 	switch args[0] {
+	case "dlq":
+		return dlqList(ctx, cfg.RedisAddr, st, page, pageSize, out)
 	case "stop-site", "resume-site":
 		return siteCommand(ctx, args[0], args[1], text, cfg.RedisAddr, st, out)
 	case "submit":
@@ -197,6 +223,21 @@ func writeStop(b *strings.Builder, s store.SiteStop) {
 	for _, k := range keys {
 		fmt.Fprintf(b, "    %s: %s\n", k, s.Evidence[k])
 	}
+}
+
+// dlqList prints one page of the dead-letter queue. It only reads Asynq
+// (through its inspector) and PostgreSQL.
+func dlqList(ctx context.Context, redisAddr string, st *store.Store, page, pageSize int, out io.Writer) error {
+	if redisAddr == "" {
+		return errors.New("REDIS_ADDR is required")
+	}
+	insp := asynq.NewInspector(asynq.RedisClientOpt{Addr: redisAddr, DB: queue.RedisDB})
+	defer func() { _ = insp.Close() }()
+	p, err := dlq.List(ctx, insp, st, page, pageSize)
+	if err != nil {
+		return err
+	}
+	return dlq.Write(out, p)
 }
 
 // siteCommand stops or resumes a site by name.

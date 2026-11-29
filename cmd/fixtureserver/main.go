@@ -4,8 +4,11 @@
 // weak ETag and a Last-Modified date and answers matching conditional
 // requests with 304, so the demo can show a full crawl followed by an
 // incremental one. Workers crawl it as the code-defined site
-// http://fixture-server:8080; it never contacts any other site. It is a
-// first piece of the local test server (D-10).
+// http://fixture-server:8080; it never contacts any other site. It is the
+// local test server (D-10): query parameters on a page URL inject delays,
+// timeouts, error statuses with Retry-After and temporary or permanent
+// failures on demand (internal/failsim, FAIL-5), for example
+// http://fixture-server:8080/9/?fail=503&times=1.
 package main
 
 import (
@@ -22,6 +25,7 @@ import (
 	"time"
 
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/config"
+	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/failsim"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/server"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/sites/bips"
 )
@@ -48,7 +52,13 @@ func run() error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	logger.Info("serving demo pages", "addr", cfg.HTTPAddr, "pages", len(pages))
-	return server.RunHTTP(ctx, logger, cfg.HTTPAddr, handler(pages, logger))
+	return server.RunHTTP(ctx, logger, cfg.HTTPAddr, withFailures(handler(pages, logger), logger))
+}
+
+// withFailures adds on-demand failure injection (internal/failsim) to the
+// demo pages. Requests without failure parameters are served unchanged.
+func withFailures(pages http.Handler, logger *slog.Logger) http.Handler {
+	return failsim.New(pages, logger)
 }
 
 // lastModified is every demo page's Last-Modified date: when the saved BIP

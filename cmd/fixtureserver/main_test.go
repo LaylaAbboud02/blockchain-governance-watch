@@ -19,7 +19,8 @@ func newHandler(t *testing.T) http.Handler {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return handler(pages, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	return withFailures(handler(pages, logger), logger)
 }
 
 func get(h http.Handler, path string, header http.Header) *httptest.ResponseRecorder {
@@ -111,5 +112,30 @@ func TestConditionalRequestsGet304(t *testing.T) {
 	}
 	if len(etags) != 4 {
 		t.Errorf("ETags are not distinct per page: %v", etags)
+	}
+}
+
+// TestFailuresOnDemand: the demo server injects failures from query
+// parameters (FAIL-5) and then serves the real fixture, which still extracts.
+func TestFailuresOnDemand(t *testing.T) {
+	h := newHandler(t)
+	rec := get(h, "/9/?fail=429&retry_after=2&times=1", nil)
+	if rec.Code != 429 || rec.Header().Get("Retry-After") != "2" {
+		t.Fatalf("first request: %d Retry-After %q, want 429 with Retry-After 2", rec.Code, rec.Header().Get("Retry-After"))
+	}
+	rec = get(h, "/9/?fail=429&retry_after=2&times=1", nil)
+	if rec.Code != 200 {
+		t.Fatalf("second request: %d, want the page", rec.Code)
+	}
+	if _, err := bips.Extract("http://fixture-server:8080/9/?fail=429&retry_after=2&times=1", rec.Body.Bytes()); err != nil {
+		t.Errorf("page after the failure does not extract: %v", err)
+	}
+	for range 3 {
+		if rec := get(h, "/173/?fail=503", nil); rec.Code != 503 {
+			t.Errorf("always-failing URL: %d, want 503", rec.Code)
+		}
+	}
+	if rec := get(h, "/9/?fail=200", nil); rec.Code != 400 {
+		t.Errorf("invalid failure: %d, want 400", rec.Code)
 	}
 }

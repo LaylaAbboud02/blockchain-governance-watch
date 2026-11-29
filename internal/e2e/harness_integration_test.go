@@ -25,6 +25,7 @@ import (
 	"github.com/redis/go-redis/v9"
 
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/dispatcher"
+	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/failsim"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/fetch"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/links"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/queue"
@@ -38,7 +39,14 @@ import (
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/worker"
 )
 
-func TestMain(m *testing.M) { os.Exit(testenv.RunSerialized(m)) }
+func TestMain(m *testing.M) {
+	if os.Getenv(helperWorkerEnv) != "" {
+		// A worker process started by a test (failure_integration_test.go):
+		// the parent test holds the database lock and owns the data.
+		os.Exit(m.Run())
+	}
+	os.Exit(testenv.RunSerialized(m))
+}
 
 // testSiteName is the local site the tests crawl. It uses the real BIPs adapter.
 const testSiteName = "bips-test"
@@ -52,7 +60,10 @@ type reply struct {
 }
 
 // fixtureServer is a local httptest server serving BIP pages by path, with
-// optional scripted failures before a page is served.
+// optional scripted failures before a page is served. It is wrapped in the
+// local test server's failure injection (internal/failsim), so a page URL
+// with failure parameters ("/1/?fail=503&times=1") fails on demand; every
+// request is recorded, failed or not.
 type fixtureServer struct {
 	*httptest.Server
 	delay time.Duration
@@ -77,16 +88,27 @@ func newFixtureServer(t *testing.T) *fixtureServer {
 	f := &fixtureServer{pages: map[string][]byte{}, script: map[string][]reply{}, redirects: map[string]string{},
 		hits: map[string][]time.Time{}, headers: map[string][]http.Header{}, uas: map[string]bool{},
 		validators: map[string]validator{}}
-	f.Server = httptest.NewServer(http.HandlerFunc(f.serve))
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	failures := failsim.New(http.HandlerFunc(f.serve), logger)
+	f.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		f.record(r)
+		failures.ServeHTTP(w, r)
+	}))
 	t.Cleanup(f.Close)
 	return f
 }
 
-func (f *fixtureServer) serve(w http.ResponseWriter, r *http.Request) {
+// record notes a request by path, before any failure is injected.
+func (f *fixtureServer) record(r *http.Request) {
 	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.hits[r.URL.Path] = append(f.hits[r.URL.Path], time.Now())
 	f.headers[r.URL.Path] = append(f.headers[r.URL.Path], r.Header.Clone())
 	f.uas[r.UserAgent()] = true
+}
+
+func (f *fixtureServer) serve(w http.ResponseWriter, r *http.Request) {
+	f.mu.Lock()
 	v, hasValidators := f.validators[r.URL.Path]
 	var next *reply
 	if s := f.script[r.URL.Path]; len(s) > 0 {
@@ -222,6 +244,37 @@ type options struct {
 	// noStop runs without the site-wide stop (D-51), for the tests of the
 	// retry machinery itself (D-37, D-39), which the stop would cut short.
 	noStop bool
+	// fetchTimeout is FETCH_TIMEOUT (default 5s).
+	fetchTimeout time.Duration
+	// retryBase and retryMax are the workers' retry policy (default 20ms
+	// doubling to at most 200ms).
+	retryBase, retryMax time.Duration
+}
+
+// withDefaults fills in the options a test did not set.
+func (o options) withDefaults() options {
+	if o.concurrency == 0 {
+		o.concurrency = 2
+	}
+	if o.staleAfter == 0 {
+		o.staleAfter = time.Hour // reconciliation only where a test asks for it
+	}
+	if o.rate == 0 {
+		o.rate = time.Millisecond
+	}
+	if o.robotsUnavailableTTL == 0 {
+		o.robotsUnavailableTTL = 200 * time.Millisecond
+	}
+	if o.fetchTimeout == 0 {
+		o.fetchTimeout = 5 * time.Second
+	}
+	if o.retryBase == 0 {
+		o.retryBase = 20 * time.Millisecond
+	}
+	if o.retryMax == 0 {
+		o.retryMax = 200 * time.Millisecond
+	}
+	return o
 }
 
 // pipeline is the system under test: PostgreSQL, Redis, Asynq worker servers
@@ -249,18 +302,7 @@ type pipeline struct {
 
 func newPipeline(t *testing.T, opts options) *pipeline {
 	t.Helper()
-	if opts.concurrency == 0 {
-		opts.concurrency = 2
-	}
-	if opts.staleAfter == 0 {
-		opts.staleAfter = time.Hour // reconciliation only where a test asks for it
-	}
-	if opts.rate == 0 {
-		opts.rate = time.Millisecond
-	}
-	if opts.robotsUnavailableTTL == 0 {
-		opts.robotsUnavailableTTL = 200 * time.Millisecond
-	}
+	opts = opts.withDefaults()
 	p := &pipeline{t: t, opts: opts}
 	p.pool = testenv.ResetDatabase(t)
 	p.store = store.New(p.pool)
@@ -270,21 +312,9 @@ func newPipeline(t *testing.T, opts options) *pipeline {
 	t.Cleanup(func() { _ = p.inspector.Close(); _ = p.client.Close() })
 	p.fixtures = newFixtureServer(t)
 
-	u, err := url.Parse(p.fixtures.URL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	// The local test site behaves like bips.dev: same adapter, link rules
-	// and listing home page, but no default limits (seed URLs only unless a
-	// test sets them).
-	local := sites.Site{
-		Name: testSiteName, Scheme: u.Scheme, Host: u.Host,
-		Method: sites.FetchHTTP, FetchEnabled: true,
-		Extract: bips.Extract, IsListing: bips.IsListing, Links: bips.Links,
-		RateInterval: opts.rate,
-	}
 	// The real bips.dev definition (fetching disabled) is registered too.
-	list := []sites.Site{bips.Site(), local}
+	list := []sites.Site{bips.Site(), localSite(t, p.fixtures.URL, opts.rate)}
+	var err error
 	if opts.paged {
 		p.paged = newFixtureServer(t)
 		list = append(list, pagedSite(t, p.paged.URL))
@@ -296,35 +326,11 @@ func newPipeline(t *testing.T, opts options) *pipeline {
 	if p.registry, err = sites.NewRegistry(list...); err != nil {
 		t.Fatal(err)
 	}
-	// The production politeness setup: a shared Redis rate limiter, and a
-	// robots.txt checker (with its own, ungated fetcher) as the page gate.
 	rdb := redis.NewClient(&redis.Options{Addr: p.redis.Addr, DB: p.redis.DB})
 	t.Cleanup(func() { _ = rdb.Close() })
 	p.rdb = rdb
-	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	if testing.Verbose() {
-		logger = slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
-	}
-	fopts := fetch.Options{Timeout: 5 * time.Second, MaxBytes: 5 << 20, Contact: "e2e@example.org",
-		Limiter: ratelimit.New(rdb, 10*time.Second)}
-	if opts.noStop {
-		// Test sites are not marked Local, so they need a stopper: one that never stops.
-		fopts.Stopper = neverStop{}
-	} else {
-		p.stops = sitestop.New(p.store, rdb, logger)
-		fopts.Stopper = p.stops
-	}
-	robotsFetcher, err := fetch.New(fopts)
-	if err != nil {
-		t.Fatal(err)
-	}
-	fopts.Gate = robots.NewChecker(rdb, robotsFetcher, robots.Options{
-		UnavailableTTL: opts.robotsUnavailableTTL, Poll: 20 * time.Millisecond})
-	fetcher, err := fetch.New(fopts)
-	if err != nil {
-		t.Fatal(err)
-	}
-	p.handler = worker.NewHandler(p.store, p.registry, fetcher, logger)
+	logger := testLogger()
+	p.handler, p.stops = newHandler(t, p.store, rdb, p.registry, opts, logger)
 
 	if p.disp, err = dispatcher.New(p.store, p.redis, dispatcher.Options{
 		Interval: 50 * time.Millisecond, StaleAfter: opts.staleAfter, Batch: 100,
@@ -346,10 +352,75 @@ func newPipeline(t *testing.T, opts options) *pipeline {
 	return p
 }
 
+// localSite is the local test site at serverURL. It behaves like bips.dev
+// (same adapter, link rules and listing home page) but has no default
+// limits (seed URLs only unless a test sets them).
+func localSite(t testing.TB, serverURL string, rate time.Duration) sites.Site {
+	t.Helper()
+	u, err := url.Parse(serverURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return sites.Site{
+		Name: testSiteName, Scheme: u.Scheme, Host: u.Host,
+		Method: sites.FetchHTTP, FetchEnabled: true,
+		Extract: bips.Extract, IsListing: bips.IsListing, Links: bips.Links,
+		RateInterval: rate,
+	}
+}
+
+func testLogger() *slog.Logger {
+	if testing.Verbose() {
+		return slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
+	}
+	return slog.New(slog.NewTextHandler(io.Discard, nil))
+}
+
+// newHandler builds the worker's task handler with the production
+// politeness setup: a shared Redis rate limiter, a robots.txt checker (with
+// its own, ungated fetcher) as the page gate, and the site-wide stop unless
+// opts.noStop. The stop is nil with opts.noStop.
+func newHandler(t testing.TB, st *store.Store, rdb *redis.Client, registry *sites.Registry, opts options,
+	logger *slog.Logger) (*worker.Handler, *sitestop.Stops) {
+	t.Helper()
+	fopts := fetch.Options{Timeout: opts.fetchTimeout, MaxBytes: 5 << 20, Contact: "e2e@example.org",
+		Limiter: ratelimit.New(rdb, 10*time.Second)}
+	var stops *sitestop.Stops
+	if opts.noStop {
+		// Test sites are not marked Local, so they need a stopper: one that never stops.
+		fopts.Stopper = neverStop{}
+	} else {
+		stops = sitestop.New(st, rdb, logger)
+		fopts.Stopper = stops
+	}
+	robotsFetcher, err := fetch.New(fopts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fopts.Gate = robots.NewChecker(rdb, robotsFetcher, robots.Options{
+		UnavailableTTL: opts.robotsUnavailableTTL, Poll: 20 * time.Millisecond})
+	fetcher, err := fetch.New(fopts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return worker.NewHandler(st, registry, fetcher, logger), stops
+}
+
+// serverOptions is the production worker server configuration, except for
+// the test's retry delays and millisecond polling.
+func serverOptions(opts options) worker.ServerOptions {
+	return worker.ServerOptions{
+		Concurrency:     opts.concurrency,
+		Retry:           queue.RetryPolicy{Base: opts.retryBase, Max: opts.retryMax},
+		PollInterval:    20 * time.Millisecond,
+		ShutdownTimeout: 2 * time.Second,
+	}
+}
+
 // startWorker starts one Asynq worker server (a stand-in for one worker
 // container) running h with the production server configuration, except
 // for millisecond retry delays and polling.
-func (p *pipeline) startWorker(h asynq.Handler) {
+func (p *pipeline) startWorker(h asynq.Handler) *asynq.Server {
 	p.t.Helper()
 	counter := &atomic.Int64{}
 	p.processed = append(p.processed, counter)
@@ -358,12 +429,7 @@ func (p *pipeline) startWorker(h asynq.Handler) {
 		return h.ProcessTask(ctx, t)
 	})
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	srv, _ := worker.NewServer(p.redis, p.handler, worker.ServerOptions{
-		Concurrency:     p.opts.concurrency,
-		Retry:           queue.RetryPolicy{Base: 20 * time.Millisecond, Max: 200 * time.Millisecond},
-		PollInterval:    20 * time.Millisecond,
-		ShutdownTimeout: 2 * time.Second,
-	}, logger)
+	srv, _ := worker.NewServer(p.redis, p.handler, serverOptions(p.opts), logger)
 	mux := asynq.NewServeMux()
 	mux.Handle(queue.TypeCrawlURL, counting)
 	if err := srv.Start(mux); err != nil {
@@ -371,6 +437,7 @@ func (p *pipeline) startWorker(h asynq.Handler) {
 	}
 	p.servers = append(p.servers, srv)
 	p.t.Cleanup(srv.Shutdown)
+	return srv
 }
 
 // neverStop is a fetch.Stopper that never stops a site (options.noStop).

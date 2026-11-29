@@ -1,0 +1,1814 @@
+<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Transitional//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-transitional.dtd">
+<html xmlns="http://www.w3.org/1999/xhtml"><head>
+	<meta http-equiv="Content-Type" content="text/html; charset=ISO-8859-1" />
+	<meta name="description" content="Development &amp; Technical Discussion" />
+	<meta http-equiv="Content-Language" content="en" />
+	<meta name="keywords" content="bitcoin, forum, bitcoin forum, bitcointalk" />
+	<script language="JavaScript" type="text/javascript" src="https://bitcointalk.org/Themes/default/script.js"></script>
+	<script language="JavaScript" type="text/javascript"><!-- // --><![CDATA[
+		var smf_theme_url = "https://bitcointalk.org/Themes/custom1";
+		var smf_images_url = "https://bitcointalk.org/Themes/custom1/images";
+		var smf_scripturl = "https://bitcointalk.org/index.php";
+		var smf_iso_case_folding = false;
+		var smf_charset = "ISO-8859-1";
+	// ]]></script>
+	<title>Development &amp; Technical Discussion</title>
+	<link rel="stylesheet" type="text/css" href="https://bitcointalk.org/Themes/custom1/style.css" />
+	 
+	 <link rel="stylesheet" type="text/css" media="only screen and (min-device-width: 320px) and (max-device-width: 650px)" href="https://bitcointalk.org/Themes/custom1/mobile.css" />
+	 
+	<link rel="stylesheet" type="text/css" href="https://bitcointalk.org/Themes/default/print.css" media="print" /><style type="text/css">
+.msgcl1 {padding: 1px 1px 0 1px;}
+
+</style>
+
+
+
+	<link rel="help" href="https://bitcointalk.org/index.php?action=help" target="_blank" />
+	<link rel="search" href="https://bitcointalk.org/index.php?action=search" />
+	<link rel="contents" href="https://bitcointalk.org/index.php" />
+	<link rel="alternate" type="application/rss+xml" title="Bitcoin Forum - RSS" href="https://bitcointalk.org/index.php?type=rss;action=.xml" />
+	<link rel="index" href="https://bitcointalk.org/index.php?board=6.0" /><meta http-equiv="X-UA-Compatible" content="IE=EmulateIE7" />
+
+	<script language="JavaScript" type="text/javascript"><!-- // --><![CDATA[
+		var current_header = false;
+
+		function shrinkHeader(mode)
+		{
+			document.cookie = "upshrink=" + (mode ? 1 : 0);
+			document.getElementById("upshrink").src = smf_images_url + (mode ? "/upshrink2.gif" : "/upshrink.gif");
+
+			document.getElementById("upshrinkHeader").style.display = mode ? "none" : "";
+			document.getElementById("upshrinkHeader2").style.display = mode ? "none" : "";
+
+			current_header = mode;
+		}
+	// ]]></script>
+		<script language="JavaScript" type="text/javascript"><!-- // --><![CDATA[
+			var current_header_ic = false;
+
+			function shrinkHeaderIC(mode)
+			{
+				document.cookie = "upshrinkIC=" + (mode ? 1 : 0);
+				document.getElementById("upshrink_ic").src = smf_images_url + (mode ? "/expand.gif" : "/collapse.gif");
+
+				document.getElementById("upshrinkHeaderIC").style.display = mode ? "none" : "";
+
+				current_header_ic = mode;
+			}
+		// ]]></script></head>
+<body>
+	<div class="tborder">
+		<table width="100%" cellpadding="0" cellspacing="0" border="0" id="smfheader">
+			<tr>
+				<td class="catbg" height="32">
+					<span style="font-family: Verdana, sans-serif; font-size: 140%; ">Bitcoin Forum</span>
+				</td>
+				<td align="right" class="catbg">
+					<img src="https://bitcointalk.org/Themes/custom1/images/smflogo.gif" style="margin: 2px;" alt="" />
+				</td>
+			</tr>
+		</table>
+		<table width="100%" cellpadding="0" cellspacing="0" border="0">
+			<tr>
+				<td class="titlebg2" height="32" align="right">
+					<span class="smalltext">November 29, 2026, 02:30:33 PM</span>
+					<a href="#" onclick="shrinkHeader(!current_header); return false;"><img id="upshrink" src="https://bitcointalk.org/Themes/custom1/images/upshrink.gif" alt="*" title="Shrink or expand the header." align="bottom" style="margin: 0 1ex;" /></a>
+				</td>
+			</tr>
+			<tr id="upshrinkHeader">
+				<td valign="top" colspan="2">
+					<table width="100%" class="bordercolor" cellpadding="8" cellspacing="1" border="0" style="margin-top: 1px;">
+						<tr>
+							<td colspan="2" width="100%" valign="top" class="windowbg2" id="variousheadlinks"><span class="middletext">Welcome, <b>Guest</b>. Please <a href="https://bitcointalk.org/index.php?action=login">login</a> or <a href="https://bitcointalk.org/index.php?action=register">register</a>.				</span>
+							</td>
+						</tr>
+					</table>
+				</td>
+			</tr>
+		</table>
+		<table id="upshrinkHeader2" width="100%" cellpadding="4" cellspacing="0" border="0">
+			<tr>
+				<td width="90%" class="titlebg2">
+					<span class="smalltext"><b>News</b>: Latest Bitcoin Core release: <b><a class="ul" href="https://example.test/link-1">External link</a></b> [<a class="ul" href="https://bitcointalk.org/bitcoin-32.1.torrent">Torrent</a>]</span>
+				</td>
+				<td class="titlebg2" align="right" nowrap="nowrap" valign="top">
+					<form action="https://bitcointalk.org/index.php?action=search2" method="post" accept-charset="ISO-8859-1" style="margin: 0;">
+						<a href="https://bitcointalk.org/index.php?action=search;advanced"><img src="https://bitcointalk.org/Themes/custom1/images/filter.gif" align="middle" style="margin: 0 1ex;" alt="" /></a>
+						<input type="text" name="search" value="" style="width: 190px;" /> 
+						<input type="submit" name="submit" value="Search" style="width: 11ex;" />
+						<input type="hidden" name="advanced" value="0" />
+						<input type="hidden" name="brd[6]" value="6" />
+					</form>
+				</td>
+			</tr>
+		</table>
+	</div>
+			<table cellpadding="0" cellspacing="0" border="0" style="margin-left: 10px;">
+				<tr>
+					<td class="maintab_first"> </td><td class="maintab_active_first"> </td>
+				<td valign="top" class="maintab_active_back">
+					<a href="https://bitcointalk.org/index.php">Home</a>
+				</td><td class="maintab_active_last"> </td>
+				<td valign="top" class="maintab_back">
+					<a href="https://bitcointalk.org/index.php?action=help">Help</a>
+				</td>
+				<td valign="top" class="maintab_back">
+					<a href="https://bitcointalk.org/index.php?action=search">Search</a>
+				</td>
+				<td valign="top" class="maintab_back">
+					<a href="https://bitcointalk.org/index.php?action=login">Login</a>
+				</td>
+				<td valign="top" class="maintab_back">
+					<a href="https://bitcointalk.org/index.php?action=register">Register</a>
+				</td>
+				<td valign="top" class="maintab_back">
+					<a href="/more.php">More</a>
+				</td>
+				<td class="maintab_last"> </td>
+			</tr>
+		</table>
+	<div id="bodyarea" style="padding: 1ex 0px 2ex 0px;">
+	<div style="margin-bottom: 2px;"><a name="top"></a><div class="nav" style="font-size: smaller; margin-bottom: 2ex; margin-top: 2ex;"><b><a href="https://bitcointalk.org/index.php" class="nav">Bitcoin Forum</a></b> &gt; <b><a href="https://bitcointalk.org/index.php#1" class="nav">Bitcoin</a></b> &gt; <b><a href="https://bitcointalk.org/index.php?board=6.0" class="nav">Development &amp; Technical Discussion</a></b></div></div>
+	<div class="tborder" style="margin-bottom: 3ex; ">
+		<table border="0" width="100%" cellspacing="1" cellpadding="5" class="bordercolor">
+			<tr>
+				<td colspan="4" class="catbg">Child Boards</td>
+			</tr>
+			<tr>
+				<td rowspan="2" class="windowbg" width="6%" align="center" valign="top"><a href="https://bitcointalk.org/index.php?action=unread;board=37.0"><img src="https://bitcointalk.org/Themes/custom1/images/off.gif" alt="No New Posts" title="No New Posts" /></a>
+				</td>
+				<td class="windowbg2">
+					<b><a href="https://bitcointalk.org/index.php?board=37.0" name="b37">Wallet software</a></b><br />
+					
+					<div style="padding-top: 1px;"><small><i>Moderators: <a href="https://bitcointalk.org/index.php?action=profile;u=1" title="Board Moderator">member1</a>, <a href="https://bitcointalk.org/index.php?action=profile;u=1" title="Board Moderator">member2</a></i></small></div>
+				</td>
+				<td class="windowbg" valign="middle" align="center" style="width: 12ex;"><small>
+					169121 Posts <br />
+					13095 Topics</small>
+				</td>
+				<td class="windowbg2" valign="middle" width="22%"><small>
+					<b>Last post</b> by <a href="https://bitcointalk.org/index.php?action=profile;u=1">member3</a><br />
+					in <a href="https://bitcointalk.org/index.php?topic=5274675.new#new" title="Re: Sanitized topic 5274675">Re: Sanitized topic 5274675</a><br />
+					on <b>Today</b> at 01:17:51 PM</small>
+				</td>
+			</tr>
+			<tr>
+				<td colspan="3" class="windowbg3">
+					<small><b>Child Boards</b>: <a href="https://bitcointalk.org/index.php?board=98.0" title="No New Posts (Topics: 6187, Posts: 59373)">Electrum</a>, <a href="https://bitcointalk.org/index.php?board=100.0" title="No New Posts (Topics: 227, Posts: 1770)">Bitcoin Wallet for Android</a>, <a href="https://bitcointalk.org/index.php?board=138.0" title="No New Posts (Topics: 106, Posts: 368)">BitcoinJ</a>, <a href="https://bitcointalk.org/index.php?board=97.0" title="No New Posts (Topics: 2541, Posts: 27906)">Armory</a>, <a href="https://bitcointalk.org/index.php?board=231.0" title="No New Posts (Topics: 223, Posts: 4340)">Mycelium</a>, <a href="https://bitcointalk.org/index.php?board=261.0" title="No New Posts (Topics: 1720, Posts: 38847)">Hardware wallets</a></small>
+				</td>
+			</tr>
+		</table>
+	</div>
+		<table width="100%" cellpadding="0" cellspacing="0" border="0">
+			<tr>
+				<td class="middletext" id="toppages">Pages:  [<b>1</b>] <a class="navPages" href="https://bitcointalk.org/index.php?board=6.40">2</a> <a class="navPages" href="https://bitcointalk.org/index.php?board=6.80">3</a> <a class="navPages" href="https://bitcointalk.org/index.php?board=6.120">4</a> <a class="navPages" href="https://bitcointalk.org/index.php?board=6.160">5</a> <a class="navPages" href="https://bitcointalk.org/index.php?board=6.200">6</a> <a class="navPages" href="https://bitcointalk.org/index.php?board=6.240">7</a> <a class="navPages" href="https://bitcointalk.org/index.php?board=6.280">8</a> <a class="navPages" href="https://bitcointalk.org/index.php?board=6.320">9</a> <a class="navPages" href="https://bitcointalk.org/index.php?board=6.360">10</a> <a class="navPages" href="https://bitcointalk.org/index.php?board=6.400">11</a> <a class="navPages" href="https://bitcointalk.org/index.php?board=6.440">12</a> <a class="navPages" href="https://bitcointalk.org/index.php?board=6.480">13</a> <a class="navPages" href="https://bitcointalk.org/index.php?board=6.520">14</a> <a class="navPages" href="https://bitcointalk.org/index.php?board=6.560">15</a> <a class="navPages" href="https://bitcointalk.org/index.php?board=6.600">16</a> <a class="navPages" href="https://bitcointalk.org/index.php?board=6.640">17</a> <a class="navPages" href="https://bitcointalk.org/index.php?board=6.680">18</a> <a class="navPages" href="https://bitcointalk.org/index.php?board=6.720">19</a> <a class="navPages" href="https://bitcointalk.org/index.php?board=6.760">20</a> <a class="navPages" href="https://bitcointalk.org/index.php?board=6.800">21</a> <a class="navPages" href="https://bitcointalk.org/index.php?board=6.840">22</a> <a class="navPages" href="https://bitcointalk.org/index.php?board=6.880">23</a> <a class="navPages" href="https://bitcointalk.org/index.php?board=6.920">24</a> <a class="navPages" href="https://bitcointalk.org/index.php?board=6.960">25</a> <a class="navPages" href="https://bitcointalk.org/index.php?board=6.1000">26</a> <a class="navPages" href="https://bitcointalk.org/index.php?board=6.1040">27</a> <a class="navPages" href="https://bitcointalk.org/index.php?board=6.1080">28</a> <a class="navPages" href="https://bitcointalk.org/index.php?board=6.1120">29</a> <a class="navPages" href="https://bitcointalk.org/index.php?board=6.1160">30</a> <a class="navPages" href="https://bitcointalk.org/index.php?board=6.1200">31</a> <a class="navPages" href="https://bitcointalk.org/index.php?board=6.1240">32</a> <a class="navPages" href="https://bitcointalk.org/index.php?board=6.1280">33</a> <a class="navPages" href="https://bitcointalk.org/index.php?board=6.1320">34</a> <a class="navPages" href="https://bitcointalk.org/index.php?board=6.1360">35</a> <a class="navPages" href="https://bitcointalk.org/index.php?board=6.1400">36</a> <a class="navPages" href="https://bitcointalk.org/index.php?board=6.1440">37</a> <a class="navPages" href="https://bitcointalk.org/index.php?board=6.1480">38</a> <a class="navPages" href="https://bitcointalk.org/index.php?board=6.1520">39</a> <a class="navPages" href="https://bitcointalk.org/index.php?board=6.1560">40</a> <a class="navPages" href="https://bitcointalk.org/index.php?board=6.1600">41</a> <a class="navPages" href="https://bitcointalk.org/index.php?board=6.1640">42</a> <a class="navPages" href="https://bitcointalk.org/index.php?board=6.1680">43</a> <a class="navPages" href="https://bitcointalk.org/index.php?board=6.1720">44</a> <a class="navPages" href="https://bitcointalk.org/index.php?board=6.1760">45</a> <a class="navPages" href="https://bitcointalk.org/index.php?board=6.1800">46</a> <a class="navPages" href="https://bitcointalk.org/index.php?board=6.1840">47</a> <a class="navPages" href="https://bitcointalk.org/index.php?board=6.1880">48</a> <a class="navPages" href="https://bitcointalk.org/index.php?board=6.1920">49</a> <a class="navPages" href="https://bitcointalk.org/index.php?board=6.1960">50</a> <a class="navPages" href="https://bitcointalk.org/index.php?board=6.2000">51</a> <b> ... </b><a class="navPages" href="https://bitcointalk.org/index.php?board=6.14160">355</a> <span class="prevnext"><a class="navPages" href="https://bitcointalk.org/index.php?board=6.40">»</a> </span></td>
+				<td align="right" style="padding-right: 1ex;">
+					<table cellpadding="0" cellspacing="0">
+						<tr>
+							<td> </td>
+						</tr>
+					</table>
+				</td>
+			</tr>
+		</table>
+			<div class="tborder">
+				<table border="0" width="100%" cellspacing="1" cellpadding="4" class="bordercolor">
+					<tr>
+						<td width="9%" colspan="2" class="catbg3"></td>
+
+						<td class="catbg3"><a href="https://bitcointalk.org/index.php?board=6.0;sort=subject">Subject</a></td>
+
+						<td class="catbg3" width="11%"><a href="https://bitcointalk.org/index.php?board=6.0;sort=starter">Started by</a></td>
+
+						<td class="catbg3" width="4%" align="center"><a href="https://bitcointalk.org/index.php?board=6.0;sort=replies">Replies</a></td>
+
+						<td class="catbg3" width="4%" align="center"><a href="https://bitcointalk.org/index.php?board=6.0;sort=views">Views</a></td>
+
+						<td class="catbg3" width="22%"><a href="https://bitcointalk.org/index.php?board=6.0;sort=last_post">Last post <img src="https://bitcointalk.org/Themes/custom1/images/sort_down.gif" alt="" /></a></td>
+					</tr>
+					<tr>
+						<td class="windowbg2 leftimg" valign="middle" align="center" width="5%">
+							<img src="https://bitcointalk.org/Themes/custom1/images/topic/normal_post.gif" alt="" />
+						</td>
+						<td class="windowbg2 leftimg" valign="middle" align="center" width="4%">
+							<img src="https://bitcointalk.org/Themes/custom1/images/post/xx.gif" alt="" />
+						</td>
+						<td class="windowbg" valign="middle">
+							
+							
+									 <span id="msg_67333931"><a href="https://bitcointalk.org/index.php?topic=5599526.0">Sanitized topic 5599526 </a></span>
+							<small id="pages67333931"></small>
+						</td>
+						<td class="windowbg2" valign="middle" width="14%">
+							<a href="https://bitcointalk.org/index.php?action=profile;u=1" title="View the profile of member4">member4</a>
+						</td>
+						<td class="windowbg" valign="middle" width="4%" align="center">
+							15
+						</td>
+						<td class="windowbg" valign="middle" width="4%" align="center">
+							249
+						</td>
+						<td class="windowbg2 lastpostcol" valign="middle" width="22%">
+							<a href="https://bitcointalk.org/index.php?topic=5599526.msg67393716#new"><img src="https://bitcointalk.org/Themes/custom1/images/icons/last_post.gif" alt="Last post" title="Last post" style="float: right;" /></a>
+							<span class="smalltext">
+								<b>Today</b> at 01:32:12 PM<br />
+								by <a href="https://bitcointalk.org/index.php?action=profile;u=1">member5</a>
+							</span>
+						</td>
+					</tr>
+					<tr>
+						<td class="windowbg2 leftimg" valign="middle" align="center" width="5%">
+							<img src="https://bitcointalk.org/Themes/custom1/images/topic/hot_post.gif" alt="" />
+						</td>
+						<td class="windowbg2 leftimg" valign="middle" align="center" width="4%">
+							<img src="https://bitcointalk.org/Themes/custom1/images/post/xx.gif" alt="" />
+						</td>
+						<td class="windowbg" valign="middle">
+							
+							
+									 <span id="msg_67353473"><a href="https://bitcointalk.org/index.php?topic=5600116.0">Sanitized topic 5600116</a></span>
+							<small id="pages67353473">« <a href="https://bitcointalk.org/index.php?topic=5600116.0">1</a> <a href="https://bitcointalk.org/index.php?topic=5600116.20">2</a> <a href="https://bitcointalk.org/index.php?topic=5600116.40">3</a>  <a href="https://bitcointalk.org/index.php?topic=5600116.0;all">All</a> »</small>
+						</td>
+						<td class="windowbg2" valign="middle" width="14%">
+							<a href="https://bitcointalk.org/index.php?action=profile;u=1" title="View the profile of member6">member6</a>
+						</td>
+						<td class="windowbg" valign="middle" width="4%" align="center">
+							48
+						</td>
+						<td class="windowbg" valign="middle" width="4%" align="center">
+							604
+						</td>
+						<td class="windowbg2 lastpostcol" valign="middle" width="22%">
+							<a href="https://bitcointalk.org/index.php?topic=5600116.msg67393474#new"><img src="https://bitcointalk.org/Themes/custom1/images/icons/last_post.gif" alt="Last post" title="Last post" style="float: right;" /></a>
+							<span class="smalltext">
+								<b>Today</b> at 11:20:28 AM<br />
+								by <a href="https://bitcointalk.org/index.php?action=profile;u=1">member7</a>
+							</span>
+						</td>
+					</tr>
+					<tr>
+						<td class="windowbg2 leftimg" valign="middle" align="center" width="5%">
+							<img src="https://bitcointalk.org/Themes/custom1/images/topic/normal_post.gif" alt="" />
+						</td>
+						<td class="windowbg2 leftimg" valign="middle" align="center" width="4%">
+							<img src="https://bitcointalk.org/Themes/custom1/images/post/xx.gif" alt="" />
+						</td>
+						<td class="windowbg" valign="middle">
+							
+							
+									 <span id="msg_67383858"><a href="https://bitcointalk.org/index.php?topic=5600972.0">Sanitized topic 5600972</a></span>
+							<small id="pages67383858"></small>
+						</td>
+						<td class="windowbg2" valign="middle" width="14%">
+							<a href="https://bitcointalk.org/index.php?action=profile;u=1" title="View the profile of member8">member8</a>
+						</td>
+						<td class="windowbg" valign="middle" width="4%" align="center">
+							8
+						</td>
+						<td class="windowbg" valign="middle" width="4%" align="center">
+							123
+						</td>
+						<td class="windowbg2 lastpostcol" valign="middle" width="22%">
+							<a href="https://bitcointalk.org/index.php?topic=5600972.msg67393277#new"><img src="https://bitcointalk.org/Themes/custom1/images/icons/last_post.gif" alt="Last post" title="Last post" style="float: right;" /></a>
+							<span class="smalltext">
+								<b>Today</b> at 09:37:37 AM<br />
+								by <a href="https://bitcointalk.org/index.php?action=profile;u=1">member7</a>
+							</span>
+						</td>
+					</tr>
+					<tr>
+						<td class="windowbg2 leftimg" valign="middle" align="center" width="5%">
+							<img src="https://bitcointalk.org/Themes/custom1/images/topic/normal_post.gif" alt="" />
+						</td>
+						<td class="windowbg2 leftimg" valign="middle" align="center" width="4%">
+							<img src="https://bitcointalk.org/Themes/custom1/images/post/xx.gif" alt="" />
+						</td>
+						<td class="windowbg" valign="middle">
+							
+							
+									 <span id="msg_67392920"><a href="https://bitcointalk.org/index.php?topic=5601219.0">Sanitized topic 5601219</a></span>
+							<small id="pages67392920"></small>
+						</td>
+						<td class="windowbg2" valign="middle" width="14%">
+							<a href="https://bitcointalk.org/index.php?action=profile;u=1" title="View the profile of member9">member9</a>
+						</td>
+						<td class="windowbg" valign="middle" width="4%" align="center">
+							0
+						</td>
+						<td class="windowbg" valign="middle" width="4%" align="center">
+							15
+						</td>
+						<td class="windowbg2 lastpostcol" valign="middle" width="22%">
+							<a href="https://bitcointalk.org/index.php?topic=5601219.0#new"><img src="https://bitcointalk.org/Themes/custom1/images/icons/last_post.gif" alt="Last post" title="Last post" style="float: right;" /></a>
+							<span class="smalltext">
+								<b>Today</b> at 05:57:30 AM<br />
+								by <a href="https://bitcointalk.org/index.php?action=profile;u=1">member9</a>
+							</span>
+						</td>
+					</tr>
+					<tr>
+						<td class="windowbg2 leftimg" valign="middle" align="center" width="5%">
+							<img src="https://bitcointalk.org/Themes/custom1/images/topic/normal_post.gif" alt="" />
+						</td>
+						<td class="windowbg2 leftimg" valign="middle" align="center" width="4%">
+							<img src="https://bitcointalk.org/Themes/custom1/images/post/xx.gif" alt="" />
+						</td>
+						<td class="windowbg" valign="middle">
+							
+							
+									 <span id="msg_67390778"><a href="https://bitcointalk.org/index.php?topic=5601164.0">Sanitized topic 5601164</a></span>
+							<small id="pages67390778"></small>
+						</td>
+						<td class="windowbg2" valign="middle" width="14%">
+							<a href="https://bitcointalk.org/index.php?action=profile;u=1" title="View the profile of member10">member10</a>
+						</td>
+						<td class="windowbg" valign="middle" width="4%" align="center">
+							0
+						</td>
+						<td class="windowbg" valign="middle" width="4%" align="center">
+							34
+						</td>
+						<td class="windowbg2 lastpostcol" valign="middle" width="22%">
+							<a href="https://bitcointalk.org/index.php?topic=5601164.0#new"><img src="https://bitcointalk.org/Themes/custom1/images/icons/last_post.gif" alt="Last post" title="Last post" style="float: right;" /></a>
+							<span class="smalltext">
+								November 28, 2026, 12:23:20 PM<br />
+								by <a href="https://bitcointalk.org/index.php?action=profile;u=1">member10</a>
+							</span>
+						</td>
+					</tr>
+					<tr>
+						<td class="windowbg2 leftimg" valign="middle" align="center" width="5%">
+							<img src="https://bitcointalk.org/Themes/custom1/images/topic/hot_post.gif" alt="" />
+						</td>
+						<td class="windowbg2 leftimg" valign="middle" align="center" width="4%">
+							<img src="https://bitcointalk.org/Themes/custom1/images/post/xx.gif" alt="" />
+						</td>
+						<td class="windowbg" valign="middle">
+							
+							
+									 <span id="msg_63818838"><a href="https://bitcointalk.org/index.php?topic=5489245.0">Sanitized topic 5489245</a></span>
+							<small id="pages63818838">« <a href="https://bitcointalk.org/index.php?topic=5489245.0">1</a> <a href="https://bitcointalk.org/index.php?topic=5489245.20">2</a>  <a href="https://bitcointalk.org/index.php?topic=5489245.0;all">All</a> »</small>
+						</td>
+						<td class="windowbg2" valign="middle" width="14%">
+							<a href="https://bitcointalk.org/index.php?action=profile;u=1" title="View the profile of member11">member11</a>
+						</td>
+						<td class="windowbg" valign="middle" width="4%" align="center">
+							39
+						</td>
+						<td class="windowbg" valign="middle" width="4%" align="center">
+							1503
+						</td>
+						<td class="windowbg2 lastpostcol" valign="middle" width="22%">
+							<a href="https://bitcointalk.org/index.php?topic=5489245.msg67390599#new"><img src="https://bitcointalk.org/Themes/custom1/images/icons/last_post.gif" alt="Last post" title="Last post" style="float: right;" /></a>
+							<span class="smalltext">
+								November 28, 2026, 10:48:38 AM<br />
+								by <a href="https://bitcointalk.org/index.php?action=profile;u=1">member4</a>
+							</span>
+						</td>
+					</tr>
+					<tr>
+						<td class="windowbg2 leftimg" valign="middle" align="center" width="5%">
+							<img src="https://bitcointalk.org/Themes/custom1/images/topic/normal_post.gif" alt="" />
+						</td>
+						<td class="windowbg2 leftimg" valign="middle" align="center" width="4%">
+							<img src="https://bitcointalk.org/Themes/custom1/images/post/xx.gif" alt="" />
+						</td>
+						<td class="windowbg" valign="middle">
+							
+							
+									 <span id="msg_67390155"><a href="https://bitcointalk.org/index.php?topic=5601146.0">Sanitized topic 5601146 </a></span>
+							<small id="pages67390155"></small>
+						</td>
+						<td class="windowbg2" valign="middle" width="14%">
+							<a href="https://bitcointalk.org/index.php?action=profile;u=1" title="View the profile of member12">member12</a>
+						</td>
+						<td class="windowbg" valign="middle" width="4%" align="center">
+							0
+						</td>
+						<td class="windowbg" valign="middle" width="4%" align="center">
+							30
+						</td>
+						<td class="windowbg2 lastpostcol" valign="middle" width="22%">
+							<a href="https://bitcointalk.org/index.php?topic=5601146.0#new"><img src="https://bitcointalk.org/Themes/custom1/images/icons/last_post.gif" alt="Last post" title="Last post" style="float: right;" /></a>
+							<span class="smalltext">
+								November 28, 2026, 07:13:58 AM<br />
+								by <a href="https://bitcointalk.org/index.php?action=profile;u=1">member12</a>
+							</span>
+						</td>
+					</tr>
+					<tr>
+						<td class="windowbg2 leftimg" valign="middle" align="center" width="5%">
+							<img src="https://bitcointalk.org/Themes/custom1/images/topic/normal_post.gif" alt="" />
+						</td>
+						<td class="windowbg2 leftimg" valign="middle" align="center" width="4%">
+							<img src="https://bitcointalk.org/Themes/custom1/images/post/xx.gif" alt="" />
+						</td>
+						<td class="windowbg" valign="middle">
+							
+							
+									 <span id="msg_67372371"><a href="https://bitcointalk.org/index.php?topic=5600653.0">Sanitized topic 5600653</a></span>
+							<small id="pages67372371"></small>
+						</td>
+						<td class="windowbg2" valign="middle" width="14%">
+							<a href="https://bitcointalk.org/index.php?action=profile;u=1" title="View the profile of member13">member13</a>
+						</td>
+						<td class="windowbg" valign="middle" width="4%" align="center">
+							4
+						</td>
+						<td class="windowbg" valign="middle" width="4%" align="center">
+							123
+						</td>
+						<td class="windowbg2 lastpostcol" valign="middle" width="22%">
+							<a href="https://bitcointalk.org/index.php?topic=5600653.msg67388613#new"><img src="https://bitcointalk.org/Themes/custom1/images/icons/last_post.gif" alt="Last post" title="Last post" style="float: right;" /></a>
+							<span class="smalltext">
+								November 27, 2026, 05:16:42 PM<br />
+								by <a href="https://bitcointalk.org/index.php?action=profile;u=1">member13</a>
+							</span>
+						</td>
+					</tr>
+					<tr>
+						<td class="windowbg2 leftimg" valign="middle" align="center" width="5%">
+							<img src="https://bitcointalk.org/Themes/custom1/images/topic/normal_post.gif" alt="" />
+						</td>
+						<td class="windowbg2 leftimg" valign="middle" align="center" width="4%">
+							<img src="https://bitcointalk.org/Themes/custom1/images/post/xx.gif" alt="" />
+						</td>
+						<td class="windowbg" valign="middle">
+							
+							
+									 <span id="msg_67387815"><a href="https://bitcointalk.org/index.php?topic=5601077.0">Sanitized topic 5601077</a></span>
+							<small id="pages67387815"></small>
+						</td>
+						<td class="windowbg2" valign="middle" width="14%">
+							<a href="https://bitcointalk.org/index.php?action=profile;u=1" title="View the profile of member14">member14</a>
+						</td>
+						<td class="windowbg" valign="middle" width="4%" align="center">
+							0
+						</td>
+						<td class="windowbg" valign="middle" width="4%" align="center">
+							21
+						</td>
+						<td class="windowbg2 lastpostcol" valign="middle" width="22%">
+							<a href="https://bitcointalk.org/index.php?topic=5601077.0#new"><img src="https://bitcointalk.org/Themes/custom1/images/icons/last_post.gif" alt="Last post" title="Last post" style="float: right;" /></a>
+							<span class="smalltext">
+								November 27, 2026, 11:59:25 AM<br />
+								by <a href="https://bitcointalk.org/index.php?action=profile;u=1">member14</a>
+							</span>
+						</td>
+					</tr>
+					<tr>
+						<td class="windowbg2 leftimg" valign="middle" align="center" width="5%">
+							<img src="https://bitcointalk.org/Themes/custom1/images/topic/hot_post.gif" alt="" />
+						</td>
+						<td class="windowbg2 leftimg" valign="middle" align="center" width="4%">
+							<img src="https://bitcointalk.org/Themes/custom1/images/post/xx.gif" alt="" />
+						</td>
+						<td class="windowbg" valign="middle">
+							
+							
+									 <span id="msg_65909770"><a href="https://bitcointalk.org/index.php?topic=5562054.0">Sanitized topic 5562054</a></span>
+							<small id="pages65909770">« <a href="https://bitcointalk.org/index.php?topic=5562054.0">1</a> <a href="https://bitcointalk.org/index.php?topic=5562054.20">2</a> <a href="https://bitcointalk.org/index.php?topic=5562054.40">3</a> <a href="https://bitcointalk.org/index.php?topic=5562054.60">4</a> <a href="https://bitcointalk.org/index.php?topic=5562054.80">5</a>  <a href="https://bitcointalk.org/index.php?topic=5562054.0;all">All</a> »</small>
+						</td>
+						<td class="windowbg2" valign="middle" width="14%">
+							<a href="https://bitcointalk.org/index.php?action=profile;u=1" title="View the profile of member11">member11</a>
+						</td>
+						<td class="windowbg" valign="middle" width="4%" align="center">
+							83
+						</td>
+						<td class="windowbg" valign="middle" width="4%" align="center">
+							2064
+						</td>
+						<td class="windowbg2 lastpostcol" valign="middle" width="22%">
+							<a href="https://bitcointalk.org/index.php?topic=5562054.msg67387155#new"><img src="https://bitcointalk.org/Themes/custom1/images/icons/last_post.gif" alt="Last post" title="Last post" style="float: right;" /></a>
+							<span class="smalltext">
+								November 27, 2026, 06:30:46 AM<br />
+								by <a href="https://bitcointalk.org/index.php?action=profile;u=1">member4</a>
+							</span>
+						</td>
+					</tr>
+					<tr>
+						<td class="windowbg2 leftimg" valign="middle" align="center" width="5%">
+							<img src="https://bitcointalk.org/Themes/custom1/images/topic/normal_post.gif" alt="" />
+						</td>
+						<td class="windowbg2 leftimg" valign="middle" align="center" width="4%">
+							<img src="https://bitcointalk.org/Themes/custom1/images/post/xx.gif" alt="" />
+						</td>
+						<td class="windowbg" valign="middle">
+							
+							
+									 <span id="msg_67278527"><a href="https://bitcointalk.org/index.php?topic=5597948.0">Sanitized topic 5597948</a></span>
+							<small id="pages67278527"></small>
+						</td>
+						<td class="windowbg2" valign="middle" width="14%">
+							<a href="https://bitcointalk.org/index.php?action=profile;u=1" title="View the profile of member15">member15</a>
+						</td>
+						<td class="windowbg" valign="middle" width="4%" align="center">
+							7
+						</td>
+						<td class="windowbg" valign="middle" width="4%" align="center">
+							231
+						</td>
+						<td class="windowbg2 lastpostcol" valign="middle" width="22%">
+							<a href="https://bitcointalk.org/index.php?topic=5597948.msg67386903#new"><img src="https://bitcointalk.org/Themes/custom1/images/icons/last_post.gif" alt="Last post" title="Last post" style="float: right;" /></a>
+							<span class="smalltext">
+								November 27, 2026, 02:39:02 AM<br />
+								by <a href="https://bitcointalk.org/index.php?action=profile;u=1">member15</a>
+							</span>
+						</td>
+					</tr>
+					<tr>
+						<td class="windowbg2 leftimg" valign="middle" align="center" width="5%">
+							<img src="https://bitcointalk.org/Themes/custom1/images/topic/normal_post.gif" alt="" />
+						</td>
+						<td class="windowbg2 leftimg" valign="middle" align="center" width="4%">
+							<img src="https://bitcointalk.org/Themes/custom1/images/post/xx.gif" alt="" />
+						</td>
+						<td class="windowbg" valign="middle">
+							
+							
+									 <span id="msg_67380837"><a href="https://bitcointalk.org/index.php?topic=5600871.0">Sanitized topic 5600871</a></span>
+							<small id="pages67380837"></small>
+						</td>
+						<td class="windowbg2" valign="middle" width="14%">
+							<a href="https://bitcointalk.org/index.php?action=profile;u=1" title="View the profile of member16">member16</a>
+						</td>
+						<td class="windowbg" valign="middle" width="4%" align="center">
+							4
+						</td>
+						<td class="windowbg" valign="middle" width="4%" align="center">
+							112
+						</td>
+						<td class="windowbg2 lastpostcol" valign="middle" width="22%">
+							<a href="https://bitcointalk.org/index.php?topic=5600871.msg67384593#new"><img src="https://bitcointalk.org/Themes/custom1/images/icons/last_post.gif" alt="Last post" title="Last post" style="float: right;" /></a>
+							<span class="smalltext">
+								November 26, 2026, 11:23:15 AM<br />
+								by <a href="https://bitcointalk.org/index.php?action=profile;u=1">member16</a>
+							</span>
+						</td>
+					</tr>
+					<tr>
+						<td class="windowbg2 leftimg" valign="middle" align="center" width="5%">
+							<img src="https://bitcointalk.org/Themes/custom1/images/topic/normal_post.gif" alt="" />
+						</td>
+						<td class="windowbg2 leftimg" valign="middle" align="center" width="4%">
+							<img src="https://bitcointalk.org/Themes/custom1/images/post/xx.gif" alt="" />
+						</td>
+						<td class="windowbg" valign="middle">
+							
+							
+									 <span id="msg_67381265"><a href="https://bitcointalk.org/index.php?topic=5600889.0">Sanitized topic 5600889</a></span>
+							<small id="pages67381265"></small>
+						</td>
+						<td class="windowbg2" valign="middle" width="14%">
+							<a href="https://bitcointalk.org/index.php?action=profile;u=1" title="View the profile of member10">member10</a>
+						</td>
+						<td class="windowbg" valign="middle" width="4%" align="center">
+							3
+						</td>
+						<td class="windowbg" valign="middle" width="4%" align="center">
+							84
+						</td>
+						<td class="windowbg2 lastpostcol" valign="middle" width="22%">
+							<a href="https://bitcointalk.org/index.php?topic=5600889.msg67382126#new"><img src="https://bitcointalk.org/Themes/custom1/images/icons/last_post.gif" alt="Last post" title="Last post" style="float: right;" /></a>
+							<span class="smalltext">
+								November 25, 2026, 04:46:08 PM<br />
+								by <a href="https://bitcointalk.org/index.php?action=profile;u=1">member6</a>
+							</span>
+						</td>
+					</tr>
+					<tr>
+						<td class="windowbg2 leftimg" valign="middle" align="center" width="5%">
+							<img src="https://bitcointalk.org/Themes/custom1/images/topic/veryhot_post.gif" alt="" />
+						</td>
+						<td class="windowbg2 leftimg" valign="middle" align="center" width="4%">
+							<img src="https://bitcointalk.org/Themes/custom1/images/post/exclamation.gif" alt="" />
+						</td>
+						<td class="windowbg" valign="middle">
+							
+							
+									 <span id="msg_64720648"><a href="https://bitcointalk.org/index.php?topic=5517607.0">Sanitized topic 5517607</a></span>
+							<small id="pages64720648">« <a href="https://bitcointalk.org/index.php?topic=5517607.0">1</a> <a href="https://bitcointalk.org/index.php?topic=5517607.20">2</a> ... <a href="https://bitcointalk.org/index.php?topic=5517607.540">28</a> <a href="https://bitcointalk.org/index.php?topic=5517607.560">29</a> »</small>
+						</td>
+						<td class="windowbg2" valign="middle" width="14%">
+							<a href="https://bitcointalk.org/index.php?action=profile;u=1" title="View the profile of member17">member17</a>
+						</td>
+						<td class="windowbg" valign="middle" width="4%" align="center">
+							560
+						</td>
+						<td class="windowbg" valign="middle" width="4%" align="center">
+							22614
+						</td>
+						<td class="windowbg2 lastpostcol" valign="middle" width="22%">
+							<a href="https://bitcointalk.org/index.php?topic=5517607.msg67371189#new"><img src="https://bitcointalk.org/Themes/custom1/images/icons/last_post.gif" alt="Last post" title="Last post" style="float: right;" /></a>
+							<span class="smalltext">
+								November 22, 2026, 08:07:22 AM<br />
+								by <a href="https://bitcointalk.org/index.php?action=profile;u=1">member18</a>
+							</span>
+						</td>
+					</tr>
+					<tr>
+						<td class="windowbg2 leftimg" valign="middle" align="center" width="5%">
+							<img src="https://bitcointalk.org/Themes/custom1/images/topic/normal_post.gif" alt="" />
+						</td>
+						<td class="windowbg2 leftimg" valign="middle" align="center" width="4%">
+							<img src="https://bitcointalk.org/Themes/custom1/images/post/xx.gif" alt="" />
+						</td>
+						<td class="windowbg" valign="middle">
+							
+							
+									 <span id="msg_67086490"><a href="https://bitcointalk.org/index.php?topic=5592494.0">Sanitized topic 5592494</a></span>
+							<small id="pages67086490"></small>
+						</td>
+						<td class="windowbg2" valign="middle" width="14%">
+							<a href="https://bitcointalk.org/index.php?action=profile;u=1" title="View the profile of member11">member11</a>
+						</td>
+						<td class="windowbg" valign="middle" width="4%" align="center">
+							7
+						</td>
+						<td class="windowbg" valign="middle" width="4%" align="center">
+							311
+						</td>
+						<td class="windowbg2 lastpostcol" valign="middle" width="22%">
+							<a href="https://bitcointalk.org/index.php?topic=5592494.msg67368189#new"><img src="https://bitcointalk.org/Themes/custom1/images/icons/last_post.gif" alt="Last post" title="Last post" style="float: right;" /></a>
+							<span class="smalltext">
+								November 21, 2026, 08:44:23 AM<br />
+								by <a href="https://bitcointalk.org/index.php?action=profile;u=1">member11</a>
+							</span>
+						</td>
+					</tr>
+					<tr>
+						<td class="windowbg2 leftimg" valign="middle" align="center" width="5%">
+							<img src="https://bitcointalk.org/Themes/custom1/images/topic/normal_post.gif" alt="" />
+						</td>
+						<td class="windowbg2 leftimg" valign="middle" align="center" width="4%">
+							<img src="https://bitcointalk.org/Themes/custom1/images/post/xx.gif" alt="" />
+						</td>
+						<td class="windowbg" valign="middle">
+							
+							
+									 <span id="msg_67341078"><a href="https://bitcointalk.org/index.php?topic=5599733.0">Sanitized topic 5599733</a></span>
+							<small id="pages67341078"></small>
+						</td>
+						<td class="windowbg2" valign="middle" width="14%">
+							<a href="https://bitcointalk.org/index.php?action=profile;u=1" title="View the profile of member19">member19</a>
+						</td>
+						<td class="windowbg" valign="middle" width="4%" align="center">
+							12
+						</td>
+						<td class="windowbg" valign="middle" width="4%" align="center">
+							256
+						</td>
+						<td class="windowbg2 lastpostcol" valign="middle" width="22%">
+							<a href="https://bitcointalk.org/index.php?topic=5599733.msg67368046#new"><img src="https://bitcointalk.org/Themes/custom1/images/icons/last_post.gif" alt="Last post" title="Last post" style="float: right;" /></a>
+							<span class="smalltext">
+								November 21, 2026, 07:25:09 AM<br />
+								by <a href="https://bitcointalk.org/index.php?action=profile;u=1">member19</a>
+							</span>
+						</td>
+					</tr>
+					<tr>
+						<td class="windowbg2 leftimg" valign="middle" align="center" width="5%">
+							<img src="https://bitcointalk.org/Themes/custom1/images/topic/normal_post.gif" alt="" />
+						</td>
+						<td class="windowbg2 leftimg" valign="middle" align="center" width="4%">
+							<img src="https://bitcointalk.org/Themes/custom1/images/post/xx.gif" alt="" />
+						</td>
+						<td class="windowbg" valign="middle">
+							
+							
+									 <span id="msg_67367561"><a href="https://bitcointalk.org/index.php?topic=5600507.0">Sanitized topic 5600507</a></span>
+							<small id="pages67367561"></small>
+						</td>
+						<td class="windowbg2" valign="middle" width="14%">
+							<a href="https://bitcointalk.org/index.php?action=profile;u=1" title="View the profile of member20">member20</a>
+						</td>
+						<td class="windowbg" valign="middle" width="4%" align="center">
+							1
+						</td>
+						<td class="windowbg" valign="middle" width="4%" align="center">
+							87
+						</td>
+						<td class="windowbg2 lastpostcol" valign="middle" width="22%">
+							<a href="https://bitcointalk.org/index.php?topic=5600507.msg67367565#new"><img src="https://bitcointalk.org/Themes/custom1/images/icons/last_post.gif" alt="Last post" title="Last post" style="float: right;" /></a>
+							<span class="smalltext">
+								November 20, 2026, 11:56:49 PM<br />
+								by <a href="https://bitcointalk.org/index.php?action=profile;u=1">member20</a>
+							</span>
+						</td>
+					</tr>
+					<tr>
+						<td class="windowbg2 leftimg" valign="middle" align="center" width="5%">
+							<img src="https://bitcointalk.org/Themes/custom1/images/topic/veryhot_post.gif" alt="" />
+						</td>
+						<td class="windowbg2 leftimg" valign="middle" align="center" width="4%">
+							<img src="https://bitcointalk.org/Themes/custom1/images/post/xx.gif" alt="" />
+						</td>
+						<td class="windowbg" valign="middle">
+							
+							
+									 <span id="msg_49835934"><a href="https://bitcointalk.org/index.php?topic=5112311.0">Sanitized topic 5112311</a></span>
+							<small id="pages49835934">« <a href="https://bitcointalk.org/index.php?topic=5112311.0">1</a> <a href="https://bitcointalk.org/index.php?topic=5112311.20">2</a> ... <a href="https://bitcointalk.org/index.php?topic=5112311.1240">63</a> <a href="https://bitcointalk.org/index.php?topic=5112311.1260">64</a> »</small>
+						</td>
+						<td class="windowbg2" valign="middle" width="14%">
+							<a href="https://bitcointalk.org/index.php?action=profile;u=1" title="View the profile of member21">member21</a>
+						</td>
+						<td class="windowbg" valign="middle" width="4%" align="center">
+							1275
+						</td>
+						<td class="windowbg" valign="middle" width="4%" align="center">
+							35306
+						</td>
+						<td class="windowbg2 lastpostcol" valign="middle" width="22%">
+							<a href="https://bitcointalk.org/index.php?topic=5112311.msg67364386#new"><img src="https://bitcointalk.org/Themes/custom1/images/icons/last_post.gif" alt="Last post" title="Last post" style="float: right;" /></a>
+							<span class="smalltext">
+								November 20, 2026, 02:18:40 AM<br />
+								by <a href="https://bitcointalk.org/index.php?action=profile;u=1">member22</a>
+							</span>
+						</td>
+					</tr>
+					<tr>
+						<td class="windowbg2 leftimg" valign="middle" align="center" width="5%">
+							<img src="https://bitcointalk.org/Themes/custom1/images/topic/hot_post.gif" alt="" />
+						</td>
+						<td class="windowbg2 leftimg" valign="middle" align="center" width="4%">
+							<img src="https://bitcointalk.org/Themes/custom1/images/post/xx.gif" alt="" />
+						</td>
+						<td class="windowbg" valign="middle">
+							
+							
+									 <span id="msg_65160077"><a href="https://bitcointalk.org/index.php?topic=5535021.0">Sanitized topic 5535021</a></span>
+							<small id="pages65160077">« <a href="https://bitcointalk.org/index.php?topic=5535021.0">1</a> <a href="https://bitcointalk.org/index.php?topic=5535021.20">2</a> <a href="https://bitcointalk.org/index.php?topic=5535021.40">3</a>  <a href="https://bitcointalk.org/index.php?topic=5535021.0;all">All</a> »</small>
+						</td>
+						<td class="windowbg2" valign="middle" width="14%">
+							<a href="https://bitcointalk.org/index.php?action=profile;u=1" title="View the profile of member23">member23</a>
+						</td>
+						<td class="windowbg" valign="middle" width="4%" align="center">
+							40
+						</td>
+						<td class="windowbg" valign="middle" width="4%" align="center">
+							1447
+						</td>
+						<td class="windowbg2 lastpostcol" valign="middle" width="22%">
+							<a href="https://bitcointalk.org/index.php?topic=5535021.msg67363660#new"><img src="https://bitcointalk.org/Themes/custom1/images/icons/last_post.gif" alt="Last post" title="Last post" style="float: right;" /></a>
+							<span class="smalltext">
+								November 19, 2026, 08:42:18 PM<br />
+								by <a href="https://bitcointalk.org/index.php?action=profile;u=1">member24</a>
+							</span>
+						</td>
+					</tr>
+					<tr>
+						<td class="windowbg2 leftimg" valign="middle" align="center" width="5%">
+							<img src="https://bitcointalk.org/Themes/custom1/images/topic/normal_post.gif" alt="" />
+						</td>
+						<td class="windowbg2 leftimg" valign="middle" align="center" width="4%">
+							<img src="https://bitcointalk.org/Themes/custom1/images/post/xx.gif" alt="" />
+						</td>
+						<td class="windowbg" valign="middle">
+							
+							
+									 <span id="msg_67184120"><a href="https://bitcointalk.org/index.php?topic=5595237.0">Sanitized topic 5595237</a></span>
+							<small id="pages67184120"></small>
+						</td>
+						<td class="windowbg2" valign="middle" width="14%">
+							<a href="https://bitcointalk.org/index.php?action=profile;u=1" title="View the profile of member25">member25</a>
+						</td>
+						<td class="windowbg" valign="middle" width="4%" align="center">
+							1
+						</td>
+						<td class="windowbg" valign="middle" width="4%" align="center">
+							198
+						</td>
+						<td class="windowbg2 lastpostcol" valign="middle" width="22%">
+							<a href="https://bitcointalk.org/index.php?topic=5595237.msg67361565#new"><img src="https://bitcointalk.org/Themes/custom1/images/icons/last_post.gif" alt="Last post" title="Last post" style="float: right;" /></a>
+							<span class="smalltext">
+								November 19, 2026, 08:25:47 AM<br />
+								by <a href="https://bitcointalk.org/index.php?action=profile;u=1">member26</a>
+							</span>
+						</td>
+					</tr>
+					<tr>
+						<td class="windowbg2 leftimg" valign="middle" align="center" width="5%">
+							<img src="https://bitcointalk.org/Themes/custom1/images/topic/normal_post.gif" alt="" />
+						</td>
+						<td class="windowbg2 leftimg" valign="middle" align="center" width="4%">
+							<img src="https://bitcointalk.org/Themes/custom1/images/post/xx.gif" alt="" />
+						</td>
+						<td class="windowbg" valign="middle">
+							
+							
+									 <span id="msg_67351065"><a href="https://bitcointalk.org/index.php?topic=5600038.0">Sanitized topic 5600038</a></span>
+							<small id="pages67351065"></small>
+						</td>
+						<td class="windowbg2" valign="middle" width="14%">
+							<a href="https://bitcointalk.org/index.php?action=profile;u=1" title="View the profile of member27">member27</a>
+						</td>
+						<td class="windowbg" valign="middle" width="4%" align="center">
+							4
+						</td>
+						<td class="windowbg" valign="middle" width="4%" align="center">
+							129
+						</td>
+						<td class="windowbg2 lastpostcol" valign="middle" width="22%">
+							<a href="https://bitcointalk.org/index.php?topic=5600038.msg67356913#new"><img src="https://bitcointalk.org/Themes/custom1/images/icons/last_post.gif" alt="Last post" title="Last post" style="float: right;" /></a>
+							<span class="smalltext">
+								November 17, 2026, 10:26:23 PM<br />
+								by <a href="https://bitcointalk.org/index.php?action=profile;u=1">member28</a>
+							</span>
+						</td>
+					</tr>
+					<tr>
+						<td class="windowbg2 leftimg" valign="middle" align="center" width="5%">
+							<img src="https://bitcointalk.org/Themes/custom1/images/topic/normal_post.gif" alt="" />
+						</td>
+						<td class="windowbg2 leftimg" valign="middle" align="center" width="4%">
+							<img src="https://bitcointalk.org/Themes/custom1/images/post/xx.gif" alt="" />
+						</td>
+						<td class="windowbg" valign="middle">
+							
+							
+									 <span id="msg_67271583"><a href="https://bitcointalk.org/index.php?topic=5597739.0">Sanitized topic 5597739</a></span>
+							<small id="pages67271583">« <a href="https://bitcointalk.org/index.php?topic=5597739.0">1</a> <a href="https://bitcointalk.org/index.php?topic=5597739.20">2</a>  <a href="https://bitcointalk.org/index.php?topic=5597739.0;all">All</a> »</small>
+						</td>
+						<td class="windowbg2" valign="middle" width="14%">
+							<a href="https://bitcointalk.org/index.php?action=profile;u=1" title="View the profile of member11">member11</a>
+						</td>
+						<td class="windowbg" valign="middle" width="4%" align="center">
+							20
+						</td>
+						<td class="windowbg" valign="middle" width="4%" align="center">
+							453
+						</td>
+						<td class="windowbg2 lastpostcol" valign="middle" width="22%">
+							<a href="https://bitcointalk.org/index.php?topic=5597739.msg67355718#new"><img src="https://bitcointalk.org/Themes/custom1/images/icons/last_post.gif" alt="Last post" title="Last post" style="float: right;" /></a>
+							<span class="smalltext">
+								November 17, 2026, 04:47:42 PM<br />
+								by <a href="https://bitcointalk.org/index.php?action=profile;u=1">member29</a>
+							</span>
+						</td>
+					</tr>
+					<tr>
+						<td class="windowbg2 leftimg" valign="middle" align="center" width="5%">
+							<img src="https://bitcointalk.org/Themes/custom1/images/topic/normal_post.gif" alt="" />
+						</td>
+						<td class="windowbg2 leftimg" valign="middle" align="center" width="4%">
+							<img src="https://bitcointalk.org/Themes/custom1/images/post/xx.gif" alt="" />
+						</td>
+						<td class="windowbg" valign="middle">
+							
+							
+									 <span id="msg_67275696"><a href="https://bitcointalk.org/index.php?topic=5597870.0">Sanitized topic 5597870 </a></span>
+							<small id="pages67275696"></small>
+						</td>
+						<td class="windowbg2" valign="middle" width="14%">
+							<a href="https://bitcointalk.org/index.php?action=profile;u=1" title="View the profile of member30">member30</a>
+						</td>
+						<td class="windowbg" valign="middle" width="4%" align="center">
+							14
+						</td>
+						<td class="windowbg" valign="middle" width="4%" align="center">
+							355
+						</td>
+						<td class="windowbg2 lastpostcol" valign="middle" width="22%">
+							<a href="https://bitcointalk.org/index.php?topic=5597870.msg67352465#new"><img src="https://bitcointalk.org/Themes/custom1/images/icons/last_post.gif" alt="Last post" title="Last post" style="float: right;" /></a>
+							<span class="smalltext">
+								November 16, 2026, 05:36:53 PM<br />
+								by <a href="https://bitcointalk.org/index.php?action=profile;u=1">member8</a>
+							</span>
+						</td>
+					</tr>
+					<tr>
+						<td class="windowbg2 leftimg" valign="middle" align="center" width="5%">
+							<img src="https://bitcointalk.org/Themes/custom1/images/topic/normal_post.gif" alt="" />
+						</td>
+						<td class="windowbg2 leftimg" valign="middle" align="center" width="4%">
+							<img src="https://bitcointalk.org/Themes/custom1/images/post/lamp.gif" alt="" />
+						</td>
+						<td class="windowbg" valign="middle">
+							
+							
+									 <span id="msg_67347221"><a href="https://bitcointalk.org/index.php?topic=5599906.0">Sanitized topic 5599906</a></span>
+							<small id="pages67347221"></small>
+						</td>
+						<td class="windowbg2" valign="middle" width="14%">
+							<a href="https://bitcointalk.org/index.php?action=profile;u=1" title="View the profile of member31">member31</a>
+						</td>
+						<td class="windowbg" valign="middle" width="4%" align="center">
+							0
+						</td>
+						<td class="windowbg" valign="middle" width="4%" align="center">
+							163
+						</td>
+						<td class="windowbg2 lastpostcol" valign="middle" width="22%">
+							<a href="https://bitcointalk.org/index.php?topic=5599906.0#new"><img src="https://bitcointalk.org/Themes/custom1/images/icons/last_post.gif" alt="Last post" title="Last post" style="float: right;" /></a>
+							<span class="smalltext">
+								November 14, 2026, 11:59:56 PM<br />
+								by <a href="https://bitcointalk.org/index.php?action=profile;u=1">member31</a>
+							</span>
+						</td>
+					</tr>
+					<tr>
+						<td class="windowbg2 leftimg" valign="middle" align="center" width="5%">
+							<img src="https://bitcointalk.org/Themes/custom1/images/topic/hot_post.gif" alt="" />
+						</td>
+						<td class="windowbg2 leftimg" valign="middle" align="center" width="4%">
+							<img src="https://bitcointalk.org/Themes/custom1/images/post/xx.gif" alt="" />
+						</td>
+						<td class="windowbg" valign="middle">
+							
+							
+									 <span id="msg_67325859"><a href="https://bitcointalk.org/index.php?topic=5599264.0">Sanitized topic 5599264</a></span>
+							<small id="pages67325859">« <a href="https://bitcointalk.org/index.php?topic=5599264.0">1</a> <a href="https://bitcointalk.org/index.php?topic=5599264.20">2</a>  <a href="https://bitcointalk.org/index.php?topic=5599264.0;all">All</a> »</small>
+						</td>
+						<td class="windowbg2" valign="middle" width="14%">
+							<a href="https://bitcointalk.org/index.php?action=profile;u=1" title="View the profile of member32">member32</a>
+						</td>
+						<td class="windowbg" valign="middle" width="4%" align="center">
+							21
+						</td>
+						<td class="windowbg" valign="middle" width="4%" align="center">
+							305
+						</td>
+						<td class="windowbg2 lastpostcol" valign="middle" width="22%">
+							<a href="https://bitcointalk.org/index.php?topic=5599264.msg67344594#new"><img src="https://bitcointalk.org/Themes/custom1/images/icons/last_post.gif" alt="Last post" title="Last post" style="float: right;" /></a>
+							<span class="smalltext">
+								November 14, 2026, 07:19:25 AM<br />
+								by <a href="https://bitcointalk.org/index.php?action=profile;u=1">member4</a>
+							</span>
+						</td>
+					</tr>
+					<tr>
+						<td class="windowbg2 leftimg" valign="middle" align="center" width="5%">
+							<img src="https://bitcointalk.org/Themes/custom1/images/topic/normal_post.gif" alt="" />
+						</td>
+						<td class="windowbg2 leftimg" valign="middle" align="center" width="4%">
+							<img src="https://bitcointalk.org/Themes/custom1/images/post/xx.gif" alt="" />
+						</td>
+						<td class="windowbg" valign="middle">
+							
+							
+									 <span id="msg_67317277"><a href="https://bitcointalk.org/index.php?topic=5599046.0">Sanitized topic 5599046</a></span>
+							<small id="pages67317277"></small>
+						</td>
+						<td class="windowbg2" valign="middle" width="14%">
+							<a href="https://bitcointalk.org/index.php?action=profile;u=1" title="View the profile of member33">member33</a>
+						</td>
+						<td class="windowbg" valign="middle" width="4%" align="center">
+							16
+						</td>
+						<td class="windowbg" valign="middle" width="4%" align="center">
+							301
+						</td>
+						<td class="windowbg2 lastpostcol" valign="middle" width="22%">
+							<a href="https://bitcointalk.org/index.php?topic=5599046.msg67344481#new"><img src="https://bitcointalk.org/Themes/custom1/images/icons/last_post.gif" alt="Last post" title="Last post" style="float: right;" /></a>
+							<span class="smalltext">
+								November 14, 2026, 06:02:49 AM<br />
+								by <a href="https://bitcointalk.org/index.php?action=profile;u=1">member34</a>
+							</span>
+						</td>
+					</tr>
+					<tr>
+						<td class="windowbg2 leftimg" valign="middle" align="center" width="5%">
+							<img src="https://bitcointalk.org/Themes/custom1/images/topic/normal_post.gif" alt="" />
+						</td>
+						<td class="windowbg2 leftimg" valign="middle" align="center" width="4%">
+							<img src="https://bitcointalk.org/Themes/custom1/images/post/xx.gif" alt="" />
+						</td>
+						<td class="windowbg" valign="middle">
+							
+							
+									 <span id="msg_66470229"><a href="https://bitcointalk.org/index.php?topic=5576318.0">Sanitized topic 5576318</a></span>
+							<small id="pages66470229"></small>
+						</td>
+						<td class="windowbg2" valign="middle" width="14%">
+							<a href="https://bitcointalk.org/index.php?action=profile;u=1" title="View the profile of member35">member35</a>
+						</td>
+						<td class="windowbg" valign="middle" width="4%" align="center">
+							17
+						</td>
+						<td class="windowbg" valign="middle" width="4%" align="center">
+							493
+						</td>
+						<td class="windowbg2 lastpostcol" valign="middle" width="22%">
+							<a href="https://bitcointalk.org/index.php?topic=5576318.msg67332039#new"><img src="https://bitcointalk.org/Themes/custom1/images/icons/last_post.gif" alt="Last post" title="Last post" style="float: right;" /></a>
+							<span class="smalltext">
+								November 10, 2026, 06:44:14 PM<br />
+								by <a href="https://bitcointalk.org/index.php?action=profile;u=1">member35</a>
+							</span>
+						</td>
+					</tr>
+					<tr>
+						<td class="windowbg2 leftimg" valign="middle" align="center" width="5%">
+							<img src="https://bitcointalk.org/Themes/custom1/images/topic/veryhot_post.gif" alt="" />
+						</td>
+						<td class="windowbg2 leftimg" valign="middle" align="center" width="4%">
+							<img src="https://bitcointalk.org/Themes/custom1/images/post/xx.gif" alt="" />
+						</td>
+						<td class="windowbg" valign="middle">
+							
+							
+									 <span id="msg_39845999"><a href="https://bitcointalk.org/index.php?topic=4453897.0">Sanitized topic 4453897</a></span>
+							<small id="pages39845999">« <a href="https://bitcointalk.org/index.php?topic=4453897.0">1</a> <a href="https://bitcointalk.org/index.php?topic=4453897.20">2</a> ... <a href="https://bitcointalk.org/index.php?topic=4453897.1920">97</a> <a href="https://bitcointalk.org/index.php?topic=4453897.1940">98</a> »</small>
+						</td>
+						<td class="windowbg2" valign="middle" width="14%">
+							<a href="https://bitcointalk.org/index.php?action=profile;u=1" title="View the profile of member36">member36</a>
+						</td>
+						<td class="windowbg" valign="middle" width="4%" align="center">
+							1948
+						</td>
+						<td class="windowbg" valign="middle" width="4%" align="center">
+							80674
+						</td>
+						<td class="windowbg2 lastpostcol" valign="middle" width="22%">
+							<a href="https://bitcointalk.org/index.php?topic=4453897.msg67329413#new"><img src="https://bitcointalk.org/Themes/custom1/images/icons/last_post.gif" alt="Last post" title="Last post" style="float: right;" /></a>
+							<span class="smalltext">
+								November 10, 2026, 12:49:28 AM<br />
+								by <a href="https://bitcointalk.org/index.php?action=profile;u=1">member22</a>
+							</span>
+						</td>
+					</tr>
+					<tr>
+						<td class="windowbg2 leftimg" valign="middle" align="center" width="5%">
+							<img src="https://bitcointalk.org/Themes/custom1/images/topic/normal_post.gif" alt="" />
+						</td>
+						<td class="windowbg2 leftimg" valign="middle" align="center" width="4%">
+							<img src="https://bitcointalk.org/Themes/custom1/images/post/xx.gif" alt="" />
+						</td>
+						<td class="windowbg" valign="middle">
+							
+							
+									 <span id="msg_67323996"><a href="https://bitcointalk.org/index.php?topic=5599231.0">Sanitized topic 5599231</a></span>
+							<small id="pages67323996"></small>
+						</td>
+						<td class="windowbg2" valign="middle" width="14%">
+							<a href="https://bitcointalk.org/index.php?action=profile;u=1" title="View the profile of member37">member37</a>
+						</td>
+						<td class="windowbg" valign="middle" width="4%" align="center">
+							2
+						</td>
+						<td class="windowbg" valign="middle" width="4%" align="center">
+							89
+						</td>
+						<td class="windowbg2 lastpostcol" valign="middle" width="22%">
+							<a href="https://bitcointalk.org/index.php?topic=5599231.msg67324960#new"><img src="https://bitcointalk.org/Themes/custom1/images/icons/last_post.gif" alt="Last post" title="Last post" style="float: right;" /></a>
+							<span class="smalltext">
+								November 08, 2026, 06:41:55 PM<br />
+								by <a href="https://bitcointalk.org/index.php?action=profile;u=1">member37</a>
+							</span>
+						</td>
+					</tr>
+					<tr>
+						<td class="windowbg2 leftimg" valign="middle" align="center" width="5%">
+							<img src="https://bitcointalk.org/Themes/custom1/images/topic/normal_post.gif" alt="" />
+						</td>
+						<td class="windowbg2 leftimg" valign="middle" align="center" width="4%">
+							<img src="https://bitcointalk.org/Themes/custom1/images/post/xx.gif" alt="" />
+						</td>
+						<td class="windowbg" valign="middle">
+							
+							
+									 <span id="msg_67152830"><a href="https://bitcointalk.org/index.php?topic=5594411.0">Sanitized topic 5594411</a></span>
+							<small id="pages67152830"></small>
+						</td>
+						<td class="windowbg2" valign="middle" width="14%">
+							<a href="https://bitcointalk.org/index.php?action=profile;u=1" title="View the profile of member15">member15</a>
+						</td>
+						<td class="windowbg" valign="middle" width="4%" align="center">
+							10
+						</td>
+						<td class="windowbg" valign="middle" width="4%" align="center">
+							407
+						</td>
+						<td class="windowbg2 lastpostcol" valign="middle" width="22%">
+							<a href="https://bitcointalk.org/index.php?topic=5594411.msg67322005#new"><img src="https://bitcointalk.org/Themes/custom1/images/icons/last_post.gif" alt="Last post" title="Last post" style="float: right;" /></a>
+							<span class="smalltext">
+								November 07, 2026, 07:41:44 PM<br />
+								by <a href="https://bitcointalk.org/index.php?action=profile;u=1">member38</a>
+							</span>
+						</td>
+					</tr>
+					<tr>
+						<td class="windowbg2 leftimg" valign="middle" align="center" width="5%">
+							<img src="https://bitcointalk.org/Themes/custom1/images/topic/normal_post.gif" alt="" />
+						</td>
+						<td class="windowbg2 leftimg" valign="middle" align="center" width="4%">
+							<img src="https://bitcointalk.org/Themes/custom1/images/post/xx.gif" alt="" />
+						</td>
+						<td class="windowbg" valign="middle">
+							
+							
+									 <span id="msg_67318190"><a href="https://bitcointalk.org/index.php?topic=5599087.0">Sanitized topic 5599087</a></span>
+							<small id="pages67318190"></small>
+						</td>
+						<td class="windowbg2" valign="middle" width="14%">
+							<a href="https://bitcointalk.org/index.php?action=profile;u=1" title="View the profile of member39">member39</a>
+						</td>
+						<td class="windowbg" valign="middle" width="4%" align="center">
+							3
+						</td>
+						<td class="windowbg" valign="middle" width="4%" align="center">
+							133
+						</td>
+						<td class="windowbg2 lastpostcol" valign="middle" width="22%">
+							<a href="https://bitcointalk.org/index.php?topic=5599087.msg67320384#new"><img src="https://bitcointalk.org/Themes/custom1/images/icons/last_post.gif" alt="Last post" title="Last post" style="float: right;" /></a>
+							<span class="smalltext">
+								November 07, 2026, 09:55:34 AM<br />
+								by <a href="https://bitcointalk.org/index.php?action=profile;u=1">member40</a>
+							</span>
+						</td>
+					</tr>
+					<tr>
+						<td class="windowbg2 leftimg" valign="middle" align="center" width="5%">
+							<img src="https://bitcointalk.org/Themes/custom1/images/topic/normal_post.gif" alt="" />
+						</td>
+						<td class="windowbg2 leftimg" valign="middle" align="center" width="4%">
+							<img src="https://bitcointalk.org/Themes/custom1/images/post/xx.gif" alt="" />
+						</td>
+						<td class="windowbg" valign="middle">
+							
+							
+									 <span id="msg_67221430"><a href="https://bitcointalk.org/index.php?topic=5596302.0">Sanitized topic 5596302</a></span>
+							<small id="pages67221430"></small>
+						</td>
+						<td class="windowbg2" valign="middle" width="14%">
+							<a href="https://bitcointalk.org/index.php?action=profile;u=1" title="View the profile of member41">member41</a>
+						</td>
+						<td class="windowbg" valign="middle" width="4%" align="center">
+							14
+						</td>
+						<td class="windowbg" valign="middle" width="4%" align="center">
+							392
+						</td>
+						<td class="windowbg2 lastpostcol" valign="middle" width="22%">
+							<a href="https://bitcointalk.org/index.php?topic=5596302.msg67317906#new"><img src="https://bitcointalk.org/Themes/custom1/images/icons/last_post.gif" alt="Last post" title="Last post" style="float: right;" /></a>
+							<span class="smalltext">
+								November 06, 2026, 03:15:10 PM<br />
+								by <a href="https://bitcointalk.org/index.php?action=profile;u=1">member42</a>
+							</span>
+						</td>
+					</tr>
+					<tr>
+						<td class="windowbg2 leftimg" valign="middle" align="center" width="5%">
+							<img src="https://bitcointalk.org/Themes/custom1/images/topic/hot_post.gif" alt="" />
+						</td>
+						<td class="windowbg2 leftimg" valign="middle" align="center" width="4%">
+							<img src="https://bitcointalk.org/Themes/custom1/images/post/xx.gif" alt="" />
+						</td>
+						<td class="windowbg" valign="middle">
+							
+							
+									 <span id="msg_65460376"><a href="https://bitcointalk.org/index.php?topic=5546090.0">Sanitized topic 5546090</a></span>
+							<small id="pages65460376">« <a href="https://bitcointalk.org/index.php?topic=5546090.0">1</a> <a href="https://bitcointalk.org/index.php?topic=5546090.20">2</a>  <a href="https://bitcointalk.org/index.php?topic=5546090.0;all">All</a> »</small>
+						</td>
+						<td class="windowbg2" valign="middle" width="14%">
+							<a href="https://bitcointalk.org/index.php?action=profile;u=1" title="View the profile of member35">member35</a>
+						</td>
+						<td class="windowbg" valign="middle" width="4%" align="center">
+							27
+						</td>
+						<td class="windowbg" valign="middle" width="4%" align="center">
+							1049
+						</td>
+						<td class="windowbg2 lastpostcol" valign="middle" width="22%">
+							<a href="https://bitcointalk.org/index.php?topic=5546090.msg67301284#new"><img src="https://bitcointalk.org/Themes/custom1/images/icons/last_post.gif" alt="Last post" title="Last post" style="float: right;" /></a>
+							<span class="smalltext">
+								November 01, 2026, 10:02:32 PM<br />
+								by <a href="https://bitcointalk.org/index.php?action=profile;u=1">member43</a>
+							</span>
+						</td>
+					</tr>
+					<tr>
+						<td class="windowbg2 leftimg" valign="middle" align="center" width="5%">
+							<img src="https://bitcointalk.org/Themes/custom1/images/topic/hot_post.gif" alt="" />
+						</td>
+						<td class="windowbg2 leftimg" valign="middle" align="center" width="4%">
+							<img src="https://bitcointalk.org/Themes/custom1/images/post/xx.gif" alt="" />
+						</td>
+						<td class="windowbg" valign="middle">
+							
+							
+									 <span id="msg_65603961"><a href="https://bitcointalk.org/index.php?topic=5551080.0">Sanitized topic 5551080</a></span>
+							<small id="pages65603961">« <a href="https://bitcointalk.org/index.php?topic=5551080.0">1</a> <a href="https://bitcointalk.org/index.php?topic=5551080.20">2</a> <a href="https://bitcointalk.org/index.php?topic=5551080.40">3</a>  <a href="https://bitcointalk.org/index.php?topic=5551080.0;all">All</a> »</small>
+						</td>
+						<td class="windowbg2" valign="middle" width="14%">
+							<a href="https://bitcointalk.org/index.php?action=profile;u=1" title="View the profile of member44">member44</a>
+						</td>
+						<td class="windowbg" valign="middle" width="4%" align="center">
+							45
+						</td>
+						<td class="windowbg" valign="middle" width="4%" align="center">
+							1041
+						</td>
+						<td class="windowbg2 lastpostcol" valign="middle" width="22%">
+							<a href="https://bitcointalk.org/index.php?topic=5551080.msg67298253#new"><img src="https://bitcointalk.org/Themes/custom1/images/icons/last_post.gif" alt="Last post" title="Last post" style="float: right;" /></a>
+							<span class="smalltext">
+								October 31, 2026, 10:16:50 PM<br />
+								by <a href="https://bitcointalk.org/index.php?action=profile;u=1">member7</a>
+							</span>
+						</td>
+					</tr>
+					<tr>
+						<td class="windowbg2 leftimg" valign="middle" align="center" width="5%">
+							<img src="https://bitcointalk.org/Themes/custom1/images/topic/normal_post.gif" alt="" />
+						</td>
+						<td class="windowbg2 leftimg" valign="middle" align="center" width="4%">
+							<img src="https://bitcointalk.org/Themes/custom1/images/post/xx.gif" alt="" />
+						</td>
+						<td class="windowbg" valign="middle">
+							
+							
+									 <span id="msg_67278654"><a href="https://bitcointalk.org/index.php?topic=5597953.0">Sanitized topic 5597953</a></span>
+							<small id="pages67278654"></small>
+						</td>
+						<td class="windowbg2" valign="middle" width="14%">
+							<a href="https://bitcointalk.org/index.php?action=profile;u=1" title="View the profile of member45">member45</a>
+						</td>
+						<td class="windowbg" valign="middle" width="4%" align="center">
+							5
+						</td>
+						<td class="windowbg" valign="middle" width="4%" align="center">
+							229
+						</td>
+						<td class="windowbg2 lastpostcol" valign="middle" width="22%">
+							<a href="https://bitcointalk.org/index.php?topic=5597953.msg67296507#new"><img src="https://bitcointalk.org/Themes/custom1/images/icons/last_post.gif" alt="Last post" title="Last post" style="float: right;" /></a>
+							<span class="smalltext">
+								October 31, 2026, 01:22:43 PM<br />
+								by <a href="https://bitcointalk.org/index.php?action=profile;u=1">member46</a>
+							</span>
+						</td>
+					</tr>
+					<tr>
+						<td class="windowbg2 leftimg" valign="middle" align="center" width="5%">
+							<img src="https://bitcointalk.org/Themes/custom1/images/topic/hot_post.gif" alt="" />
+						</td>
+						<td class="windowbg2 leftimg" valign="middle" align="center" width="4%">
+							<img src="https://bitcointalk.org/Themes/custom1/images/post/xx.gif" alt="" />
+						</td>
+						<td class="windowbg" valign="middle">
+							
+							
+									 <span id="msg_64526708"><a href="https://bitcointalk.org/index.php?topic=5509149.0">Sanitized topic 5509149</a></span>
+							<small id="pages64526708">« <a href="https://bitcointalk.org/index.php?topic=5509149.0">1</a> <a href="https://bitcointalk.org/index.php?topic=5509149.20">2</a>  <a href="https://bitcointalk.org/index.php?topic=5509149.0;all">All</a> »</small>
+						</td>
+						<td class="windowbg2" valign="middle" width="14%">
+							<a href="https://bitcointalk.org/index.php?action=profile;u=1" title="View the profile of member47">member47</a>
+						</td>
+						<td class="windowbg" valign="middle" width="4%" align="center">
+							36
+						</td>
+						<td class="windowbg" valign="middle" width="4%" align="center">
+							1602
+						</td>
+						<td class="windowbg2 lastpostcol" valign="middle" width="22%">
+							<a href="https://bitcointalk.org/index.php?topic=5509149.msg67281981#new"><img src="https://bitcointalk.org/Themes/custom1/images/icons/last_post.gif" alt="Last post" title="Last post" style="float: right;" /></a>
+							<span class="smalltext">
+								October 27, 2026, 12:19:44 PM<br />
+								by <a href="https://bitcointalk.org/index.php?action=profile;u=1">member47</a>
+							</span>
+						</td>
+					</tr>
+					<tr>
+						<td class="windowbg2 leftimg" valign="middle" align="center" width="5%">
+							<img src="https://bitcointalk.org/Themes/custom1/images/topic/normal_post.gif" alt="" />
+						</td>
+						<td class="windowbg2 leftimg" valign="middle" align="center" width="4%">
+							<img src="https://bitcointalk.org/Themes/custom1/images/post/xx.gif" alt="" />
+						</td>
+						<td class="windowbg" valign="middle">
+							
+							
+									 <span id="msg_67264044"><a href="https://bitcointalk.org/index.php?topic=5597537.0">Sanitized topic 5597537</a></span>
+							<small id="pages67264044"></small>
+						</td>
+						<td class="windowbg2" valign="middle" width="14%">
+							<a href="https://bitcointalk.org/index.php?action=profile;u=1" title="View the profile of member26">member26</a>
+						</td>
+						<td class="windowbg" valign="middle" width="4%" align="center">
+							5
+						</td>
+						<td class="windowbg" valign="middle" width="4%" align="center">
+							255
+						</td>
+						<td class="windowbg2 lastpostcol" valign="middle" width="22%">
+							<a href="https://bitcointalk.org/index.php?topic=5597537.msg67278196#new"><img src="https://bitcointalk.org/Themes/custom1/images/icons/last_post.gif" alt="Last post" title="Last post" style="float: right;" /></a>
+							<span class="smalltext">
+								October 26, 2026, 11:41:15 AM<br />
+								by <a href="https://bitcointalk.org/index.php?action=profile;u=1">member33</a>
+							</span>
+						</td>
+					</tr>
+					<tr>
+						<td class="windowbg2 leftimg" valign="middle" align="center" width="5%">
+							<img src="https://bitcointalk.org/Themes/custom1/images/topic/hot_post.gif" alt="" />
+						</td>
+						<td class="windowbg2 leftimg" valign="middle" align="center" width="4%">
+							<img src="https://bitcointalk.org/Themes/custom1/images/post/xx.gif" alt="" />
+						</td>
+						<td class="windowbg" valign="middle">
+							
+							
+									 <span id="msg_66397418"><a href="https://bitcointalk.org/index.php?topic=5574202.0">Sanitized topic 5574202</a></span>
+							<small id="pages66397418">« <a href="https://bitcointalk.org/index.php?topic=5574202.0">1</a> <a href="https://bitcointalk.org/index.php?topic=5574202.20">2</a>  <a href="https://bitcointalk.org/index.php?topic=5574202.0;all">All</a> »</small>
+						</td>
+						<td class="windowbg2" valign="middle" width="14%">
+							<a href="https://bitcointalk.org/index.php?action=profile;u=1" title="View the profile of member48">member48</a>
+						</td>
+						<td class="windowbg" valign="middle" width="4%" align="center">
+							21
+						</td>
+						<td class="windowbg" valign="middle" width="4%" align="center">
+							984
+						</td>
+						<td class="windowbg2 lastpostcol" valign="middle" width="22%">
+							<a href="https://bitcointalk.org/index.php?topic=5574202.msg67276635#new"><img src="https://bitcointalk.org/Themes/custom1/images/icons/last_post.gif" alt="Last post" title="Last post" style="float: right;" /></a>
+							<span class="smalltext">
+								October 25, 2026, 09:12:39 PM<br />
+								by <a href="https://bitcointalk.org/index.php?action=profile;u=1">member48</a>
+							</span>
+						</td>
+					</tr>
+					<tr>
+						<td class="windowbg2 leftimg" valign="middle" align="center" width="5%">
+							<img src="https://bitcointalk.org/Themes/custom1/images/topic/normal_post.gif" alt="" />
+						</td>
+						<td class="windowbg2 leftimg" valign="middle" align="center" width="4%">
+							<img src="https://bitcointalk.org/Themes/custom1/images/post/xx.gif" alt="" />
+						</td>
+						<td class="windowbg" valign="middle">
+							
+							
+									 <span id="msg_67225857"><a href="https://bitcointalk.org/index.php?topic=5596426.0">Sanitized topic 5596426 </a></span>
+							<small id="pages67225857"></small>
+						</td>
+						<td class="windowbg2" valign="middle" width="14%">
+							<a href="https://bitcointalk.org/index.php?action=profile;u=1" title="View the profile of member49">member49</a>
+						</td>
+						<td class="windowbg" valign="middle" width="4%" align="center">
+							11
+						</td>
+						<td class="windowbg" valign="middle" width="4%" align="center">
+							322
+						</td>
+						<td class="windowbg2 lastpostcol" valign="middle" width="22%">
+							<a href="https://bitcointalk.org/index.php?topic=5596426.msg67274779#new"><img src="https://bitcointalk.org/Themes/custom1/images/icons/last_post.gif" alt="Last post" title="Last post" style="float: right;" /></a>
+							<span class="smalltext">
+								October 25, 2026, 10:26:10 AM<br />
+								by <a href="https://bitcointalk.org/index.php?action=profile;u=1">member49</a>
+							</span>
+						</td>
+					</tr>
+					<tr>
+						<td class="windowbg2 leftimg" valign="middle" align="center" width="5%">
+							<img src="https://bitcointalk.org/Themes/custom1/images/topic/normal_post.gif" alt="" />
+						</td>
+						<td class="windowbg2 leftimg" valign="middle" align="center" width="4%">
+							<img src="https://bitcointalk.org/Themes/custom1/images/post/xx.gif" alt="" />
+						</td>
+						<td class="windowbg" valign="middle">
+							
+							
+									 <span id="msg_67272536"><a href="https://bitcointalk.org/index.php?topic=5597778.0">Sanitized topic 5597778</a></span>
+							<small id="pages67272536"></small>
+						</td>
+						<td class="windowbg2" valign="middle" width="14%">
+							<a href="https://bitcointalk.org/index.php?action=profile;u=1" title="View the profile of member20">member20</a>
+						</td>
+						<td class="windowbg" valign="middle" width="4%" align="center">
+							4
+						</td>
+						<td class="windowbg" valign="middle" width="4%" align="center">
+							164
+						</td>
+						<td class="windowbg2 lastpostcol" valign="middle" width="22%">
+							<a href="https://bitcointalk.org/index.php?topic=5597778.msg67273622#new"><img src="https://bitcointalk.org/Themes/custom1/images/icons/last_post.gif" alt="Last post" title="Last post" style="float: right;" /></a>
+							<span class="smalltext">
+								October 24, 2026, 09:43:34 PM<br />
+								by <a href="https://bitcointalk.org/index.php?action=profile;u=1">member20</a>
+							</span>
+						</td>
+					</tr>
+				</table>
+			</div>
+			<a name="bot"></a>
+	<table width="100%" cellpadding="0" cellspacing="0" border="0">
+		<tr>
+			<td class="middletext">Pages:  [<b>1</b>] <a class="navPages" href="https://bitcointalk.org/index.php?board=6.40">2</a> <a class="navPages" href="https://bitcointalk.org/index.php?board=6.80">3</a> <a class="navPages" href="https://bitcointalk.org/index.php?board=6.120">4</a> <a class="navPages" href="https://bitcointalk.org/index.php?board=6.160">5</a> <a class="navPages" href="https://bitcointalk.org/index.php?board=6.200">6</a> <a class="navPages" href="https://bitcointalk.org/index.php?board=6.240">7</a> <a class="navPages" href="https://bitcointalk.org/index.php?board=6.280">8</a> <a class="navPages" href="https://bitcointalk.org/index.php?board=6.320">9</a> <a class="navPages" href="https://bitcointalk.org/index.php?board=6.360">10</a> <a class="navPages" href="https://bitcointalk.org/index.php?board=6.400">11</a> <a class="navPages" href="https://bitcointalk.org/index.php?board=6.440">12</a> <a class="navPages" href="https://bitcointalk.org/index.php?board=6.480">13</a> <a class="navPages" href="https://bitcointalk.org/index.php?board=6.520">14</a> <a class="navPages" href="https://bitcointalk.org/index.php?board=6.560">15</a> <a class="navPages" href="https://bitcointalk.org/index.php?board=6.600">16</a> <a class="navPages" href="https://bitcointalk.org/index.php?board=6.640">17</a> <a class="navPages" href="https://bitcointalk.org/index.php?board=6.680">18</a> <a class="navPages" href="https://bitcointalk.org/index.php?board=6.720">19</a> <a class="navPages" href="https://bitcointalk.org/index.php?board=6.760">20</a> <a class="navPages" href="https://bitcointalk.org/index.php?board=6.800">21</a> <a class="navPages" href="https://bitcointalk.org/index.php?board=6.840">22</a> <a class="navPages" href="https://bitcointalk.org/index.php?board=6.880">23</a> <a class="navPages" href="https://bitcointalk.org/index.php?board=6.920">24</a> <a class="navPages" href="https://bitcointalk.org/index.php?board=6.960">25</a> <a class="navPages" href="https://bitcointalk.org/index.php?board=6.1000">26</a> <a class="navPages" href="https://bitcointalk.org/index.php?board=6.1040">27</a> <a class="navPages" href="https://bitcointalk.org/index.php?board=6.1080">28</a> <a class="navPages" href="https://bitcointalk.org/index.php?board=6.1120">29</a> <a class="navPages" href="https://bitcointalk.org/index.php?board=6.1160">30</a> <a class="navPages" href="https://bitcointalk.org/index.php?board=6.1200">31</a> <a class="navPages" href="https://bitcointalk.org/index.php?board=6.1240">32</a> <a class="navPages" href="https://bitcointalk.org/index.php?board=6.1280">33</a> <a class="navPages" href="https://bitcointalk.org/index.php?board=6.1320">34</a> <a class="navPages" href="https://bitcointalk.org/index.php?board=6.1360">35</a> <a class="navPages" href="https://bitcointalk.org/index.php?board=6.1400">36</a> <a class="navPages" href="https://bitcointalk.org/index.php?board=6.1440">37</a> <a class="navPages" href="https://bitcointalk.org/index.php?board=6.1480">38</a> <a class="navPages" href="https://bitcointalk.org/index.php?board=6.1520">39</a> <a class="navPages" href="https://bitcointalk.org/index.php?board=6.1560">40</a> <a class="navPages" href="https://bitcointalk.org/index.php?board=6.1600">41</a> <a class="navPages" href="https://bitcointalk.org/index.php?board=6.1640">42</a> <a class="navPages" href="https://bitcointalk.org/index.php?board=6.1680">43</a> <a class="navPages" href="https://bitcointalk.org/index.php?board=6.1720">44</a> <a class="navPages" href="https://bitcointalk.org/index.php?board=6.1760">45</a> <a class="navPages" href="https://bitcointalk.org/index.php?board=6.1800">46</a> <a class="navPages" href="https://bitcointalk.org/index.php?board=6.1840">47</a> <a class="navPages" href="https://bitcointalk.org/index.php?board=6.1880">48</a> <a class="navPages" href="https://bitcointalk.org/index.php?board=6.1920">49</a> <a class="navPages" href="https://bitcointalk.org/index.php?board=6.1960">50</a> <a class="navPages" href="https://bitcointalk.org/index.php?board=6.2000">51</a> <b> ... </b><a class="navPages" href="https://bitcointalk.org/index.php?board=6.14160">355</a> <span class="prevnext"><a class="navPages" href="https://bitcointalk.org/index.php?board=6.40">»</a> </span></td>
+			<td align="right" style="padding-right: 1ex;">
+				<table cellpadding="0" cellspacing="0">
+					<tr>
+						<td> </td>
+					</tr>
+				</table>
+			</td>
+		</tr>
+	</table>
+	<div><div class="nav" style="font-size: smaller; margin-bottom: 2ex; margin-top: 2ex;"><b><a href="https://bitcointalk.org/index.php" class="nav">Bitcoin Forum</a></b> &gt; <b><a href="https://bitcointalk.org/index.php#1" class="nav">Bitcoin</a></b> &gt; <b><a href="https://bitcointalk.org/index.php?board=6.0" class="nav">Development &amp; Technical Discussion</a></b></div><br /></div>
+	<div class="tborder">
+		<table cellpadding="8" cellspacing="0" width="100%" class="titlebg2">
+			<tr>
+				<td style="padding-top: 2ex;" class="smalltext">
+					<img src="https://bitcointalk.org/Themes/custom1/images/topic/my_normal_post.gif" alt="" align="middle" /> Topic you have posted in<br />
+					<img src="https://bitcointalk.org/Themes/custom1/images/topic/normal_post.gif" alt="" align="middle" /> Normal Topic<br />
+					<img src="https://bitcointalk.org/Themes/custom1/images/topic/hot_post.gif" alt="" align="middle" /> Hot Topic (More than 21 replies)<br />
+					<img src="https://bitcointalk.org/Themes/custom1/images/topic/veryhot_post.gif" alt="" align="middle" /> Very Hot Topic (More than 100 replies)
+				</td>
+				<td valign="top" style="padding-top: 2ex;" class="smalltext">
+					<img src="https://bitcointalk.org/Themes/custom1/images/icons/quick_lock.gif" alt="" align="middle" /> Locked Topic<br />
+					<img src="https://bitcointalk.org/Themes/custom1/images/icons/quick_sticky.gif" alt="" align="middle" /> Sticky Topic<br />
+					<img src="https://bitcointalk.org/Themes/custom1/images/topic/normal_poll.gif" alt="" align="middle" /> Poll
+				</td>
+				<td align="right" valign="middle">
+					<form action="https://bitcointalk.org/index.php" method="get" accept-charset="ISO-8859-1" name="jumptoForm">
+						<span class="smalltext"><label for="jumpto">Jump to</label>:</span>
+					<select name="jumpto" id="jumpto" onchange="if (this.selectedIndex &gt; 0 &amp;&amp; this.options[this.selectedIndex].value) window.location.href = smf_scripturl + this.options[this.selectedIndex].value.substr(smf_scripturl.indexOf(&#x27;?&#x27;) == -1 || this.options[this.selectedIndex].value.substr(0, 1) != &#x27;?&#x27; ? 0 : 1);">
+								<option value="">Please select a destination:</option>
+								<option value="" disabled="disabled">-----------------------------</option>
+								<option value="#1">Bitcoin</option>
+								<option value="" disabled="disabled">-----------------------------</option>
+								<option value="?board=1.0"> =&gt; Bitcoin Discussion</option>
+								<option value="?board=74.0"> ===&gt; Legal</option>
+								<option value="?board=77.0"> ===&gt; Press</option>
+								<option value="?board=86.0"> ===&gt; Meetups</option>
+								<option value="?board=87.0"> ===&gt; Important Announcements</option>
+								<option value="?board=6.0" selected="selected"> =&gt; Development &amp; Technical Discussion</option>
+								<option value="?board=37.0"> ===&gt; Wallet software</option>
+								<option value="?board=98.0"> =====&gt; Electrum</option>
+								<option value="?board=100.0"> =====&gt; Bitcoin Wallet for Android</option>
+								<option value="?board=138.0"> =====&gt; BitcoinJ</option>
+								<option value="?board=97.0"> =====&gt; Armory</option>
+								<option value="?board=231.0"> =====&gt; Mycelium</option>
+								<option value="?board=261.0"> =====&gt; Hardware wallets</option>
+								<option value="?board=14.0"> =&gt; Mining</option>
+								<option value="?board=40.0"> ===&gt; Mining support</option>
+								<option value="?board=41.0"> ===&gt; Pools</option>
+								<option value="?board=42.0"> ===&gt; Mining software (miners)</option>
+								<option value="?board=76.0"> ===&gt; Hardware</option>
+								<option value="?board=137.0"> =====&gt; Group buys</option>
+								<option value="?board=81.0"> ===&gt; Mining speculation</option>
+								<option value="?board=4.0"> =&gt; Bitcoin Technical Support</option>
+								<option value="?board=12.0"> =&gt; Project Development</option>
+								<option value="" disabled="disabled">-----------------------------</option>
+								<option value="#3">Economy</option>
+								<option value="" disabled="disabled">-----------------------------</option>
+								<option value="?board=7.0"> =&gt; Economics</option>
+								<option value="?board=57.0"> ===&gt; Speculation</option>
+								<option value="?board=5.0"> =&gt; Marketplace</option>
+								<option value="?board=51.0"> ===&gt; Goods</option>
+								<option value="?board=75.0"> =====&gt; Computer hardware</option>
+								<option value="?board=93.0"> =====&gt; Digital goods</option>
+								<option value="?board=234.0"> =======&gt; Invites &amp; Accounts</option>
+								<option value="?board=217.0"> =====&gt; Collectibles</option>
+								<option value="?board=52.0"> ===&gt; Services</option>
+								<option value="?board=53.0"> ===&gt; Currency exchange</option>
+								<option value="?board=56.0"> ===&gt; Gambling</option>
+								<option value="?board=71.0"> =====&gt; Games and rounds</option>
+								<option value="?board=207.0"> =====&gt; Investor-based games</option>
+								<option value="?board=228.0"> =====&gt; Gambling discussion</option>
+								<option value="?board=65.0"> ===&gt; Lending</option>
+								<option value="?board=88.0"> =====&gt; Long-term offers</option>
+								<option value="?board=78.0"> ===&gt; Securities</option>
+								<option value="?board=73.0"> ===&gt; Auctions</option>
+								<option value="?board=84.0"> ===&gt; Service Announcements</option>
+								<option value="?board=212.0"> =====&gt; Micro Earnings</option>
+								<option value="?board=85.0"> ===&gt; Service Discussion</option>
+								<option value="?board=222.0"> =====&gt; Web Wallets</option>
+								<option value="?board=223.0"> =====&gt; Exchanges</option>
+								<option value="?board=8.0"> =&gt; Trading Discussion</option>
+								<option value="?board=83.0"> ===&gt; Scam Accusations</option>
+								<option value="?board=129.0"> ===&gt; Reputation</option>
+								<option value="" disabled="disabled">-----------------------------</option>
+								<option value="#4">Other</option>
+								<option value="" disabled="disabled">-----------------------------</option>
+								<option value="?board=24.0"> =&gt; Meta</option>
+								<option value="?board=168.0"> ===&gt; Bitcoin Wiki</option>
+								<option value="?board=34.0"> =&gt; Politics &amp; Society</option>
+								<option value="?board=39.0"> =&gt; Beginners &amp; Help</option>
+								<option value="?board=9.0"> =&gt; Off-topic</option>
+								<option value="?board=250.0"> =&gt; Serious discussion</option>
+								<option value="?board=251.0"> ===&gt; Ivory Tower</option>
+								<option value="?board=59.0"> =&gt; Archival</option>
+								<option value="?board=167.0"> ===&gt; New forum software</option>
+								<option value="?board=92.0"> ===&gt; &#1050;&#1086;&#1088;&#1079;&#1080;&#1085;&#1072;</option>
+								<option value="?board=44.0"> ===&gt; CPU/GPU Bitcoin mining hardware</option>
+								<option value="?board=17.0"> ===&gt; Chinese students</option>
+								<option value="?board=25.0"> ===&gt; Obsolete (buying)</option>
+								<option value="?board=26.0"> ===&gt; Obsolete (selling)</option>
+								<option value="?board=99.0"> ===&gt; MultiBit</option>
+								<option value="" disabled="disabled">-----------------------------</option>
+								<option value="#6">Alternate cryptocurrencies</option>
+								<option value="" disabled="disabled">-----------------------------</option>
+								<option value="?board=67.0"> =&gt; Altcoin Discussion</option>
+								<option value="?board=159.0"> =&gt; Announcements (Altcoins)</option>
+								<option value="?board=240.0"> ===&gt; Tokens (Altcoins)</option>
+								<option value="?board=160.0"> =&gt; Mining (Altcoins)</option>
+								<option value="?board=199.0"> ===&gt; Pools (Altcoins)</option>
+								<option value="?board=161.0"> =&gt; Marketplace (Altcoins)</option>
+								<option value="?board=197.0"> ===&gt; Service Announcements (Altcoins)</option>
+								<option value="?board=198.0"> ===&gt; Service Discussion (Altcoins)</option>
+								<option value="?board=238.0"> ===&gt; Bounties (Altcoins)</option>
+								<option value="?board=224.0"> =&gt; Speculation (Altcoins)</option>
+								<option value="" disabled="disabled">-----------------------------</option>
+								<option value="#5">Local</option>
+								<option value="" disabled="disabled">-----------------------------</option>
+								<option value="?board=241.0"> =&gt; &#1575;&#1604;&#1593;&#1585;&#1576;&#1610;&#1577; (Arabic)</option>
+								<option value="?board=242.0"> ===&gt; &#1575;&#1604;&#1593;&#1605;&#1604;&#1575;&#1578; &#1575;&#1604;&#1576;&#1583;&#1610;&#1604;&#1577; (Altcoins)</option>
+								<option value="?board=265.0"> =====&gt; &#1575;&#1604;&#1606;&#1602;&#1575;&#1588;&#1575;&#1578;</option>
+								<option value="?board=253.0"> ===&gt; &#1573;&#1587;&#1578;&#1601;&#1587;&#1575;&#1585;&#1575;&#1578; &#1608; &#1571;&#1587;&#1574;&#1604;&#1577; &#1575;&#1604;&#1605;&#1576;&#1578;&#1583;&#1574;&#1610;&#1606;</option>
+								<option value="?board=266.0"> ===&gt; &#1575;&#1604;&#1578;&#1593;&#1583;&#1610;&#1606;</option>
+								<option value="?board=267.0"> ===&gt; &#1575;&#1604;&#1606;&#1602;&#1575;&#1588;&#1575;&#1578; &#1575;&#1604;&#1571;&#1582;&#1585;&#1609;</option>
+								<option value="?board=271.0"> ===&gt; &#1605;&#1606;&#1589;&#1575;&#1578; &#1575;&#1604;&#1578;&#1576;&#1575;&#1583;&#1604;</option>
+								<option value="?board=191.0"> =&gt; Bahasa Indonesia (Indonesian)</option>
+								<option value="?board=193.0"> ===&gt; Marketplace (Bahasa Indonesia)</option>
+								<option value="?board=194.0"> ===&gt; Mining (Bahasa Indonesia)</option>
+								<option value="?board=192.0"> ===&gt; Altcoins (Bahasa Indonesia)</option>
+								<option value="?board=276.0"> ===&gt; Trading dan Spekulasi</option>
+								<option value="?board=277.0"> ===&gt; Ekonomi, Politik, dan Budaya</option>
+								<option value="?board=278.0"> ===&gt; Topik Lainnya</option>
+								<option value="?board=27.0"> =&gt; Español (Spanish)</option>
+								<option value="?board=31.0"> ===&gt; Mercado y Economía</option>
+								<option value="?board=202.0"> =====&gt; Servicios</option>
+								<option value="?board=203.0"> =====&gt; Trading y especulación</option>
+								<option value="?board=32.0"> ===&gt; Hardware y Minería</option>
+								<option value="?board=33.0"> ===&gt; Esquina Libre</option>
+								<option value="?board=101.0"> ===&gt; Mercadillo</option>
+								<option value="?board=102.0"> =====&gt; Mexico</option>
+								<option value="?board=103.0"> =====&gt; Argentina</option>
+								<option value="?board=104.0"> =====&gt; España</option>
+								<option value="?board=105.0"> =====&gt; Centroamerica y Caribe</option>
+								<option value="?board=130.0"> ===&gt; Primeros pasos y ayuda</option>
+								<option value="?board=151.0"> ===&gt; Altcoins (criptomonedas alternativas)</option>
+								<option value="?board=177.0"> =====&gt; Minería de altcoins</option>
+								<option value="?board=204.0"> =====&gt; Servicios</option>
+								<option value="?board=254.0"> =====&gt; Tokens (Español)</option>
+								<option value="?board=30.0"> =&gt; &#20013;&#25991; (Chinese)</option>
+								<option value="?board=117.0"> ===&gt; &#36339;&#34468;&#24066;&#22330;</option>
+								<option value="?board=118.0"> ===&gt; &#23665;&#23528;&#24065;</option>
+								<option value="?board=119.0"> ===&gt; &#23186;&#20307;</option>
+								<option value="?board=146.0"> ===&gt; &#25366;&#30719;</option>
+								<option value="?board=196.0"> ===&gt; &#31163;&#39064;&#19975;&#37324;</option>
+								<option value="?board=201.0"> =&gt; Hrvatski (Croatian)</option>
+								<option value="?board=220.0"> ===&gt; Trgovina</option>
+								<option value="?board=221.0"> ===&gt; Altcoins (Hrvatski)</option>
+								<option value="?board=273.0"> =====&gt; Announcements (Hrvatski)</option>
+								<option value="?board=272.0"> ===&gt; Off-topic (Hrvatski)</option>
+								<option value="?board=16.0"> =&gt; Deutsch (German)</option>
+								<option value="?board=62.0"> ===&gt; Anfänger und Hilfe</option>
+								<option value="?board=60.0"> ===&gt; Mining (Deutsch)</option>
+								<option value="?board=61.0"> ===&gt; Trading und Spekulation</option>
+								<option value="?board=63.0"> ===&gt; Projektentwicklung</option>
+								<option value="?board=64.0"> ===&gt; Off-Topic (Deutsch)</option>
+								<option value="?board=139.0"> ===&gt; Treffen</option>
+								<option value="?board=140.0"> ===&gt; Presse </option>
+								<option value="?board=152.0"> ===&gt; Altcoins (Deutsch)</option>
+								<option value="?board=270.0"> =====&gt; Announcements (Deutsch)</option>
+								<option value="?board=269.0"> ===&gt; Marktplatz</option>
+								<option value="?board=141.0"> =====&gt; Auktionen</option>
+								<option value="?board=36.0"> =====&gt; Suche</option>
+								<option value="?board=35.0"> =====&gt; Biete</option>
+								<option value="?board=120.0"> =&gt; &#917;&#955;&#955;&#951;&#957;&#953;&#954;&#940; (Greek)</option>
+								<option value="?board=136.0"> ===&gt; &#913;&#947;&#959;&#961;&#940;</option>
+								<option value="?board=195.0"> ===&gt; Mining Discussion (&#917;&#955;&#955;&#951;&#957;&#953;&#954;&#940;)</option>
+								<option value="?board=179.0"> ===&gt; Altcoins (&#917;&#955;&#955;&#951;&#957;&#953;&#954;&#940;)</option>
+								<option value="?board=246.0"> =====&gt; Altcoin Announcements (&#917;&#955;&#955;&#951;&#957;&#953;&#954;&#940;)</option>
+								<option value="?board=247.0"> =====&gt; Altcoin Mining (&#917;&#955;&#955;&#951;&#957;&#953;&#954;&#940;)</option>
+								<option value="?board=95.0"> =&gt; &#1506;&#1489;&#1512;&#1497;&#1514; (Hebrew)</option>
+								<option value="?board=13.0"> =&gt; Français</option>
+								<option value="?board=183.0"> ===&gt; Actualité et News</option>
+								<option value="?board=208.0"> ===&gt; Débutants</option>
+								<option value="?board=47.0"> ===&gt; Discussions générales et utilisation du Bitcoin</option>
+								<option value="?board=48.0"> ===&gt; Mining et Hardware</option>
+								<option value="?board=187.0"> ===&gt; Économie et spéculation</option>
+								<option value="?board=49.0"> ===&gt; Place de marché</option>
+								<option value="?board=209.0"> =====&gt; Échanges</option>
+								<option value="?board=210.0"> =====&gt; Produits et services</option>
+								<option value="?board=211.0"> =====&gt; Petites annonces</option>
+								<option value="?board=188.0"> ===&gt; Le Bitcoin et la loi</option>
+								<option value="?board=54.0"> ===&gt; Wiki, documentation et traduction</option>
+								<option value="?board=186.0"> ===&gt; Développement et technique</option>
+								<option value="?board=184.0"> ===&gt; Vos sites et projets</option>
+								<option value="?board=50.0"> ===&gt; Hors-sujet</option>
+								<option value="?board=149.0"> ===&gt; Altcoins (Français)</option>
+								<option value="?board=258.0"> =====&gt; Annonces</option>
+								<option value="?board=89.0"> =&gt; India</option>
+								<option value="?board=121.0"> ===&gt; Mining (India)</option>
+								<option value="?board=122.0"> ===&gt; Marketplace (India)</option>
+								<option value="?board=123.0"> ===&gt; Regional Languages (India)</option>
+								<option value="?board=124.0"> ===&gt; Press &amp; News from India</option>
+								<option value="?board=125.0"> ===&gt; Alt Coins (India)</option>
+								<option value="?board=126.0"> ===&gt; Buyer/ Seller Reputations (India)</option>
+								<option value="?board=127.0"> ===&gt; Off-Topic (India)</option>
+								<option value="?board=28.0"> =&gt; Italiano (Italian)</option>
+								<option value="?board=153.0"> ===&gt; Guide (Italiano)</option>
+								<option value="?board=169.0"> ===&gt; Progetti</option>
+								<option value="?board=205.0"> ===&gt; Discussioni avanzate e sviluppo</option>
+								<option value="?board=175.0"> ===&gt; Trading, analisi e speculazione</option>
+								<option value="?board=170.0"> ===&gt; Mercato</option>
+								<option value="?board=46.0"> =====&gt; Mercato valute</option>
+								<option value="?board=107.0"> =====&gt; Beni</option>
+								<option value="?board=171.0"> =====&gt; Servizi</option>
+								<option value="?board=172.0"> =====&gt; Esercizi commerciali</option>
+								<option value="?board=173.0"> =====&gt; Hardware/Mining (Italiano)</option>
+								<option value="?board=200.0"> =====&gt; Gambling (Italiano)</option>
+								<option value="?board=162.0"> ===&gt; Accuse scam/truffe</option>
+								<option value="?board=115.0"> ===&gt; Mining (Italiano)</option>
+								<option value="?board=132.0"> ===&gt; Alt-Currencies (Italiano)</option>
+								<option value="?board=176.0"> =====&gt; Annunci</option>
+								<option value="?board=144.0"> ===&gt; Raduni/Meeting (Italiano)</option>
+								<option value="?board=165.0"> ===&gt; Crittografia e decentralizzazione</option>
+								<option value="?board=145.0"> ===&gt; Off-Topic (Italiano)</option>
+								<option value="?board=252.0"> =&gt; &#26085;&#26412;&#35486; (Japanese)</option>
+								<option value="?board=255.0"> ===&gt; &#12450;&#12523;&#12488;&#12467;&#12452;&#12531;</option>
+								<option value="?board=79.0"> =&gt; Nederlands (Dutch)</option>
+								<option value="?board=80.0"> ===&gt; Markt</option>
+								<option value="?board=94.0"> ===&gt; Gokken/lotterijen</option>
+								<option value="?board=116.0"> ===&gt; Mining (Nederlands)</option>
+								<option value="?board=143.0"> ===&gt; Beurzen</option>
+								<option value="?board=147.0"> ===&gt; Alt Coins (Nederlands)</option>
+								<option value="?board=148.0"> ===&gt; Off-topic (Nederlands)</option>
+								<option value="?board=150.0"> ===&gt; Meetings (Nederlands)</option>
+								<option value="?board=275.0"> =&gt; Nigeria (Naija)</option>
+								<option value="?board=279.0"> ===&gt; Politics and society (Naija)</option>
+								<option value="?board=280.0"> ===&gt; Off-topic (Naija)</option>
+								<option value="?board=82.0"> =&gt; &#54620;&#44397;&#50612; (Korean)</option>
+								<option value="?board=182.0"> ===&gt; &#45824;&#52404;&#53076;&#51064; Alt Coins (&#54620;&#44397;&#50612;)</option>
+								<option value="?board=219.0"> =&gt; Pilipinas</option>
+								<option value="?board=243.0"> ===&gt; Altcoins (Pilipinas)</option>
+								<option value="?board=260.0"> =====&gt; Altcoin Announcements (Pilipinas)</option>
+								<option value="?board=268.0"> ===&gt; Pamilihan</option>
+								<option value="?board=274.0"> ===&gt; Others (Pilipinas)</option>
+								<option value="?board=142.0"> =&gt; Polski</option>
+								<option value="?board=163.0"> ===&gt; Tablica og&#322;osze&#324;</option>
+								<option value="?board=164.0"> ===&gt; Alternatywne kryptowaluty</option>
+								<option value="?board=263.0"> =====&gt; Nowe kryptowaluty i tokeny</option>
+								<option value="?board=264.0"> =====&gt; Tablica og&#322;osze&#324; (altcoiny)</option>
+								<option value="?board=29.0"> =&gt; Português (Portuguese)</option>
+								<option value="?board=131.0"> ===&gt; Primeiros Passos (Iniciantes)</option>
+								<option value="?board=69.0"> ===&gt; Economia &amp; Mercado</option>
+								<option value="?board=70.0"> ===&gt; Mineração em Geral</option>
+								<option value="?board=206.0"> ===&gt; Desenvolvimento &amp; Discussões Técnicas</option>
+								<option value="?board=181.0"> ===&gt; Criptomoedas Alternativas</option>
+								<option value="?board=134.0"> ===&gt; Brasil</option>
+								<option value="?board=135.0"> ===&gt; Portugal</option>
+								<option value="?board=10.0"> =&gt; &#1056;&#1091;&#1089;&#1089;&#1082;&#1080;&#1081; (Russian)</option>
+								<option value="?board=22.0"> ===&gt; &#1053;&#1086;&#1074;&#1080;&#1095;&#1082;&#1080;</option>
+								<option value="?board=23.0"> ===&gt; Cep&#1074;&#1080;c&#1099;</option>
+								<option value="?board=236.0"> =====&gt; &#1041;&#1072;&#1088;&#1072;&#1093;&#1086;&#1083;&#1082;&#1072;</option>
+								<option value="?board=237.0"> =====&gt; &#1054;&#1073;&#1084;&#1077;&#1085;&#1085;&#1080;&#1082;&#1080;</option>
+								<option value="?board=90.0"> ===&gt; &#1048;&#1076;&#1077;&#1080;</option>
+								<option value="?board=66.0"> ===&gt; &#1050;&#1086;&#1076;&#1077;&#1088;&#1099;</option>
+								<option value="?board=21.0"> ===&gt; &#1052;&#1072;&#1081;&#1085;&#1077;&#1088;&#1099;</option>
+								<option value="?board=91.0"> ===&gt; &#1055;&#1086;&#1083;&#1080;&#1090;&#1080;&#1082;&#1072;</option>
+								<option value="?board=20.0"> ===&gt; &#1058;&#1088;&#1077;&#1081;&#1076;&#1077;&#1088;&#1099;</option>
+								<option value="?board=72.0"> ===&gt; &#1040;&#1083;&#1100;&#1090;&#1077;&#1088;&#1085;&#1072;&#1090;&#1080;&#1074;&#1085;&#1099;&#1077; &#1082;&#1088;&#1080;&#1087;&#1090;&#1086;&#1074;&#1072;&#1083;&#1102;&#1090;&#1099;</option>
+								<option value="?board=248.0"> =====&gt; &#1058;&#1086;&#1082;&#1077;&#1085;&#1099;</option>
+								<option value="?board=256.0"> =====&gt; &#1041;ay&#1085;&#1090;&#1080; &#1080; a&#1080;p&#1076;po&#1087;&#1099;</option>
+								<option value="?board=55.0"> ===&gt; &#1061;&#1072;&#1081;&#1087;&#1099;</option>
+								<option value="?board=185.0"> ===&gt; &#1056;&#1072;&#1073;&#1086;&#1090;&#1072;</option>
+								<option value="?board=18.0"> ===&gt; &#1056;&#1072;&#1079;&#1085;&#1086;&#1077;</option>
+								<option value="?board=262.0"> ===&gt; O&#1073;cy&#1078;&#1076;e&#1085;&#1080;e Bitcoin</option>
+								<option value="?board=128.0"> =====&gt; &#1053;&#1086;&#1074;&#1086;&#1089;&#1090;&#1080;</option>
+								<option value="?board=19.0"> =====&gt; &#1070;&#1088;&#1080;&#1089;&#1090;&#1099;</option>
+								<option value="?board=108.0"> =&gt; Român&#259; (Romanian)</option>
+								<option value="?board=109.0"> ===&gt; Anunturi importante</option>
+								<option value="?board=110.0"> ===&gt; Offtopic</option>
+								<option value="?board=111.0"> ===&gt; Market</option>
+								<option value="?board=257.0"> =====&gt; Discutii Servicii</option>
+								<option value="?board=166.0"> ===&gt; Minerit</option>
+								<option value="?board=112.0"> ===&gt; Tutoriale</option>
+								<option value="?board=113.0"> ===&gt; Bine ai venit!</option>
+								<option value="?board=114.0"> ===&gt; Presa</option>
+								<option value="?board=259.0"> ===&gt; Altcoins (Monede Alternative)</option>
+								<option value="?board=178.0"> =====&gt; Anunturi Monede Alternative</option>
+								<option value="?board=45.0"> =&gt; Skandinavisk</option>
+								<option value="?board=133.0"> =&gt; Türkçe (Turkish)</option>
+								<option value="?board=180.0"> ===&gt; Bitcoin Haberleri</option>
+								<option value="?board=155.0"> ===&gt; Pazar Alan&#305;</option>
+								<option value="?board=156.0"> ===&gt; Madencilik</option>
+								<option value="?board=189.0"> ===&gt; Ekonomi</option>
+								<option value="?board=190.0"> ===&gt; Servisler</option>
+								<option value="?board=232.0"> =====&gt; Fonlar</option>
+								<option value="?board=229.0"> ===&gt; Proje Geli&#351;tirme</option>
+								<option value="?board=157.0"> ===&gt; Alternatif Kripto-Paralar</option>
+								<option value="?board=235.0"> =====&gt; Madencilik (Alternatif Kripto-Paralar)</option>
+								<option value="?board=239.0"> =====&gt; Duyurular (Alternatif Kripto-Paralar)</option>
+								<option value="?board=158.0"> ===&gt; Konu D&#305;&#351;&#305;</option>
+								<option value="?board=174.0"> ===&gt; Yeni Ba&#351;layanlar &amp; Yard&#305;m</option>
+								<option value="?board=230.0"> ===&gt; Bulu&#351;malar</option>
+								<option value="?board=11.0"> =&gt; Other languages/locations</option>
+						</select> 
+					<input type="button" value="go" onclick="if (this.form.jumpto.options[this.form.jumpto.selectedIndex].value) window.location.href = &#x27;https://bitcointalk.org/index.php&#x27; + this.form.jumpto.options[this.form.jumpto.selectedIndex].value;" />
+					</form>
+				</td>
+			</tr>
+		</table>
+	</div>
+<script language="JavaScript" type="text/javascript" src="https://bitcointalk.org/Themes/default/xml_board.js"></script>
+<script language="JavaScript" type="text/javascript"><!-- // --><![CDATA[
+
+	// Hide certain bits during topic edit.
+	hide_prefixes.push("lockicon", "stickyicon", "pages", "newicon");
+
+	// Use it to detect when we've stopped editing.
+	document.onclick = modify_topic_click;
+
+	var mouse_on_div;
+	function modify_topic_click()
+	{
+		if (in_edit_mode == 1 && mouse_on_div == 0)
+			modify_topic_save("994327371671e2cb72254a8764117c82");
+	}
+
+	function modify_topic_keypress(oEvent)
+	{
+		if (typeof(oEvent.keyCode) != "undefined" && oEvent.keyCode == 13)
+		{
+			modify_topic_save("994327371671e2cb72254a8764117c82");
+			if (typeof(oEvent.preventDefault) == "undefined")
+				oEvent.returnValue = false;
+			else
+				oEvent.preventDefault();
+		}
+	}
+
+	// For templating, shown when an inline edit is made.
+	function modify_topic_show_edit(subject)
+	{
+		// Just template the subject.
+		setInnerHTML(cur_subject_div, '<input type="text" name="subject" value="' + subject + '" size="60" style="width: 99%;"  maxlength="80" onkeypress="modify_topic_keypress(event)" /><input type="hidden" name="topic" value="' + cur_topic_id + '" /><input type="hidden" name="msg" value="' + cur_msg_id.substr(4) + '" />');
+	}
+
+	// And the reverse for hiding it.
+	function modify_topic_hide_edit(subject)
+	{
+		// Re-template the subject!
+		setInnerHTML(cur_subject_div, '<a href="https://bitcointalk.org/index.php?topic=' + cur_topic_id + '.0">' + subject + '</a>');
+	}
+
+// ]]></script>
+	</div><script type="text/javascript">
+//<!--
+Array.prototype.forEach.call(document.getElementsByClassName("userimg"), checkImg);
+
+(function ()
+{
+   const allCodeHeaders = document.querySelectorAll("div.codeheader");
+   for (const codeHeader of allCodeHeaders)
+   {
+      codeHeader.style.cursor = "help";
+      codeHeader.title = "(Click/tap to select contents)";
+      codeHeader.onclick = function ()
+      {
+         const range = document.createRange();
+         const selection = document.getSelection();
+         range.selectNodeContents(codeHeader.nextElementSibling);
+         selection.removeAllRanges();
+         selection.addRange(range);
+         return false;
+      };
+   }
+})();
+//-->
+</script>
+
+	<div id="footerarea" style="text-align: center; padding-bottom: 1ex;">
+		<script language="JavaScript" type="text/javascript"><!-- // --><![CDATA[
+			function smfFooterHighlight(element, value)
+			{
+				element.src = smf_images_url + "/" + (value ? "h_" : "") + element.id + ".gif";
+			}
+		// ]]></script>
+		<table cellspacing="0" cellpadding="3" border="0" align="center" width="100%">
+			<tr>
+				<td width="28%" valign="middle" align="right">
+					<a href="https://example.test/link-2" target="_blank"><img id="powered-mysql" src="https://bitcointalk.org/Themes/custom1/images/powered-mysql.gif" alt="Powered by MySQL" width="54" height="20" style="margin: 5px 16px;" onmouseover="smfFooterHighlight(this, true);" onmouseout="smfFooterHighlight(this, false);" /></a>
+					<a href="https://example.test/link-3" target="_blank"><img id="powered-php" src="https://bitcointalk.org/Themes/custom1/images/powered-php.gif" alt="Powered by PHP" width="54" height="20" style="margin: 5px 16px;" onmouseover="smfFooterHighlight(this, true);" onmouseout="smfFooterHighlight(this, false);" /></a>
+				</td>
+				<td valign="middle" align="center" style="white-space: nowrap;">
+					
+		<span class="smalltext" style="display: inline; visibility: visible; font-family: Verdana, Arial, sans-serif;"><a href="https://example.test/link-4" title="External link" target="_blank">External link</a> | 
+<a href="https://example.test/link-5" title="External link" target="_blank">External link</a>
+		</span>
+				</td>
+				<td width="28%" valign="middle" align="left">
+					<a href="https://example.test/link-6" target="_blank"><img id="valid-xhtml10" src="https://bitcointalk.org/Themes/custom1/images/valid-xhtml10.gif" alt="Valid XHTML 1.0!" width="54" height="20" style="margin: 5px 16px;" onmouseover="smfFooterHighlight(this, true);" onmouseout="smfFooterHighlight(this, false);" /></a>
+					<a href="https://example.test/link-7" target="_blank"><img id="valid-css" src="https://bitcointalk.org/Themes/custom1/images/valid-css.gif" alt="Valid CSS!" width="54" height="20" style="margin: 5px 16px;" onmouseover="smfFooterHighlight(this, true);" onmouseout="smfFooterHighlight(this, false);" /></a>
+				</td>
+			</tr>
+		</table>
+		<script language="JavaScript" type="text/javascript"><!-- // --><![CDATA[
+			window.addEventListener("load", smf_codeFix, false);
+
+			function smf_codeFix()
+			{
+				var codeFix = document.getElementsByTagName ? document.getElementsByTagName("div") : document.all.tags("div");
+
+				for (var i = 0; i < codeFix.length; i++)
+				{
+					if ((codeFix[i].className == "code" || codeFix[i].className == "post" || codeFix[i].className == "signature") && codeFix[i].offsetHeight < 20)
+						codeFix[i].style.height = (codeFix[i].offsetHeight + 20) + "px";
+				}
+			}
+		// ]]></script>
+	</div>
+	<div id="ajax_in_progress" style="display: none;">Loading...</div>
+</body></html>

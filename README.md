@@ -132,6 +132,7 @@ docker compose --profile demo down
 
 Other things to try:
 
+- Simulate failures on demand (local fixture server only) with query parameters on a BIP URL: `fail=<status>`, `retry_after=<seconds or HTTP date>`, `delay=<duration>` (a timeout when longer than `FETCH_TIMEOUT`) and `times=<n>` (fail only the first n requests, then serve the page). For example `docker compose run --rm crawlctl submit -max-depth 0 'http://fixture-server:8080/9/?fail=503&times=1'` is retried once and then succeeds. Two consecutive 429/5xx responses stop the site until it is resumed, as for a real site.
 - Seed a BIP page directly with `-max-depth 0`, for example `docker compose run --rm crawlctl submit -max-depth 0 http://fixture-server:8080/9/`. With the default depth 1, its links would lead to BIPs the fixture server does not have (recorded as failed with HTTP 404).
 - Without `CRAWLER_CONTACT`, submitting a real site is refused before anything is recorded: `crawlctl submit https://bips.dev/` fails with "CRAWLER_CONTACT is required to fetch a real site". Do not set a contact and submit bips.dev unless the live crawl has been authorized ([docs/compliance.md](docs/compliance.md)).
 - Stop a site by hand and resume it (D-51 to D-53). Stop it, then submit a crawl, which is refused while the site is stopped; a crawl that was already running keeps its waiting URLs as `pending`:
@@ -239,7 +240,8 @@ internal/
   robots/       robots.txt parser (RFC 9309) and the shared, Redis-cached checker
   ratelimit/    per-host request rate shared by all workers (Redis, Lua)
   sitestop/     site-wide stop: stop rules, the PostgreSQL stop record, manual resume
-  e2e/          end-to-end pipeline integration tests
+  failsim/      on-demand failures (delays, timeouts, error statuses, Retry-After) for the local test servers
+  e2e/          end-to-end pipeline integration tests, including the failure scenarios
   testenv/      safety checks and setup for integration tests
   sites/        code-defined site registry and live-fetch gate
     bips/       Site A adapter (bips.dev), its saved HTML fixtures and the synthetic home page

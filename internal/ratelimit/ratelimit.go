@@ -1,8 +1,22 @@
 // Package ratelimit is the per-domain request rate limit shared by all
 // workers (POL-2, D-47). Each host has a "next free slot" time in Redis. A
 // request atomically reserves the next slot with a Lua script (using Redis'
-// own clock, so worker clocks do not matter) and waits until it starts, so
-// all workers together send at most one request per interval to a host.
+// own clock, so worker clocks do not matter) and waits until it starts.
+//
+// Work still happens between a slot and the request (the site-stop check,
+// which queries PostgreSQL and Redis), and it can be slow (a cold
+// connection, a stall). So, as the last step before sending, the request
+// also claims the host's send time (Claim): a request is sent only once the
+// previous one to the host was claimed at least an interval ago, by Redis'
+// clock. All workers together therefore claim at most one request per
+// interval for a host, even when one request was delayed after its slot (R-10).
+//
+// Limitation: the claim is taken before the HTTP client connects. Opening a
+// new connection (TCP, TLS, a proxy) and writing the request happen after
+// it, so a request whose connection set-up is slow can still reach the
+// remote server less than an interval before the next one. The claim spaces
+// what the crawler starts to send; it cannot guarantee the spacing of
+// arrivals at the server.
 package ratelimit
 
 import (
@@ -29,8 +43,28 @@ const LateTolerance = 10 * time.Millisecond
 // returns a BusyError and the task is retried later.
 const maxLateWakes = 3
 
-// keyPrefix namespaces the limiter's Redis keys.
-const keyPrefix = "bgw:rate:"
+// keyPrefix namespaces the limiter's slot keys, sentKeyPrefix its send-time
+// keys (the Redis time of the host's last claimed send, in µs).
+const (
+	keyPrefix     = "bgw:rate:"
+	sentKeyPrefix = "bgw:rate-sent:"
+)
+
+// claim atomically claims the host's send time. KEYS[1]: the host's
+// send-time key. ARGV[1]: interval in µs. Returns 0 when the send was
+// claimed (the key now holds Redis' current time), otherwise the µs to wait
+// until an interval has passed since the last claimed send.
+var claim = redis.NewScript(`
+local t = redis.call('TIME')
+local now = tonumber(t[1]) * 1000000 + tonumber(t[2])
+local last = tonumber(redis.call('GET', KEYS[1]) or '0')
+local wait = last + tonumber(ARGV[1]) - now
+if wait > 0 then
+  return wait
+end
+redis.call('SET', KEYS[1], string.format('%.0f', now), 'PX', math.ceil(tonumber(ARGV[1]) / 1000) + 1000)
+return 0
+`)
 
 // reserve atomically reserves the next free slot of a host.
 // KEYS[1]: the host's key. ARGV[1]: interval in µs. ARGV[2]: max wait in µs.
@@ -131,4 +165,36 @@ func (l *Limiter) Wait(ctx context.Context, host string, interval time.Duration)
 		// closely and precede the next slot's. Reserve a new slot instead.
 	}
 	return &BusyError{Host: host, Wait: interval}
+}
+
+// Claim is the last step before a request to host is sent, after Wait and
+// any other check: it returns once at least interval has passed since the
+// previous request claimed by any worker, by Redis' clock, and records this
+// one. Waiting here only ever delays a request. When several workers wait
+// for the same moment, one claims it and the others wait again; a request
+// gives up with a *BusyError (nothing claimed, retried later) only once its
+// waits would add up to more than the max wait. It returns the context's
+// error if ctx ends first.
+func (l *Limiter) Claim(ctx context.Context, host string, interval time.Duration) error {
+	if interval <= 0 {
+		return errors.New("ratelimit: interval must be positive")
+	}
+	var waited time.Duration
+	for {
+		us, err := claim.Run(ctx, l.rdb, []string{sentKeyPrefix + host}, interval.Microseconds()).Int64()
+		if err != nil {
+			return fmt.Errorf("ratelimit: claiming a send to %s: %w", host, err)
+		}
+		if us <= 0 {
+			return nil
+		}
+		wait := time.Duration(us) * time.Microsecond
+		if waited+wait > l.maxWait {
+			return &BusyError{Host: host, Wait: wait}
+		}
+		if err := l.sleep(ctx, wait); err != nil {
+			return err
+		}
+		waited += wait
+	}
 }

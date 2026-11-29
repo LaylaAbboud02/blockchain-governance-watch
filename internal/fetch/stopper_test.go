@@ -67,10 +67,16 @@ func (l recordingLimiter) Wait(context.Context, string, time.Duration) error {
 	return nil
 }
 
+func (l recordingLimiter) Claim(context.Context, string, time.Duration) error {
+	*l.events = append(*l.events, "claim")
+	return nil
+}
+
 var errStopped = fmt.Errorf("%w: test stop", ErrSiteStopped)
 
-// The stop is checked immediately before every request: after the
-// rate-limit wait, for the first request, each redirect and robots.txt.
+// The stop is checked right before every request: after the rate-limit
+// wait, for the first request, each redirect and robots.txt; only the send
+// time claim comes after it, as the very last step (R-10).
 func TestStopIsCheckedRightBeforeEveryRequest(t *testing.T) {
 	srv := newCountingServer(t, redirecting)
 	var events []string
@@ -83,7 +89,7 @@ func TestStopIsCheckedRightBeforeEveryRequest(t *testing.T) {
 	if _, err := f.FetchRobots(context.Background(), site); err != nil {
 		t.Fatal(err)
 	}
-	want := "[wait authorize wait authorize observe 200 wait authorize observe 200]"
+	want := "[wait authorize claim wait authorize claim observe 200 wait authorize claim observe 200]"
 	if got := fmt.Sprint(events); got != want {
 		t.Errorf("events = %s, want %s", got, want)
 	}

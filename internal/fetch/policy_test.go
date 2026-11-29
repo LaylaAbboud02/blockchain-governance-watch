@@ -36,10 +36,12 @@ func (g *fakeGate) Allow(_ context.Context, _ sites.Site, url string) error {
 }
 
 type fakeLimiter struct {
-	mu    sync.Mutex
-	calls []string
-	delay time.Duration
-	err   error
+	mu       sync.Mutex
+	calls    []string // Wait calls
+	claims   []string // Claim calls
+	delay    time.Duration
+	err      error // returned by Wait
+	claimErr error // returned by Claim
 }
 
 func (l *fakeLimiter) Wait(_ context.Context, host string, interval time.Duration) error {
@@ -48,6 +50,79 @@ func (l *fakeLimiter) Wait(_ context.Context, host string, interval time.Duratio
 	l.mu.Unlock()
 	time.Sleep(l.delay)
 	return l.err
+}
+
+func (l *fakeLimiter) Claim(_ context.Context, host string, interval time.Duration) error {
+	l.mu.Lock()
+	l.claims = append(l.claims, fmt.Sprintf("%s every %v", host, interval))
+	l.mu.Unlock()
+	return l.claimErr
+}
+
+// claimLimiter fails the claims for which fail(n) returns an error; n
+// counts claims from 1.
+type claimLimiter struct {
+	mu     sync.Mutex
+	n      int
+	claims []string
+	fail   func(n int) error
+}
+
+func (l *claimLimiter) Wait(context.Context, string, time.Duration) error { return nil }
+
+func (l *claimLimiter) Claim(_ context.Context, host string, _ time.Duration) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.n++
+	l.claims = append(l.claims, host)
+	return l.fail(l.n)
+}
+
+// A redirect whose send cannot be claimed is not followed: the first
+// request is sent, the redirect target is not requested.
+func TestUnclaimedRedirectIsNotFollowed(t *testing.T) {
+	srv := newCountingServer(t, redirecting)
+	limiter := &claimLimiter{fail: func(n int) error {
+		if n == 2 {
+			return busy{after: 2 * time.Second}
+		}
+		return nil
+	}}
+	_, err := newFetcher(t, Options{Limiter: limiter}).Fetch(context.Background(), limitedSite(t, srv.URL), srv.URL+"/9")
+	wantFetchError(t, err, KindRateLimited, true)
+	if srv.count("/9") != 1 || srv.count("/9/") != 0 {
+		t.Errorf("requests: /9 %d, /9/ %d; want the first only", srv.count("/9"), srv.count("/9/"))
+	}
+}
+
+// robots.txt is not requested without a claimed send time either.
+func TestUnclaimedRobotsTxtIsNotSent(t *testing.T) {
+	srv := newCountingServer(t, htmlHandler(page))
+	limiter := &claimLimiter{fail: func(int) error { return busy{after: time.Second} }}
+	_, err := newFetcher(t, Options{Limiter: limiter}).FetchRobots(context.Background(), limitedSite(t, srv.URL))
+	wantFetchError(t, err, KindRateLimited, true)
+	if srv.count("/robots.txt") != 0 || len(limiter.claims) != 1 {
+		t.Errorf("robots.txt requested %d times after %d claims; want 0 after 1", srv.count("/robots.txt"), len(limiter.claims))
+	}
+}
+
+// A send that cannot be claimed in time (the previous request to the host
+// was too recent for too long) is not sent; it is retried after the delay.
+func TestUnclaimedSendIsNotSent(t *testing.T) {
+	srv := newCountingServer(t, htmlHandler(page))
+	limiter := &fakeLimiter{claimErr: busy{after: 3 * time.Second}}
+	_, err := newFetcher(t, Options{Limiter: limiter}).Fetch(context.Background(), limitedSite(t, srv.URL), srv.URL+"/9/")
+	wantFetchError(t, err, KindRateLimited, true)
+	var fe *Error
+	if errors.As(err, &fe) && fe.RetryAfter != 3*time.Second {
+		t.Errorf("RetryAfter = %v, want 3s", fe.RetryAfter)
+	}
+	if srv.count("/9/") != 0 {
+		t.Error("request sent without a claimed send time")
+	}
+	if len(limiter.calls) != 1 || len(limiter.claims) != 1 {
+		t.Errorf("waits %v, claims %v; want one each", limiter.calls, limiter.claims)
+	}
 }
 
 type busy struct{ after time.Duration }
@@ -194,6 +269,8 @@ type limiterFunc func(ctx context.Context, host string, d time.Duration) error
 func (f limiterFunc) Wait(ctx context.Context, host string, d time.Duration) error {
 	return f(ctx, host, d)
 }
+
+func (limiterFunc) Claim(context.Context, string, time.Duration) error { return nil }
 
 func TestSiteWithoutRateIsRefusedWhenLimiting(t *testing.T) {
 	srv := newCountingServer(t, htmlHandler(page))

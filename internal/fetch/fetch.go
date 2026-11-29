@@ -93,10 +93,18 @@ type Gate interface {
 	Allow(ctx context.Context, site sites.Site, rawURL string) error
 }
 
-// Limiter reserves a request slot for a host and waits for it (D-47). Its
-// errors are retryable; one with a RetryAfter() method says when to retry.
+// Limiter spaces requests per host across all workers (D-47). Its errors
+// are retryable; one with a RetryAfter() method says when to retry.
 type Limiter interface {
+	// Wait reserves a request slot for the host and waits for it.
 	Wait(ctx context.Context, host string, interval time.Duration) error
+	// Claim is called last before the request is sent (after the site-stop
+	// authorization): it waits until at least interval has passed since the
+	// previous request to the host was claimed, so a delay after the slot
+	// cannot bring two claims closer together (R-10). Connection set-up after
+	// the claim is not covered: arrival spacing at the server is not
+	// guaranteed when a connection is slow to open.
+	Claim(ctx context.Context, host string, interval time.Duration) error
 }
 
 // Stopper is the site-wide stop shared by all workers (D-51).
@@ -523,8 +531,13 @@ func (f *Fetcher) checkSite(site sites.Site, rawURL string, methods ...sites.Fet
 	return norm, nil
 }
 
-// policies asks the gate (when gated), waits for a request slot and then,
-// immediately before the request is sent, checks the site stop (D-51).
+// policies asks the gate (when gated), waits for a request slot, checks the
+// site stop (D-51) and finally claims the send time, so the request is
+// released at least an interval after the previous one to the host however
+// long the steps after the slot took (R-10); connection set-up still follows. Nothing is sent if any step fails; a
+// ticket from an authorization whose claim fails is never used, which the
+// stop rules treat like a request without a success (they can only stop
+// sooner).
 func (f *Fetcher) policies(ctx context.Context, site sites.Site, target string, gated bool) (Ticket, error) {
 	if gated && f.gate != nil {
 		if err := f.gate.Allow(ctx, site, target); err != nil {
@@ -536,10 +549,20 @@ func (f *Fetcher) policies(ctx context.Context, site sites.Site, target string, 
 			return Ticket{}, err
 		}
 	}
+	var ticket Ticket
 	if f.stopper != nil {
-		return f.stopper.Authorize(ctx, site)
+		t, err := f.stopper.Authorize(ctx, site)
+		if err != nil {
+			return Ticket{}, err
+		}
+		ticket = t
 	}
-	return Ticket{}, nil
+	if f.limiter != nil {
+		if err := f.limiter.Claim(ctx, site.Host, site.RateInterval); err != nil {
+			return Ticket{}, err
+		}
+	}
+	return ticket, nil
 }
 
 // observe reports a response to the Stopper. A stop becomes a KindStopped

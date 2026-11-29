@@ -241,3 +241,117 @@ func TestAlwaysLateWorkerSendsNothing(t *testing.T) {
 		t.Errorf("Wait() = %v, want BusyError to retry after one interval", err)
 	}
 }
+
+// TestClaimSpacesSendsAfterADelayedRequest (R-10): worker A takes the first
+// slot but is held up for 80 ms before sending (for example a slow site-stop
+// check); worker B takes the next slot on time. Without the claim, B would
+// send 80 ms less than an interval after A. With it, B's send waits until an
+// interval after A's.
+func TestClaimSpacesSendsAfterADelayedRequest(t *testing.T) {
+	l := New(client(t), time.Second)
+	const host, interval, delay = "example.test", 200 * time.Millisecond, 80 * time.Millisecond
+	ctx := context.Background()
+
+	if err := l.Wait(ctx, host, interval); err != nil { // A: first slot
+		t.Fatal(err)
+	}
+	bDone := make(chan time.Time, 1)
+	errs := make(chan error, 1)
+	go func() { // B: next slot, then claims at once
+		if err := l.Wait(ctx, host, interval); err != nil {
+			errs <- err
+			return
+		}
+		if err := l.Claim(ctx, host, interval); err != nil {
+			errs <- err
+			return
+		}
+		bDone <- time.Now()
+	}()
+	time.Sleep(delay) // A is held up after its slot
+	if err := l.Claim(ctx, host, interval); err != nil {
+		t.Fatal(err)
+	}
+	aSent := time.Now()
+	select {
+	case err := <-errs:
+		t.Fatal(err)
+	case bSent := <-bDone:
+		// The claims use Redis' clock; allow the reply's round trip.
+		if gap := bSent.Sub(aSent); gap < interval-5*time.Millisecond {
+			t.Errorf("B sent %v after A, want at least %v (A was %v late)", gap, interval, delay)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("B never claimed")
+	}
+}
+
+// TestConcurrentClaimsAreSpaced: callers claiming at the same instant, with
+// or without slots, all send, one interval apart in some order. With a max
+// wait too short for all of them, the claimed sends are still spaced and
+// the others get a BusyError (they send nothing and are retried later).
+func TestConcurrentClaimsAreSpaced(t *testing.T) {
+	const interval = 60 * time.Millisecond
+	run := func(maxWait time.Duration, withSlot bool) (sent []time.Time, busy int) {
+		l := New(client(t), maxWait)
+		var mu sync.Mutex
+		var wg sync.WaitGroup
+		for range 6 {
+			wg.Go(func() {
+				if withSlot {
+					if err := l.Wait(context.Background(), "example.test", interval); err != nil {
+						t.Error(err)
+						return
+					}
+				}
+				err := l.Claim(context.Background(), "example.test", interval)
+				mu.Lock()
+				defer mu.Unlock()
+				var b *BusyError
+				switch {
+				case err == nil:
+					sent = append(sent, time.Now())
+				case errors.As(err, &b):
+					busy++
+				default:
+					t.Error(err)
+				}
+			})
+		}
+		wg.Wait()
+		slices.SortFunc(sent, func(a, b time.Time) int { return a.Compare(b) })
+		for i := 1; i < len(sent); i++ {
+			if gap := sent[i].Sub(sent[i-1]); gap < interval-5*time.Millisecond {
+				t.Errorf("sends %d and %d %v apart, want at least %v", i-1, i, gap, interval)
+			}
+		}
+		return sent, busy
+	}
+	for _, withSlot := range []bool{true, false} {
+		if sent, busy := run(time.Second, withSlot); len(sent) != 6 || busy != 0 {
+			t.Errorf("slots %v: %d sent, %d busy; want all 6 sent", withSlot, len(sent), busy)
+		}
+	}
+	// 150 ms is enough for the first three claims (0, 60 and 120 ms) only.
+	if sent, busy := run(150*time.Millisecond, false); len(sent) < 2 || len(sent) > 3 || len(sent)+busy != 6 {
+		t.Errorf("short max wait: %d sent, %d busy; want 2-3 sent and the rest busy", len(sent), busy)
+	}
+}
+
+// TestClaimTooFarAwayIsBusy: a claim that would wait longer than the max
+// wait records nothing and reports when to retry.
+func TestClaimTooFarAwayIsBusy(t *testing.T) {
+	l := New(client(t), 100*time.Millisecond)
+	ctx := context.Background()
+	if err := l.Claim(ctx, "example.test", 2*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	err := l.Claim(ctx, "example.test", 2*time.Second)
+	var busy *BusyError
+	if !errors.As(err, &busy) || busy.RetryAfter() < time.Second {
+		t.Fatalf("second claim = %v, want BusyError with a retry after about 2s", err)
+	}
+	if err := l.Claim(ctx, "example.test", 0); err == nil {
+		t.Fatal("Claim accepted a zero interval")
+	}
+}

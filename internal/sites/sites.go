@@ -19,8 +19,14 @@ import (
 // FetchMethod selects how a site's pages are fetched (T2-3).
 type FetchMethod string
 
-// FetchHTTP fetches pages with plain HTTP. A headless-browser method arrives with Site B.
-const FetchHTTP FetchMethod = "http"
+const (
+	// FetchHTTP fetches pages with plain HTTP.
+	FetchHTTP FetchMethod = "http"
+	// FetchBrowser renders pages in a headless browser (T2-2). The browser
+	// has no network of its own: the page and every request it makes go
+	// through the policy-checked HTTP fetcher (package browser).
+	FetchBrowser FetchMethod = "browser"
+)
 
 // Extractor turns a fetched page into a cleaned document. pageURL is the
 // normalized URL the page was requested with.
@@ -77,6 +83,10 @@ type Site struct {
 	Host string
 	// Method is how pages are fetched.
 	Method FetchMethod
+	// RenderWait is the CSS selector of an element that exists only once a
+	// page has been rendered. Required for FetchBrowser sites, which are
+	// read when it appears; unused for others.
+	RenderWait string
 	// FetchEnabled allows network requests to this site. It is false for every
 	// real site until live crawling is explicitly authorized (D-27, D-32,
 	// D-49). Tests enable it for local servers.
@@ -123,7 +133,16 @@ func (s Site) Validate() error {
 			errs = append(errs, fmt.Errorf("host %q is not a local host, so the site cannot be marked local", s.Host))
 		}
 	}
-	if s.Method != FetchHTTP {
+	switch s.Method {
+	case FetchHTTP:
+		if s.RenderWait != "" {
+			errs = append(errs, errors.New("render wait selector set for a plain-HTTP site"))
+		}
+	case FetchBrowser:
+		if strings.TrimSpace(s.RenderWait) == "" {
+			errs = append(errs, errors.New("browser site needs a render wait selector"))
+		}
+	default:
 		errs = append(errs, fmt.Errorf("unsupported fetch method %q", s.Method))
 	}
 	if s.Extract == nil {

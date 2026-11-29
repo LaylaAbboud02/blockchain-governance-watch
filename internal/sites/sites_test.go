@@ -18,6 +18,8 @@ func TestSiteValidate(t *testing.T) {
 	valid := []Site{
 		testSite("bips", "https", "bips.dev", false),
 		testSite("local", "http", "127.0.0.1:54321", true),
+		{Name: "rendered", Scheme: "http", Host: "127.0.0.1:54322", Method: FetchBrowser, RenderWait: "#content",
+			Extract: noopExtract},
 	}
 	for _, s := range valid {
 		if err := s.Validate(); err != nil {
@@ -32,8 +34,12 @@ func TestSiteValidate(t *testing.T) {
 		"uppercase host":     testSite("x", "https", "BIPS.dev", false),
 		"default port":       testSite("x", "https", "bips.dev:443", false),
 		"host with path":     testSite("x", "https", "bips.dev/9", false),
-		"unsupported method": {Name: "x", Scheme: "https", Host: "bips.dev", Method: "browser", Extract: noopExtract},
-		"missing extractor":  {Name: "x", Scheme: "https", Host: "bips.dev", Method: FetchHTTP},
+		"unsupported method": {Name: "x", Scheme: "https", Host: "bips.dev", Method: "ftp", Extract: noopExtract},
+		"browser without render wait": {Name: "x", Scheme: "https", Host: "gov.example", Method: FetchBrowser,
+			Extract: noopExtract},
+		"render wait on HTTP site": {Name: "x", Scheme: "https", Host: "bips.dev", Method: FetchHTTP,
+			RenderWait: "#content", Extract: noopExtract},
+		"missing extractor": {Name: "x", Scheme: "https", Host: "bips.dev", Method: FetchHTTP},
 		"listing without links": {Name: "x", Scheme: "https", Host: "bips.dev", Method: FetchHTTP, Extract: noopExtract,
 			IsListing: func(string) bool { return true }},
 		"negative limits": {Name: "x", Scheme: "https", Host: "bips.dev", Method: FetchHTTP, Extract: noopExtract,

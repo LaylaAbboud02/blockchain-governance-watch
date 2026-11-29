@@ -176,6 +176,11 @@ golangci-lint run ./...
 
 Unit tests never contact live websites; they use saved HTML fixtures.
 
+The headless-browser tests (`internal/browser`) start the locally installed
+Google Chrome or Chromium against local test servers only; the browser has no
+network of its own. Without a browser they are skipped, except in CI
+(`CI` set), where a missing browser fails them.
+
 ### Integration tests
 
 Integration tests (build tag `integration`) run the store and the whole crawl pipeline against a real PostgreSQL and Redis, with local HTTP test servers only. They **wipe their data**, so they need **dedicated, disposable** instances, and they check before touching anything:
@@ -233,7 +238,8 @@ internal/
   urlnorm/      URL normalization (the deduplication key)
   document/     document model, validation and content hash
   clean/        generic HTML-to-blocks cleaning (goquery)
-  fetch/        generic HTTP fetcher (limits, redirect checks, error classification)
+  fetch/        generic HTTP fetcher (limits, redirect checks, error classification) and fetch-method routing
+  browser/      headless-browser fetcher (chromedp); every browser request goes through fetch/
   queue/        crawl task definition and retry delay policy (Asynq)
   worker/       crawl task handler and worker server setup
   dispatcher/   claims pending work, enqueues it and reconciles with the queue

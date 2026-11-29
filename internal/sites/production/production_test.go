@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os/exec"
+	"strings"
 	"testing"
 	"time"
 
@@ -194,5 +196,36 @@ func TestSiteAReadiness(t *testing.T) {
 	}
 	if _, err := demo.CheckFetch(DemoFixtureSeedURL); err != nil {
 		t.Errorf("demo seed: %v", err)
+	}
+}
+
+// No headless browser is deployed yet (O-4): the worker routes only plain
+// HTTP (cmd/worker), so no production site may use the browser method until
+// Site B and its deployment are approved.
+func TestNoProductionSiteUsesTheBrowserYet(t *testing.T) {
+	r, err := Registry()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range r.Sites() {
+		if s.Method != sites.FetchHTTP {
+			t.Errorf("site %q uses fetch method %q; only plain HTTP is deployed", s.Name, s.Method)
+		}
+	}
+}
+
+// The browser fetcher is not deployed (O-4): no service may link it, so it
+// cannot be used for a real site by accident. Lifting this is part of the
+// approved browser-worker deployment (M5-B or later).
+func TestNoServiceLinksTheBrowserFetcher(t *testing.T) {
+	const module = "github.com/LaylaAbboud02/blockchain-governance-watch"
+	out, err := exec.Command("go", "list", "-deps", module+"/cmd/...").Output()
+	if err != nil {
+		t.Fatalf("go list: %v", err)
+	}
+	for _, pkg := range strings.Fields(string(out)) {
+		if pkg == module+"/internal/browser" || strings.HasPrefix(pkg, "github.com/chromedp/") {
+			t.Errorf("a service links %s", pkg)
+		}
 	}
 }

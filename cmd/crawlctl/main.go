@@ -11,6 +11,9 @@
 //	crawlctl dlq list [-page N] [-page-size N]
 //	                               list the dead-letter queue (archived crawl tasks) with
 //	                               their PostgreSQL state; read-only
+//	crawlctl dlq retry CRAWL_URL_ID
+//	                               retry one failed crawl URL of a local site from the
+//	                               dead-letter queue (D-58); real sites are refused
 //
 // Without flags a crawl is a full crawl with its site's limits (bips.dev: 250
 // pages, depth 1). An incremental crawl sends If-None-Match/If-Modified-Since
@@ -22,6 +25,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"flag"
@@ -66,6 +70,10 @@ const usage = `usage:
                                  list the dead-letter queue: archived crawl tasks with
                                  URL, crawl, last error, attempts and PostgreSQL state,
                                  oldest first (page size 1-100, default 20); read-only
+  crawlctl dlq retry CRAWL_URL_ID
+                                 retry one archived crawl URL: only if its PostgreSQL row
+                                 is failed and its site is local and not stopped; real
+                                 sites (bips.dev) are always refused
 `
 
 // errUsage reports invalid arguments; main prints the usage text.
@@ -88,8 +96,20 @@ func run(args []string, out io.Writer) error {
 	opts := submit.Defaults()
 	var text string // stop-site reason or resume-site note
 	page, pageSize := 1, dlq.DefaultPageSize
+	var retryID int64
 	switch args[0] {
 	case "dlq":
+		if args[1] == "retry" {
+			if len(args) != 3 {
+				return fmt.Errorf("%w: dlq retry needs one crawl URL ID", errUsage)
+			}
+			id, err := strconv.ParseInt(args[2], 10, 64)
+			if err != nil || id <= 0 {
+				return fmt.Errorf("%w: invalid crawl URL ID %q", errUsage, args[2])
+			}
+			retryID = id
+			break
+		}
 		if args[1] != "list" {
 			return fmt.Errorf("%w: unknown dlq command %q", errUsage, args[1])
 		}
@@ -154,6 +174,9 @@ func run(args []string, out io.Writer) error {
 
 	switch args[0] {
 	case "dlq":
+		if retryID > 0 {
+			return dlqRetry(ctx, cfg, st, retryID, out)
+		}
 		return dlqList(ctx, cfg.RedisAddr, st, page, pageSize, out)
 	case "stop-site", "resume-site":
 		return siteCommand(ctx, args[0], args[1], text, cfg.RedisAddr, st, out)
@@ -238,6 +261,45 @@ func dlqList(ctx context.Context, redisAddr string, st *store.Store, page, pageS
 		return err
 	}
 	return dlq.Write(out, p)
+}
+
+// dlqRetry retries one dead-letter entry (D-58). Every attempt is logged to
+// stderr as one JSON line: the retry, or why it was refused or failed. The
+// line holds IDs, the site, the URL and error text, never configuration
+// values or credentials. It is not a durable audit history.
+func dlqRetry(ctx context.Context, cfg config.Config, st *store.Store, id int64, out io.Writer) (err error) {
+	logger := slog.New(slog.NewJSONHandler(os.Stderr, nil)).With("service", "crawlctl", "action", "dlq retry")
+	defer func() {
+		if err != nil {
+			logger.Warn("admin retry not done", "crawl_url_id", id, "refused", errors.Is(err, dlq.ErrNotEligible), "error", err.Error())
+		}
+	}()
+	if cfg.RedisAddr == "" {
+		return errors.New("REDIS_ADDR is required")
+	}
+	registry, err := production.Registry()
+	if err != nil {
+		return err
+	}
+	redisOpt := asynq.RedisClientOpt{Addr: cfg.RedisAddr, DB: queue.RedisDB}
+	insp := asynq.NewInspector(redisOpt)
+	defer func() { _ = insp.Close() }()
+	client := asynq.NewClient(redisOpt)
+	defer func() { _ = client.Close() }()
+	r, err := dlq.Retry(ctx, insp, client, st, dlq.RetryOptions{
+		Registry: registry, MaxRetry: cfg.CrawlMaxRetry, TaskTimeout: cfg.FetchTimeout + queue.TaskTimeoutMargin,
+	}, id)
+	if err != nil {
+		return err
+	}
+	logger.Info("admin retry", "crawl_url_id", r.CrawlURLID, "crawl_id", r.CrawlID, "site", r.Site, "url", r.URL,
+		"archived_attempts", r.Attempts, "archived_error", r.ArchivedError, "previous_error", r.PreviousError)
+	_, err = fmt.Fprintf(out, "crawl URL %d queued again with a fresh task (up to %d attempts)\n"+
+		"  url             %s\n"+
+		"  crawl           %d (site %s), running again until this URL finishes\n"+
+		"  archived after  %d attempt(s): %s\n",
+		r.CrawlURLID, cfg.CrawlMaxRetry+1, r.URL, r.CrawlID, r.Site, r.Attempts, cmp.Or(r.ArchivedError, "(none)"))
+	return err
 }
 
 // siteCommand stops or resumes a site by name.

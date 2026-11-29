@@ -2,9 +2,10 @@
 // archived (after their last attempt, or at once for a permanent failure),
 // each joined with its PostgreSQL crawl URL row (D-24, D-37, O-3).
 //
-// It is strictly read-only: it lists archived tasks with the Asynq inspector
-// and reads crawl URL rows, and never changes either. Admin retry is a
-// separate, later operation (D-31).
+// Listing (List, Write) is strictly read-only: it lists archived tasks with
+// the Asynq inspector and reads crawl URL rows, and never changes either.
+// Retry (retry.go) is the one operation that changes them: an explicit admin
+// retry of a single eligible entry (D-31, D-58).
 //
 // It shows the tasks Asynq still retains (archived tasks are deleted after
 // 90 days, and at most 10,000 are kept), not the complete history of

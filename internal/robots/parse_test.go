@@ -138,3 +138,25 @@ func TestOnlyTheFirst500KiBIsParsed(t *testing.T) {
 	}
 	check(t, body, map[string]bool{"/early/1": false, "/late/1": true})
 }
+
+// Records today's behavior for a single-page application that answers
+// /robots.txt with its HTML shell and HTTP 200 (observed for gov.tools,
+// architecture.md §8): no line is a rule, so everything is allowed, as RFC
+// 9309 prescribes for a file without rules. This is NOT accepted as
+// permission for Site B (D-60): Site B fails closed elsewhere. This test only
+// pins the parser's unchanged result.
+func TestHTMLServedAsRobotsTxtHasNoRules(t *testing.T) {
+	spaShell := `<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<link rel="icon" href="https://cdn.example.test/favicon.ico" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>App</title>
+<script type="module" crossorigin src="/assets/index.js"></script>
+</head>
+<body><div id="root"></div></body>
+</html>
+`
+	check(t, spaShell, map[string]bool{"/": true, "/governance_actions": true, "/assets/index.js": true})
+}

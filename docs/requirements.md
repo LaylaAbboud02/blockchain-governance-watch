@@ -137,7 +137,7 @@ Every requirement starts as **NOT STARTED**. Update the status only when the acc
 | ID | Requirement | Acceptance criteria | Status |
 |---|---|---|---|
 | DLQ-1 | The DLQ keeps each failed job's **URL, last error and attempt count**. | DLQ entries show all three fields. | DONE (CLI) — M4-B: `crawlctl dlq list` shows URL, last error and attempts (with retry limit, crawl ID and the PostgreSQL state, flagging discrepancies), paginated and read-only; it shows the tasks Asynq retains (90 days, at most 10,000), not the full failure history (D-57) (`internal/dlq` tests; `TestDLQListPagesTheArchiveReadOnly`; `TestR11WorkerKilledOnItsFinalAttempt`). The API listing is API-7 (not started). |
-| DLQ-2 | Admins can retry jobs from the DLQ. | Retried job runs again and, if it now succeeds, leaves the DLQ. | NOT STARTED |
+| DLQ-2 | Admins can retry jobs from the DLQ. | Retried job runs again and, if it now succeeds, leaves the DLQ. | DONE (CLI) — M4-C: `crawlctl dlq retry CRAWL_URL_ID` (D-58), local sites only; real sites are refused. `TestAdminRetryRecoversAnArchivedJob` (retried job leaves the DLQ, completes once, crawl finished), `TestAdminRetryRefusesIneligibleEntries`, `TestAdminRetryRefusesRealSites`, `TestInterruptedAdminRetryIsRecovered`, `TestConcurrentRequeuesMoveTheRowOnce`, `TestFinishCrawlsDuringRequeueOfARunningCrawl` / `…OfAFinishedCrawl` (no crawl finished while a retried URL is queued), `internal/dlq` unit tests. "Admins" means whoever can run `crawlctl` against the stack: no authentication, and the stderr log is not a durable audit history (D-58). The role-checked API endpoint is API-7 (not started). |
 
 ### 3.3 Scaling benchmark
 

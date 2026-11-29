@@ -13,6 +13,11 @@ func TestDLQArgumentsAreValidatedFirst(t *testing.T) {
 	for _, args := range [][]string{
 		{"dlq"},
 		{"dlq", "retry"},
+		{"dlq", "retry", "0"},
+		{"dlq", "retry", "-3"},
+		{"dlq", "retry", "abc"},
+		{"dlq", "retry", "1", "2"},
+		{"dlq", "remove", "1"},
 		{"dlq", "list", "-page", "0"},
 		{"dlq", "list", "-page-size", "0"},
 		{"dlq", "list", "-page-size", "101"},
@@ -24,7 +29,9 @@ func TestDLQArgumentsAreValidatedFirst(t *testing.T) {
 		}
 	}
 	// Valid arguments get as far as the configuration.
-	if err := run([]string{"dlq", "list", "-page", "2", "-page-size", "100"}, io.Discard); err == nil || errors.Is(err, errUsage) {
-		t.Errorf("valid arguments: err = %v, want the missing DATABASE_URL", err)
+	for _, args := range [][]string{{"dlq", "list", "-page", "2", "-page-size", "100"}, {"dlq", "retry", "42"}} {
+		if err := run(args, io.Discard); err == nil || errors.Is(err, errUsage) {
+			t.Errorf("valid arguments %v: err = %v, want the missing DATABASE_URL", args, err)
+		}
 	}
 }

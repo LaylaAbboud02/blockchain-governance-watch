@@ -217,16 +217,40 @@ func (s *Store) FailQueued(ctx context.Context, id int64, reason string) (bool, 
 // one transaction (D-41), and discovered URLs in the transaction that
 // completes their parent (D-42), so until then the parent itself is still
 // queued in any snapshot this statement can see.
+//
+// An admin retry (RequeueFailed) is the one change that makes a finished
+// URL queued again; it locks the crawl row first. So the candidates are
+// locked in a first statement and checked again, and updated, in a second
+// one: under READ COMMITTED the second statement has a fresh snapshot, which
+// sees any retry that committed while the first one waited for its lock. A
+// single UPDATE would recheck only the crawl row after waiting, and its
+// NOT EXISTS would still read the old snapshot (the URL failed), finishing
+// a crawl whose URL was just queued again.
 func (s *Store) FinishCrawls(ctx context.Context) (int64, error) {
-	tag, err := s.pool.Exec(ctx, `
-		UPDATE crawls c SET status = 'finished'
-		WHERE c.status = 'running' AND NOT EXISTS (
+	const idle = `c.status = 'running' AND NOT EXISTS (
 			SELECT 1 FROM crawl_urls cu
-			WHERE cu.crawl_id = c.id AND cu.state IN ('pending', 'queued'))`)
+			WHERE cu.crawl_id = c.id AND cu.state IN ('pending', 'queued'))`
+	var n int64
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `SELECT c.id FROM crawls c WHERE `+idle+` ORDER BY c.id FOR UPDATE OF c`)
+		if err != nil {
+			return err
+		}
+		ids, err := pgx.CollectRows(rows, pgx.RowTo[int64])
+		if err != nil || len(ids) == 0 {
+			return err
+		}
+		tag, err := tx.Exec(ctx, `UPDATE crawls c SET status = 'finished' WHERE c.id = ANY($1) AND `+idle, ids)
+		if err != nil {
+			return err
+		}
+		n = tag.RowsAffected()
+		return nil
+	})
 	if err != nil {
 		return 0, fmt.Errorf("finishing crawls: %w", err)
 	}
-	return tag.RowsAffected(), nil
+	return n, nil
 }
 
 // CrawlSummary is a crawl run's status and how many of its URLs are in each state.

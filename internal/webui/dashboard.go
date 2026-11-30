@@ -270,7 +270,7 @@ func (s *Server) createCrawl(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	sess := sessionFrom(r)
-	req := createCrawlRequest{Mode: r.PostFormValue("mode")}
+	req := createCrawlRequest{Mode: r.PostFormValue("mode"), RecheckKnown: r.PostFormValue("recheck_known") == "true"}
 	for _, line := range strings.Split(r.PostFormValue("urls"), "\n") {
 		if u := strings.TrimSpace(line); u != "" {
 			req.URLs = append(req.URLs, u)

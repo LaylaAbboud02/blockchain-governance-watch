@@ -87,6 +87,35 @@ func TestCreateCrawlAcceptsLocalSites(t *testing.T) {
 // TestCreateCrawlRefusesRealSites: an admin cannot start a crawl of a real
 // site, enabled (bips.dev) or not (bitcointalk.org), alone or mixed with a
 // local URL. Nothing is written and nothing else is called.
+// TestCreateCrawlRecheckKnownIsExplicit (D-73): a crawl re-checks the
+// site's known documents only when recheck_known is true, and only in
+// incremental mode; a full crawl asking for it is refused, nothing written.
+func TestCreateCrawlRecheckKnownIsExplicit(t *testing.T) {
+	a := newTestAPI(t, &testCreds)
+	for _, body := range []string{
+		`{"urls":["http://fixture-server:8080/9/"],"mode":"incremental","max_depth":0}`,
+		`{"urls":["http://fixture-server:8080/9/"],"mode":"incremental","max_depth":0,"recheck_known":false}`,
+		`{"urls":["http://fixture-server:8080/"],"mode":"incremental","recheck_known":true}`,
+	} {
+		if rec := a.asAdmin(t, "POST", "/crawls", body); rec.Code != http.StatusCreated {
+			t.Fatalf("%s: %d %s", body, rec.Code, rec.Body)
+		}
+	}
+	if o := a.store.options; len(o) != 3 || o[0].RecheckKnown || o[1].RecheckKnown || !o[2].RecheckKnown {
+		t.Errorf("recorded options %+v: want re-check only when explicitly requested", o)
+	}
+	rec := a.asAdmin(t, "POST", "/crawls", `{"urls":["http://fixture-server:8080/"],"mode":"full","recheck_known":true}`)
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "incremental") {
+		t.Errorf("full crawl with recheck_known: %d %s, want 400", rec.Code, rec.Body)
+	}
+	if rec := a.asAdmin(t, "POST", "/crawls", `{"urls":["https://bips.dev/"],"mode":"incremental","recheck_known":true}`); rec.Code != http.StatusForbidden {
+		t.Errorf("real site with recheck_known: %d, want 403", rec.Code)
+	}
+	if n := a.store.creations(); n != 3 {
+		t.Errorf("%d crawls created, want 3", n)
+	}
+}
+
 func TestCreateCrawlRefusesRealSites(t *testing.T) {
 	a := newTestAPI(t, &testCreds)
 	for _, urls := range []string{

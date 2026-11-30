@@ -28,6 +28,9 @@ type createCrawlRequest struct {
 	// MaxPages and MaxDepth default to the site's limits.
 	MaxPages *int `json:"max_pages"`
 	MaxDepth *int `json:"max_depth"`
+	// RecheckKnown (incremental only, default false): also request every
+	// page the site already has a document for (D-73).
+	RecheckKnown bool `json:"recheck_known"`
 }
 
 // crawlResponse is a crawl run with its progress.
@@ -36,6 +39,7 @@ type crawlResponse struct {
 	Site           string     `json:"site"`
 	Status         string     `json:"status"`
 	Mode           string     `json:"mode"`
+	RecheckKnown   bool       `json:"recheck_known"`
 	MaxPages       int        `json:"max_pages"`
 	MaxDepth       int        `json:"max_depth"`
 	CreatedAt      time.Time  `json:"created_at"`
@@ -92,7 +96,7 @@ func toCrawl(c store.CrawlSummary) crawlResponse {
 		Done: c.States[store.StateDone], Failed: c.States[store.StateFailed]}
 	p.Finished = p.Done + p.Failed
 	p.Total = p.Pending + p.Queued + p.Finished
-	resp := crawlResponse{ID: c.ID, Site: c.Site, Status: c.Status, Mode: c.Options.Mode,
+	resp := crawlResponse{ID: c.ID, Site: c.Site, Status: c.Status, Mode: c.Options.Mode, RecheckKnown: c.Options.RecheckKnown,
 		MaxPages: c.Options.MaxPages, MaxDepth: c.Options.MaxDepth, CreatedAt: c.CreatedAt, Progress: p}
 	if !c.LastActivityAt.IsZero() {
 		t := c.LastActivityAt
@@ -131,6 +135,7 @@ func (s *server) createCrawl(w http.ResponseWriter, r *http.Request) {
 	if req.Mode != "" {
 		opts.Mode = req.Mode
 	}
+	opts.RecheckKnown = req.RecheckKnown
 	if req.MaxPages != nil {
 		opts.MaxPages = *req.MaxPages
 	}

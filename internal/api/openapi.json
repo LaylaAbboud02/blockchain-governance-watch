@@ -1208,6 +1208,11 @@
             "description": "Deepest link level followed (seeds are 0); default: the site's limit.",
             "minimum": 0,
             "maximum": 20
+          },
+          "recheck_known": {
+            "type": "boolean",
+            "default": false,
+            "description": "Incremental crawls only (mode \"incremental\"): also request every page the site already has a document for, at the crawl's max depth and within max_pages, so a page that left its listings can be confirmed removed or restored (D-73). Off by default: a crawl requests only its seeds and what they lead to."
           }
         },
         "required": [
@@ -1402,6 +1407,10 @@
           "errors": {
             "$ref": "#/components/schemas/CrawlErrors",
             "description": "Only in GET /crawls/{id}: the first 10 crawl URLs with an error (failed first) and their total; page through all with GET /crawls/{id}/errors."
+          },
+          "recheck_known": {
+            "type": "boolean",
+            "description": "Whether this incremental crawl re-checks the site's known documents (D-73)."
           }
         },
         "required": [
@@ -1409,6 +1418,7 @@
           "site",
           "status",
           "mode",
+          "recheck_known",
           "max_pages",
           "max_depth",
           "created_at",
@@ -1660,6 +1670,25 @@
           "fields": {
             "type": "object",
             "description": "Site-specific fields, e.g. BIP number, status and authors."
+          },
+          "removed": {
+            "type": "boolean",
+            "description": "True while the page is marked removed (T4-10): its URL answered 404 or 410 on a later crawl. Every version stays readable; a later successful fetch clears the mark."
+          },
+          "removed_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Time of the 404/410 fetch that marked the page removed; null when not removed."
+          },
+          "removed_fetch_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "That fetch (GET /pages/{id}/raw?fetch_id=); null when not removed."
           }
         },
         "required": [
@@ -1673,7 +1702,10 @@
           "content_hash",
           "crawled_at",
           "fetch_id",
-          "fields"
+          "fields",
+          "removed",
+          "removed_at",
+          "removed_fetch_id"
         ]
       },
       "Document": {

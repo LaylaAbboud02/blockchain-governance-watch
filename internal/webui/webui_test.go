@@ -388,6 +388,16 @@ func TestAdminStartsALocalCrawl(t *testing.T) {
 	if got, _ := json.Marshal(sent); string(got) != `{"max_pages":25,"mode":"incremental","urls":["http://fixture-server:8080/","http://fixture-server:8080/9/"]}` {
 		t.Errorf("API request %s", got)
 	}
+	// Targeted by default (no recheck_known above); the site-wide re-check
+	// is an explicit opt-in checkbox (D-73).
+	if !strings.Contains(page.Body, `name="recheck_known" value="true"`) || strings.Contains(page.Body, `name="recheck_known" value="true" id="recheck_known" checked`) {
+		t.Error("the re-check option is missing or checked by default")
+	}
+	u.do(u.client, "POST", "/crawls", url.Values{"csrf": {token}, "urls": {"http://fixture-server:8080/"},
+		"mode": {"incremental"}, "recheck_known": {"true"}})
+	if err := json.Unmarshal(u.api.lastBody, &sent); err != nil || sent["recheck_known"] != true {
+		t.Errorf("API request with the option: %s", u.api.lastBody)
+	}
 	crawlPage := u.get("/crawls/42")
 	if !strings.Contains(crawlPage.Body, "Crawl 42 of bips-fixtures started (full mode).") {
 		t.Errorf("no success message")
@@ -526,6 +536,34 @@ func TestDocumentPageRendersStructureSafely(t *testing.T) {
 	}
 	if n := u.api.called("GET /documents/1/versions/1 "); n != 1 {
 		t.Errorf("historical version calls %d", n)
+	}
+}
+
+// TestRemovedDocumentIsFlagged: a removed page (T4-10, D-73) shows its
+// removal evidence while its content and version history stay visible.
+func TestRemovedDocumentIsFlagged(t *testing.T) {
+	u := newUI(t)
+	u.loginAs("viewer")
+	u.api.document = map[string]any{
+		"id": 1, "url": "https://bips.dev/9/", "site": "bips-fixtures", "title": "BIP 9",
+		"version": 2, "version_count": 2, "is_latest": true, "content_hash": "bbbbbbbbbbbbbbbbbbbb", "crawled_at": "2026-11-30T10:00:00Z",
+		"fetch_id": 6, "fields": map[string]any{}, "removed": true, "removed_at": "2026-12-01T09:30:00Z", "removed_fetch_id": 9,
+		"first_seen_at": "2026-11-29T10:00:00Z", "last_crawled_at": "2026-12-01T09:30:00Z", "created_at": "2026-11-30T10:00:00Z",
+		"blocks": []map[string]any{{"type": "paragraph", "text": "Still readable"}},
+	}
+	r := u.get("/documents/1")
+	if r.Status != 200 {
+		t.Fatalf("document %d", r.Status)
+	}
+	for _, want := range []string{`id="removed-banner"`, "Removed from the source site", `href="/pages/1/raw?fetch_id=9"`,
+		"Still readable", "Version history", `href="/documents/1/versions/1"`} {
+		if !strings.Contains(r.Body, want) {
+			t.Errorf("removed document lacks %q", want)
+		}
+	}
+	u.api.document["removed"], u.api.document["removed_at"], u.api.document["removed_fetch_id"] = false, nil, nil
+	if r := u.get("/documents/1"); strings.Contains(r.Body, "removed-banner") {
+		t.Error("a present document is flagged removed")
 	}
 }
 

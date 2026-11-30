@@ -93,6 +93,7 @@ type crawl struct {
 	Site           string       `json:"site"`
 	Status         string       `json:"status"`
 	Mode           string       `json:"mode"`
+	RecheckKnown   bool         `json:"recheck_known"`
 	MaxPages       int          `json:"max_pages"`
 	MaxDepth       int          `json:"max_depth"`
 	CreatedAt      time.Time    `json:"created_at"`
@@ -182,6 +183,10 @@ type documentSummary struct {
 	CrawledAt    time.Time       `json:"crawled_at"`
 	FetchID      int64           `json:"fetch_id"`
 	Fields       json.RawMessage `json:"fields"`
+	// Removed: the page's URL answered 404 or 410 on a later crawl (D-73).
+	Removed        bool       `json:"removed"`
+	RemovedAt      *time.Time `json:"removed_at"`
+	RemovedFetchID *int64     `json:"removed_fetch_id"`
 }
 
 type document struct {
@@ -263,4 +268,6 @@ type createCrawlRequest struct {
 	Mode     string   `json:"mode,omitempty"`
 	MaxPages *int     `json:"max_pages,omitempty"`
 	MaxDepth *int     `json:"max_depth,omitempty"`
+	// RecheckKnown: incremental only, explicit opt-in (D-73).
+	RecheckKnown bool `json:"recheck_known,omitempty"`
 }

@@ -74,9 +74,24 @@ func Site() sites.Site {
 		Extract:      Extract,
 		IsListing:    IsListing,
 		Links:        Links,
+		InScope:      InScope,
 		Limits:       sites.Limits{MaxPages: DefaultMaxPages, MaxDepth: DefaultMaxDepth},
 		RateInterval: RateInterval,
 	}
+}
+
+// InScope is the site's page scope (D-76): exactly the canonical URLs of
+// board 6 listing pages and topic first pages, as Classify defines them, on
+// the URL's own origin (bitcointalk.org, or a local test server). Seeds,
+// discovered pages and redirect targets outside it are refused before any
+// request.
+func InScope(pageURL string) bool {
+	u, err := url.Parse(pageURL)
+	if err != nil {
+		return false
+	}
+	kind, canonical := Classify(u.Scheme+"://"+u.Host, u)
+	return kind != Other && canonical == pageURL
 }
 
 // Kind classifies a URL of the forum.

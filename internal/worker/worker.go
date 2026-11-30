@@ -313,8 +313,8 @@ func children(site sites.Site, cu store.CrawlURL, links []store.Link) []store.Ch
 			continue
 		}
 		norm, err := site.CheckURL(l.TargetURL)
-		if err != nil {
-			continue // not on the site's origin: recorded, never crawled
+		if err != nil || !site.PageInScope(norm) {
+			continue // not on the site's origin or outside its scope (D-76): recorded, never crawled
 		}
 		depth := cu.Depth + 1
 		if follow == sites.FollowSameDepth {

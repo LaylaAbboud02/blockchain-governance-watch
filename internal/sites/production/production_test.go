@@ -4,9 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os/exec"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -15,6 +18,7 @@ import (
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/sites"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/sites/bips"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/sites/bitcointalk"
+	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/submit"
 )
 
 func TestRegistry(t *testing.T) {
@@ -339,6 +343,148 @@ func TestSiteCReadiness(t *testing.T) {
 	// The worker's startup check lists it among the sites that need a contact.
 	if err := r.RequireContact(""); !errors.Is(err, sites.ErrContactRequired) || !strings.Contains(err.Error(), bitcointalk.Name) {
 		t.Errorf("RequireContact(\"\") = %v, want ErrContactRequired naming %s", err, bitcointalk.Name)
+	}
+}
+
+// TestSiteCScopeAcceptsThePilotAndRefusesTheRest (D-76): the production
+// definition accepts exactly the pilot's seed shapes (board 6 listing pages
+// and topic first pages, canonical) and refuses every other page of the
+// origin at submission, before anything is written or sent.
+func TestSiteCScopeAcceptsThePilotAndRefusesTheRest(t *testing.T) {
+	r, err := Registry()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pilot := []string{
+		"https://bitcointalk.org/index.php?board=6.0",    // Pilot A
+		"https://bitcointalk.org/index.php?board=6.40",   // Pilot B: second listing page
+		"https://bitcointalk.org/index.php?topic=5000.0", // Pilot B: topic first pages
+		"https://bitcointalk.org/index.php?topic=123456.0",
+	}
+	if _, _, err := submit.Validate(r, pilot); err != nil {
+		t.Errorf("pilot seeds refused: %v", err)
+	}
+	for _, raw := range []string{
+		"https://bitcointalk.org/",
+		"https://bitcointalk.org/index.php",
+		"https://bitcointalk.org/index.php?board=1.0",           // another board
+		"https://bitcointalk.org/index.php?board=6.0;sort=last", // sorting variant
+		"https://bitcointalk.org/index.php?topic=5000.20",       // later topic page
+		"https://bitcointalk.org/index.php?topic=5000.msg1",     // single message
+		"https://bitcointalk.org/index.php?topic=5000",          // non-canonical first page
+		"https://bitcointalk.org/index.php?action=profile;u=1",
+		"https://bitcointalk.org/index.php?action=search",
+		"https://bitcointalk.org/robots.txt", // only through the robots.txt path
+		"https://bitcointalk.org/sitemap.php",
+	} {
+		if _, _, err := submit.Validate(r, []string{raw}); !errors.Is(err, sites.ErrOutOfScope) {
+			t.Errorf("submit.Validate(%s) = %v, want ErrOutOfScope", raw, err)
+		}
+	}
+	// Site A and the local fixture sites have no page scope (unchanged).
+	for _, raw := range []string{"https://bips.dev/authors/", "http://fixture-server:8080/anything"} {
+		if s, norm, err := r.ForURL(raw); err != nil || !s.PageInScope(norm) {
+			t.Errorf("%s: %v / in scope %v", raw, err, s.PageInScope(norm))
+		}
+	}
+}
+
+// TestSiteCOutOfScopeRequestsNeverReachTheServer (D-76) uses the production
+// Site C definition on a local test server: out-of-scope seeds, page
+// redirects to out-of-scope URLs and robots.txt redirects to any page are
+// refused before the target receives a request; in-scope pages, in-scope
+// redirects and robots.txt still work. Local fixtures only.
+func TestSiteCOutOfScopeRequestsNeverReachTheServer(t *testing.T) {
+	var mu sync.Mutex
+	hits := map[string]int{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		hits[r.URL.RequestURI()]++
+		mu.Unlock()
+		switch r.URL.RequestURI() {
+		case "/robots.txt":
+			w.Header().Set("Content-Type", "text/plain")
+			_, _ = w.Write([]byte("Sitemap: /sitemap.php\n"))
+		case "/index.php?topic=5000.0": // redirects out of scope
+			http.Redirect(w, r, "/index.php?action=profile;u=1", http.StatusFound)
+		case "/index.php?topic=5001.0": // redirects within scope
+			http.Redirect(w, r, "/index.php?topic=5002.0", http.StatusMovedPermanently)
+		default:
+			w.Header().Set("Content-Type", "text/html")
+			_, _ = w.Write([]byte("<html><body>page</body></html>"))
+		}
+	}))
+	defer srv.Close()
+	got := func(uri string) int { mu.Lock(); defer mu.Unlock(); return hits[uri] }
+
+	u, _ := url.Parse(srv.URL)
+	c := SiteC() // production definition: adapter, scope, limits
+	c.Scheme, c.Host, c.Local = u.Scheme, u.Host, true
+	f, err := fetch.New(fetch.Options{Timeout: 5 * time.Second, MaxBytes: 1 << 20})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+
+	for _, uri := range []string{"/", "/index.php?board=1.0", "/index.php?topic=5000.20",
+		"/index.php?action=profile;u=1", "/index.php?action=search", "/robots.txt", "/sitemap.php"} {
+		if _, err := f.Fetch(ctx, c, srv.URL+uri); !errors.Is(err, sites.ErrOutOfScope) {
+			t.Errorf("Fetch(%s) = %v, want ErrOutOfScope", uri, err)
+		}
+		if n := got(uri); n != 0 {
+			t.Errorf("%s received %d request(s) for an out-of-scope seed", uri, n)
+		}
+	}
+
+	if _, err := f.Fetch(ctx, c, srv.URL+"/index.php?topic=5000.0"); !errors.Is(err, fetch.ErrRedirectNotAllowed) || !errors.Is(err, sites.ErrOutOfScope) {
+		t.Errorf("out-of-scope redirect: %v, want ErrRedirectNotAllowed and ErrOutOfScope", err)
+	}
+	if got("/index.php?topic=5000.0") != 1 || got("/index.php?action=profile;u=1") != 0 {
+		t.Errorf("redirect: page %d request(s), target %d; want 1 and 0", got("/index.php?topic=5000.0"), got("/index.php?action=profile;u=1"))
+	}
+
+	if res, err := f.Fetch(ctx, c, srv.URL+"/index.php?topic=5001.0"); err != nil || res.FinalURL != srv.URL+"/index.php?topic=5002.0" {
+		t.Errorf("in-scope redirect: %+v, %v", res, err)
+	}
+	if res, err := f.Fetch(ctx, c, srv.URL+"/index.php?board=6.40"); err != nil || res.StatusCode != 200 {
+		t.Errorf("in-scope page: %+v, %v", res, err)
+	}
+	if res, err := f.FetchRobots(ctx, c); err != nil || res.StatusCode != 200 || got("/robots.txt") != 1 {
+		t.Errorf("robots.txt: %+v, %v, %d request(s)", res, err, got("/robots.txt"))
+	}
+}
+
+// TestSiteCRobotsRedirectCannotReachAPage (D-76): the robots.txt path may
+// only fetch robots.txt on a scoped site; a redirect to any page, even an
+// in-scope one, is refused before the target is requested.
+func TestSiteCRobotsRedirectCannotReachAPage(t *testing.T) {
+	var mu sync.Mutex
+	hits := map[string]int{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		hits[r.URL.RequestURI()]++
+		mu.Unlock()
+		if r.URL.Path == "/robots.txt" {
+			http.Redirect(w, r, "/index.php?board=6.0", http.StatusFound)
+			return
+		}
+		_, _ = w.Write([]byte("page"))
+	}))
+	defer srv.Close()
+	u, _ := url.Parse(srv.URL)
+	c := SiteC()
+	c.Scheme, c.Host, c.Local = u.Scheme, u.Host, true
+	f, err := fetch.New(fetch.Options{Timeout: 5 * time.Second, MaxBytes: 1 << 20})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.FetchRobots(context.Background(), c); !errors.Is(err, sites.ErrOutOfScope) {
+		t.Errorf("robots.txt redirect to a page: %v, want ErrOutOfScope", err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if hits["/index.php?board=6.0"] != 0 {
+		t.Error("the robots.txt redirect reached a page")
 	}
 }
 

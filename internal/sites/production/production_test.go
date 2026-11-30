@@ -43,10 +43,11 @@ func TestRegistry(t *testing.T) {
 	}
 }
 
-// TestOnlyApprovedSitesCanBeFetched guards D-27, D-38, D-49, D-54 and D-61.
-// Exactly two sites can be fetched: bips.dev (enabled in Checkpoint E2,
-// a real site that needs CRAWLER_CONTACT) and the demo fixture site at
-// exactly http://fixture-server:8080, the only site marked Local.
+// TestOnlyApprovedSitesCanBeFetched guards D-27, D-38, D-49, D-54, D-61 and
+// D-72. Exactly three sites can be fetched: bips.dev (enabled in Checkpoint
+// E2, a real site that needs CRAWLER_CONTACT), the demo fixture site at
+// exactly http://fixture-server:8080 and the benchmark site at exactly
+// http://bench-server:8080, the only two sites marked Local.
 // bitcointalk.org (Site C) is registered with fetching DISABLED. Enabling
 // it, or any other site, must be a deliberate, reviewed change to this test.
 func TestOnlyApprovedSitesCanBeFetched(t *testing.T) {
@@ -56,6 +57,16 @@ func TestOnlyApprovedSitesCanBeFetched(t *testing.T) {
 	}
 	for _, s := range r.Sites() {
 		isDemo := s.Name == DemoFixtureName && s.Scheme == "http" && s.Host == "fixture-server:8080"
+		isBench := s.Name == BenchName && s.Scheme == "http" && s.Host == "bench-server:8080"
+		if s.Name == BenchName && !isBench {
+			t.Errorf("benchmark site has origin %s://%s, want exactly http://bench-server:8080 (D-72)", s.Scheme, s.Host)
+		}
+		if isBench && (!s.Local || !s.FetchEnabled || s.RateInterval <= 0) {
+			t.Errorf("benchmark site %+v must be local, enabled and rate-limited", s)
+		}
+		if isBench {
+			continue
+		}
 		isSiteA := s.Name == bips.Name && s.Scheme == "https" && s.Host == bips.Host
 		isSiteC := s.Name == bitcointalk.Name && s.Scheme == "https" && s.Host == bitcointalk.Host
 		if s.Name == bitcointalk.Name && !isSiteC {
@@ -65,7 +76,7 @@ func TestOnlyApprovedSitesCanBeFetched(t *testing.T) {
 			t.Errorf("bitcointalk.org has fetching enabled; it stays disabled until explicitly approved (D-61)")
 		}
 		if s.FetchEnabled && !isDemo && !isSiteA {
-			t.Errorf("site %q (%s://%s) has fetching enabled; only bips.dev and the demo site may (D-49)", s.Name, s.Scheme, s.Host)
+			t.Errorf("site %q (%s://%s) has fetching enabled; only bips.dev, the demo and the benchmark site may (D-49)", s.Name, s.Scheme, s.Host)
 		}
 		if (isDemo || isSiteA) && !s.FetchEnabled {
 			t.Errorf("site %q has fetching disabled", s.Name)
@@ -77,7 +88,7 @@ func TestOnlyApprovedSitesCanBeFetched(t *testing.T) {
 			t.Errorf("site A has origin %s://%s, want exactly https://bips.dev", s.Scheme, s.Host)
 		}
 		if s.Local != isDemo {
-			t.Errorf("site %q: Local = %v; only the demo fixture site may skip CRAWLER_CONTACT (D-50)", s.Name, s.Local)
+			t.Errorf("site %q: Local = %v; only the demo fixture and benchmark sites may skip CRAWLER_CONTACT (D-50)", s.Name, s.Local)
 		}
 	}
 	// bips.dev needs a contact: without one, real sites are refused (the

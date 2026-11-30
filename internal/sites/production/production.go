@@ -50,6 +50,43 @@ func DemoFixtureSite() sites.Site {
 	}
 }
 
+// Local benchmark site (D-72): the Compose "bench-server" service (profile
+// "bench") serves internal/benchsite's synthetic pages on the internal
+// Docker network. Local, and only for this exact origin.
+const (
+	BenchName   = "bench-fixtures"
+	BenchScheme = "http"
+	BenchHost   = "bench-server:8080"
+	// BenchSeedURL is the benchmark crawl's seed: the home page listing
+	// every synthetic page.
+	BenchSeedURL = BenchScheme + "://" + BenchHost + "/"
+	// BenchRateInterval allows 200 requests per second, shared by all
+	// workers: permissive enough not to cap the 1/2/4-worker benchmark,
+	// but the shared limiter still applies to every request (D-72).
+	BenchRateInterval = 5 * time.Millisecond
+	// BenchMaxPages covers the home page and the 600 default pages.
+	BenchMaxPages = 1000
+)
+
+// BenchSite returns the local benchmark site: Site A's adapter, link rules
+// and depth over the synthetic benchmark pages. Only the origin, the Local
+// flag, the page limit and the permissive rate differ from Site A.
+func BenchSite() sites.Site {
+	return sites.Site{
+		Name:         BenchName,
+		Scheme:       BenchScheme,
+		Host:         BenchHost,
+		Method:       sites.FetchHTTP,
+		FetchEnabled: true,
+		Local:        true,
+		Extract:      bips.Extract,
+		IsListing:    bips.IsListing,
+		Links:        bips.Links,
+		Limits:       sites.Limits{MaxPages: BenchMaxPages, MaxDepth: bips.DefaultMaxDepth},
+		RateInterval: BenchRateInterval,
+	}
+}
+
 // SiteA returns bips.dev with fetching enabled (Checkpoint E2, D-49, D-54).
 // Only this production registry enables it: bips.Site() stays disabled, so
 // tests that use that definition can never reach bips.dev. Every request
@@ -73,8 +110,8 @@ func SiteC() sites.Site {
 }
 
 // Registry returns the production site registry: bips.dev (SiteA),
-// bitcointalk.org board 6 (SiteC, disabled) and the local demo fixture site.
-// Site B is added with its adapter.
+// bitcointalk.org board 6 (SiteC, disabled), the local demo fixture site
+// and the local benchmark site. Site B is added with its adapter.
 func Registry() (*sites.Registry, error) {
-	return sites.NewRegistry(SiteA(), SiteC(), DemoFixtureSite())
+	return sites.NewRegistry(SiteA(), SiteC(), DemoFixtureSite(), BenchSite())
 }

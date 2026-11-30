@@ -9,6 +9,11 @@
 // timeouts, error statuses with Retry-After and temporary or permanent
 // failures on demand (internal/failsim, FAIL-5), for example
 // http://fixture-server:8080/9/?fail=503&times=1.
+//
+// With FIXTURE_MODE=bench it serves the local benchmark site instead
+// (internal/benchsite, D-72), as http://bench-server:8080: BENCH_PAGES
+// synthetic pages with fixed per-page delays, plus the controlled edits
+// BENCH_EDITED and BENCH_REMOVED for the versioning and removal demos.
 package main
 
 import (
@@ -21,9 +26,11 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"slices"
 	"syscall"
 	"time"
 
+	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/benchsite"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/config"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/failsim"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/server"
@@ -44,15 +51,44 @@ func run() error {
 	}
 	logger := server.NewLogger(os.Stdout, "fixtureserver", cfg.LogLevel)
 
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	switch mode := os.Getenv("FIXTURE_MODE"); mode {
+	case "", "demo":
+	case "bench":
+		// The local benchmark site (D-72), served as http://bench-server:8080.
+		bc, err := benchsite.ConfigFromEnv(os.Getenv)
+		if err != nil {
+			return fmt.Errorf("benchmark site config: %w", err)
+		}
+		site, err := benchsite.New(bc)
+		if err != nil {
+			return fmt.Errorf("generating the benchmark site: %w", err)
+		}
+		logger.Info("serving benchmark pages", "addr", cfg.HTTPAddr, "documents", site.Documents(),
+			"delay_min", bc.DelayMin, "delay_max", bc.DelayMax, "edited", keys(bc.Edited), "removed", keys(bc.Removed))
+		return server.RunHTTP(ctx, logger, cfg.HTTPAddr, withFailures(site.Handler(logger), logger))
+	default:
+		return fmt.Errorf("FIXTURE_MODE %q must be demo or bench", mode)
+	}
+
 	pages, err := bips.DemoPages()
 	if err != nil {
 		return fmt.Errorf("loading fixtures: %w", err)
 	}
-
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
 	logger.Info("serving demo pages", "addr", cfg.HTTPAddr, "pages", len(pages))
 	return server.RunHTTP(ctx, logger, cfg.HTTPAddr, withFailures(handler(pages, logger), logger))
+}
+
+// keys returns a page set's numbers in ascending order, for the log.
+func keys(set map[int]bool) []int {
+	out := make([]int, 0, len(set))
+	for n := range set {
+		out = append(out, n)
+	}
+	slices.Sort(out)
+	return out
 }
 
 // withFailures adds on-demand failure injection (internal/failsim) to the

@@ -728,14 +728,18 @@ func (s *Store) CompleteCrawlURL(ctx context.Context, o Outcome) (Completion, er
 }
 
 // markRemoved marks a document page removed when its own URL answered 404
-// or 410 directly, without a redirect (D-73, T4-10). Only these statuses are evidence that a page is
-// gone: timeouts, 403, 429, 5xx, robots.txt refusals and site stops never
-// reach here as a 404/410 fetch, and a page a crawl did not reach is never
-// judged. A page without a version (a listing page, or a URL that never
-// held a document) is not a document and is not marked. Nothing is
-// deleted. The first evidence is kept while the page stays removed, and a
-// successful fetch sent after this one (committed earlier by another crawl)
-// wins: the page is not marked.
+// or 410 directly, without a redirect (D-73, T4-10). Only these statuses
+// are evidence that a page is gone: timeouts, 403, 429, 5xx, robots.txt
+// refusals and site stops never reach here as a 404/410 fetch, and a page a
+// crawl did not reach is never judged. A page without a version (a listing
+// page, or a URL that never held a document) is not a document and is not
+// marked. Nothing is deleted.
+//
+// The newest evidence wins, by the time each response was fetched (not the
+// order in which concurrent crawls commit): the mark is set, or moved to
+// this fetch if it is newer than the current evidence, unless a successful
+// fetch was sent at the same time or later (success wins a tie).
+// Completion.Removed reports that this fetch is now the evidence.
 func markRemoved(ctx context.Context, tx pgx.Tx, c *Completion, o Outcome) error {
 	f := o.Fetch
 	if (f.StatusCode != http.StatusNotFound && f.StatusCode != http.StatusGone) || o.Redirected || c.Version == 0 {
@@ -743,11 +747,11 @@ func markRemoved(ctx context.Context, tx pgx.Tx, c *Completion, o Outcome) error
 	}
 	tag, err := tx.Exec(ctx, `
 		UPDATE pages SET removed_at = $3, removed_fetch_id = $2
-		WHERE id = $1 AND removed_at IS NULL
+		WHERE id = $1 AND (removed_at IS NULL OR removed_at < $3)
 		  AND NOT EXISTS (
 			SELECT 1 FROM fetches sf JOIN crawl_urls cu ON cu.id = sf.crawl_url_id
 			WHERE sf.page_id = $1 AND sf.status_code IN (200, 304) AND cu.state = 'done'
-			  AND sf.fetched_at > $3)`,
+			  AND sf.fetched_at >= $3)`,
 		c.PageID, c.FetchID, f.FetchedAt)
 	if err != nil {
 		return fmt.Errorf("marking page %d removed: %w", c.PageID, err)
@@ -759,8 +763,9 @@ func markRemoved(ctx context.Context, tx pgx.Tx, c *Completion, o Outcome) error
 // clearRemoved clears a page's removed mark after a successful response
 // (a valid document, an accepted 304 or a listing page): the page exists
 // again (D-73). Its versions continue; a new one is created only if the
-// content changed. A response sent before the removal evidence (committed
-// late by another crawl) does not clear it.
+// content changed. Only a response sent at the same time as the removal
+// evidence or later clears it: the evidence is always the newest direct
+// 404/410 (markRemoved), so a delayed older success never wins.
 func clearRemoved(ctx context.Context, tx pgx.Tx, c *Completion, f Fetch) error {
 	tag, err := tx.Exec(ctx, `
 		UPDATE pages SET removed_at = NULL, removed_fetch_id = NULL

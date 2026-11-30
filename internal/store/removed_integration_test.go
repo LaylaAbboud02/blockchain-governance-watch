@@ -90,18 +90,66 @@ func TestNotFoundMarksADocumentRemovedAndKeepsHistory(t *testing.T) {
 	}
 }
 
-func TestGoneIsRemovalAndTheFirstEvidenceIsKept(t *testing.T) {
+// TestGoneIsRemovalAndTheNewestEvidenceIsKept: a 410 is a removal too, and
+// while the page stays removed the newest direct 404/410 becomes its
+// evidence; an older one committed later does not replace it.
+func TestGoneIsRemovalAndTheNewestEvidenceIsKept(t *testing.T) {
 	s, pool := newTestStore(t)
 	const url = "https://bips.dev/9/"
 
 	v1 := completeIn(t, s, url, Outcome{Fetch: fetchAt(200, "a", 0), Document: testDoc("one")})
 	gone := completeIn(t, s, url, Outcome{Fetch: fetchAt(410, "", 1), FailureReason: "HTTP 410"})
-	again := completeIn(t, s, url, Outcome{Fetch: fetchAt(404, "", 2), FailureReason: "HTTP 404"})
-	if !gone.Removed || again.Removed {
-		t.Fatalf("410 removed = %v, later 404 removed = %v; want true, false (already removed)", gone.Removed, again.Removed)
+	again := completeIn(t, s, url, Outcome{Fetch: fetchAt(404, "", 3), FailureReason: "HTTP 404"})
+	if !gone.Removed || !again.Removed {
+		t.Fatalf("410 removed = %v, newer 404 removed = %v; want both to record evidence", gone.Removed, again.Removed)
 	}
-	if r := removedState(t, pool, v1.PageID); r.fetchID == nil || *r.fetchID != gone.FetchID {
-		t.Errorf("removed_fetch_id = %v, want the first evidence %d", r.fetchID, gone.FetchID)
+	r := removedState(t, pool, v1.PageID)
+	if r.fetchID == nil || *r.fetchID != again.FetchID || !r.at.Equal(t0.Add(3*time.Minute)) {
+		t.Fatalf("evidence = %v at %v, want the newest 404 %d", r.fetchID, r.at, again.FetchID)
+	}
+	older := completeIn(t, s, url, Outcome{Fetch: fetchAt(404, "", 2), FailureReason: "HTTP 404"})
+	if older.Removed {
+		t.Error("an older 404 committed later replaced newer evidence")
+	}
+	if r := removedState(t, pool, v1.PageID); *r.fetchID != again.FetchID {
+		t.Errorf("evidence = %d, want the newest %d", *r.fetchID, again.FetchID)
+	}
+	// Every fetch stays.
+	if n := count(t, pool, `SELECT count(*) FROM fetches WHERE page_id = $1`, v1.PageID); n != 4 {
+		t.Errorf("fetches = %d, want 4", n)
+	}
+}
+
+// TestDelayedSuccessCannotClearNewerRemovalEvidence reproduces the senior
+// review's sequence: 404 at T10 marks the page removed, 404 at T20
+// completes next, then a delayed 200 fetched at T15 completes. The T20
+// evidence is newer than the 200, so the page stays removed. A 200 fetched
+// after T20 restores it.
+func TestDelayedSuccessCannotClearNewerRemovalEvidence(t *testing.T) {
+	s, pool := newTestStore(t)
+	const url = "https://bips.dev/9/"
+
+	v1 := completeIn(t, s, url, Outcome{Fetch: fetchAt(200, "a", 0), Document: testDoc("one")})
+	completeIn(t, s, url, Outcome{Fetch: fetchAt(404, "", 10), FailureReason: "HTTP 404"})
+	t20 := completeIn(t, s, url, Outcome{Fetch: fetchAt(404, "", 20), FailureReason: "HTTP 404"})
+	delayed := completeIn(t, s, url, Outcome{Fetch: fetchAt(200, "a", 15), Document: testDoc("one")})
+	if delayed.Restored {
+		t.Fatal("a 200 fetched at T15 cleared removal evidence fetched at T20")
+	}
+	if r := removedState(t, pool, v1.PageID); r.fetchID == nil || *r.fetchID != t20.FetchID {
+		t.Fatalf("evidence = %v, want the T20 404 (%d)", r.fetchID, t20.FetchID)
+	}
+	if later := completeIn(t, s, url, Outcome{Fetch: fetchAt(200, "a", 25), Document: testDoc("one")}); !later.Restored {
+		t.Error("a 200 fetched at T25 did not restore the page")
+	}
+	// A 404 and a 200 sent at the same instant: success wins, in either order.
+	completeIn(t, s, url, Outcome{Fetch: fetchAt(404, "", 30), FailureReason: "HTTP 404"})
+	completeIn(t, s, url, Outcome{Fetch: fetchAt(200, "a", 30), Document: testDoc("one")})
+	if r := removedState(t, pool, v1.PageID); r.at != nil {
+		t.Error("tie, 404 first: page left removed")
+	}
+	if c := completeIn(t, s, url, Outcome{Fetch: fetchAt(404, "", 30), FailureReason: "HTTP 404"}); c.Removed {
+		t.Error("tie, 200 first: page marked removed")
 	}
 }
 

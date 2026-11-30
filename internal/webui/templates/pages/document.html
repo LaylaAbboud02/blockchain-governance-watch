@@ -1,0 +1,55 @@
+{{define "content"}}
+{{with .Data.Doc}}
+<p class="breadcrumb"><a href="/search">Search</a> › Document #{{.ID}}</p>
+<article class="document">
+  <header class="doc-head">
+    <h1>{{.Title}}</h1>
+    {{if not .IsLatest}}
+    <div class="banner banner-info" role="status">You are viewing <b>version {{.Version}}</b>, an older stored version.
+      <a href="/documents/{{.ID}}">View the latest version ({{$.Data.Latest}})</a>.</div>
+    {{end}}
+    {{if $.Data.Local}}
+    <div class="banner banner-fixture">Local fixture: this copy was served by the local test server, not fetched from the live website.</div>
+    {{end}}
+    <dl class="meta card">
+      <div><dt>Site</dt><dd>{{.Site}}</dd></div>
+      <div><dt>Source URL</dt><dd class="url">{{with safeURL .URL}}<a href="{{.}}" rel="noopener noreferrer nofollow">{{$.Data.Doc.URL}}</a>{{else}}<code>{{$.Data.Doc.URL}}</code>{{end}}</dd></div>
+      <div><dt>Version</dt><dd>{{.Version}} of {{.VersionCount}}{{if .IsLatest}} (latest){{end}}</dd></div>
+      <div><dt>Crawled</dt><dd>{{fmtTime .CrawledAt}}</dd></div>
+      <div><dt>First seen</dt><dd>{{fmtTime .FirstSeenAt}}</dd></div>
+      <div><dt>Content hash</dt><dd><code title="{{.ContentHash}}">{{shortHash .ContentHash}}</code></dd></div>
+      <div><dt>Raw HTML</dt><dd><a href="/pages/{{.ID}}/raw?fetch_id={{.FetchID}}">Fetch #{{.FetchID}}</a> <span class="muted">(shown as text)</span></dd></div>
+    </dl>
+    {{with fields .Fields}}
+    <section class="card" aria-labelledby="fields-title">
+      <h2 id="fields-title" class="card-title">Site-specific metadata</h2>
+      <dl class="fields">{{range .}}<div><dt>{{.Key}}</dt><dd>{{.Value}}</dd></div>{{end}}</dl>
+    </section>
+    {{end}}
+  </header>
+  <section class="card doc-body" aria-label="Cleaned content">
+    {{range .Blocks}}{{template "block" .}}{{end}}
+  </section>
+</article>
+{{end}}
+
+<section class="card" aria-labelledby="versions-title">
+  <h2 id="versions-title" class="card-title">Version history</h2>
+  <p class="hint">Every version is stored; viewing one reads it from the database and never fetches the website again.</p>
+  <div class="table-wrap"><table>
+    <thead><tr><th scope="col">Version</th><th scope="col">Crawled</th><th scope="col">Title</th><th scope="col">Content hash</th><th scope="col">Raw</th></tr></thead>
+    <tbody>
+    {{range .Data.Versions.Items}}
+      <tr {{if eq .Version $.Data.Doc.Version}}class="current"{{end}}>
+        <th scope="row"><a href="/documents/{{.ID}}/versions/{{.Version}}" {{if eq .Version $.Data.Doc.Version}}aria-current="page"{{end}}>v{{.Version}}</a>{{if .IsLatest}} <span class="badge">latest</span>{{end}}</th>
+        <td class="nowrap">{{fmtTime .CrawledAt}}</td>
+        <td>{{.Title}}</td>
+        <td><code title="{{.ContentHash}}">{{shortHash .ContentHash}}</code></td>
+        <td><a href="/pages/{{.ID}}/raw?fetch_id={{.FetchID}}">fetch #{{.FetchID}}</a></td>
+      </tr>
+    {{end}}
+    </tbody>
+  </table></div>
+  {{template "pager" .Data.Pager}}
+</section>
+{{end}}

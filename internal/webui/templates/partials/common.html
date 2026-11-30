@@ -1,0 +1,47 @@
+{{define "segments"}}{{range .}}{{if .Match}}<mark>{{.Text}}</mark>{{else}}{{.Text}}{{end}}{{end}}{{end}}
+
+{{define "pager"}}{{if gt .TotalPages 1}}
+<nav class="pager" aria-label="Pagination">
+  {{if .PrevURL}}<a class="btn btn-quiet" href="{{.PrevURL}}" rel="prev">← Previous</a>{{else}}<span class="btn btn-quiet" aria-disabled="true">← Previous</span>{{end}}
+  <span class="pager-info">Page {{.Page}} of {{.TotalPages}} · {{.Total}} total</span>
+  {{if .NextURL}}<a class="btn btn-quiet" href="{{.NextURL}}" rel="next">Next →</a>{{else}}<span class="btn btn-quiet" aria-disabled="true">Next →</span>{{end}}
+</nav>
+{{end}}{{end}}
+
+{{define "status"}}<span class="status status-{{.}}">{{.}}</span>{{end}}
+
+{{define "progress"}}
+<progress class="progress" max="100" value="{{.Percent}}" aria-label="Finished URLs">{{.Percent}}%</progress>
+<div class="counts">
+  <span><b>{{.Finished}}</b>/{{.Total}} finished ({{.Percent}}%)</span>
+  <span class="count count-pending">{{.Pending}} pending</span>
+  <span class="count count-queued">{{.Queued}} queued</span>
+  <span class="count count-done">{{.Done}} completed</span>
+  <span class="count count-failed">{{.Failed}} failed</span>
+</div>
+{{end}}
+
+{{define "stop"}}
+<div class="banner banner-error">
+  <b>Site {{.Name}} is stopped</b> ({{.SiteStop.Kind}}) since {{fmtTime .SiteStop.StoppedAt}}: {{.SiteStop.Reason}}
+  {{if .SiteStop.URL}}<br><span class="muted">URL: <code>{{.SiteStop.URL}}</code>{{if .SiteStop.StatusCode}} · HTTP {{.SiteStop.StatusCode}}{{end}}</span>{{end}}
+  <br><span class="muted">No new crawl of this site starts until a person resumes it with crawlctl.</span>
+</div>
+{{end}}
+
+{{define "block"}}
+{{- if eq .Type "heading" -}}
+  {{- $l := heading .Level -}}
+  {{- if eq $l 2}}<h2>{{.Text}}</h2>{{else if eq $l 3}}<h3>{{.Text}}</h3>{{else if eq $l 4}}<h4>{{.Text}}</h4>{{else if eq $l 5}}<h5>{{.Text}}</h5>{{else}}<h6>{{.Text}}</h6>{{end -}}
+{{- else if eq .Type "paragraph"}}<p>{{.Text}}</p>
+{{- else if eq .Type "list"}}{{if .Ordered}}<ol>{{range .Items}}<li>{{.}}</li>{{end}}</ol>{{else}}<ul>{{range .Items}}<li>{{.}}</li>{{end}}</ul>{{end}}
+{{- else if eq .Type "table"}}
+<div class="table-wrap"><table class="doc-table">
+  {{if .Header}}<thead><tr>{{range .Header}}<th scope="col">{{.}}</th>{{end}}</tr></thead>{{end}}
+  <tbody>{{range .Rows}}<tr>{{range .}}<td>{{.}}</td>{{end}}</tr>{{end}}</tbody>
+</table></div>
+{{- else if eq .Type "quote"}}<blockquote>{{.Text}}</blockquote>
+{{- else if eq .Type "code"}}<pre class="code"><code>{{.Text}}</code></pre>
+{{- else}}<p>{{.Text}}</p>
+{{- end}}
+{{end}}

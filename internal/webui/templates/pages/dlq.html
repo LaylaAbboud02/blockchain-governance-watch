@@ -1,0 +1,33 @@
+{{define "content"}}
+<div class="page-head"><h1>Failed jobs <span class="muted">(dead-letter queue)</span></h1></div>
+<p class="note">Jobs that failed every attempt, with their last error. <b>Retry</b> is offered only for local fixture
+  sites; retrying a real website would be a live request and needs separate authorization.</p>
+{{if not .Data.Rows}}
+<p class="empty">The dead-letter queue is empty: no job has failed all of its attempts.</p>
+{{else}}
+<div class="card table-card"><div class="table-wrap"><table>
+  <thead><tr><th scope="col">Job</th><th scope="col">Site</th><th scope="col">URL</th><th scope="col">Attempts</th><th scope="col">Last error</th><th scope="col">Failed at</th><th scope="col">Action</th></tr></thead>
+  <tbody>
+  {{range .Data.Rows}}
+    <tr>
+      <th scope="row">{{.CrawlURLID}}{{with .CrawlURL}}<br><a class="muted" href="/crawls/{{.CrawlID}}">crawl #{{.CrawlID}}</a>{{end}}</th>
+      <td>{{if .Site}}{{.Site}}{{else}}—{{end}}</td>
+      <td class="url">{{if .URL}}<code>{{.URL}}</code>{{else}}—{{end}}</td>
+      <td class="num">{{.Attempts}}/{{.MaxAttempts}}</td>
+      <td class="error-text">{{.LastError}}</td>
+      <td class="nowrap">{{fmtTimeP .ArchivedAt}}</td>
+      <td>
+        {{if .Retryable}}
+        <form method="post" action="/dlq/{{.CrawlURLID}}/retry" class="inline-form">
+          <input type="hidden" name="csrf" value="{{$.Data.CSRF}}">
+          <button type="submit" class="btn btn-small">Retry</button>
+        </form>
+        {{else}}<span class="muted small">{{.Why}}</span>{{end}}
+      </td>
+    </tr>
+  {{end}}
+  </tbody>
+</table></div></div>
+{{template "pager" .Data.Pager}}
+{{end}}
+{{end}}

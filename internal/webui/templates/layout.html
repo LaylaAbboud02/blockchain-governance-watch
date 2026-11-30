@@ -3,16 +3,42 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>{{block "title" .}}Blockchain Governance Watch{{end}}</title>
+  <title>{{if .Title}}{{.Title}} · {{end}}Blockchain Governance Watch</title>
   <link rel="stylesheet" href="/static/app.css">
+  <script src="/static/app.js" defer></script>
 </head>
 <body>
+  <a class="skip-link" href="#main">Skip to content</a>
   <header class="site-header">
-    <a class="brand" href="/">Blockchain Governance Watch</a>
+    <div class="header-inner">
+      <a class="brand" href="/"><span class="brand-mark" aria-hidden="true">◆</span> Blockchain Governance Watch</a>
+      {{if .Session}}
+      <nav class="main-nav" aria-label="Main">
+        <a href="/" {{if eq .Nav "dashboard"}}aria-current="page"{{end}}>Dashboard</a>
+        <a href="/search" {{if eq .Nav "search"}}aria-current="page"{{end}}>Search</a>
+        {{if .Session.IsAdmin}}<a href="/dlq" {{if eq .Nav "dlq"}}aria-current="page"{{end}}>Failed jobs</a>{{end}}
+      </nav>
+      <div class="user-box">
+        <span class="user-name">{{.Session.User}}</span>
+        <span class="role role-{{.Session.Role}}">{{.Session.Role}}</span>
+        <form method="post" action="/logout" class="inline-form">
+          <input type="hidden" name="csrf" value="{{.Session.CSRF}}">
+          <button type="submit" class="btn btn-quiet">Log out</button>
+        </form>
+      </div>
+      {{end}}
+    </div>
   </header>
-  <main class="content">
+  <main id="main" class="content" tabindex="-1">
+    <div id="session-expired" class="banner banner-error" role="alert" hidden>
+      Your session has expired, so live updates stopped. <a href="/login?reason=expired">Log in again</a>.
+    </div>
+    {{with .Flash}}<div class="banner banner-{{.Kind}}" role="status">{{.Message}}</div>{{end}}
     {{block "content" .}}{{end}}
   </main>
+  <footer class="site-footer">
+    Phase 1 research crawler · data comes from the REST API · local fixture data is labelled as such
+  </footer>
 </body>
 </html>
 {{end}}

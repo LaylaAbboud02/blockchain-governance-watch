@@ -1,0 +1,43 @@
+{{define "content"}}
+<p class="breadcrumb"><a href="/">Dashboard</a> › Crawl #{{.Data.Live.Crawl.ID}}</p>
+<div class="page-head">
+  <h1>Crawl #{{.Data.Live.Crawl.ID}}</h1>
+  <p class="live-status" data-live-status aria-live="polite">Live · refreshes every {{.Data.PollSeconds}} s</p>
+</div>
+<div id="live" class="live" data-live-src="{{.Data.LiveSrc}}" data-live-interval="{{.Data.PollMillis}}">
+{{template "crawl-live" .Data.Live}}
+</div>
+{{end}}
+
+{{define "crawl-live"}}
+{{with .Crawl}}
+<div class="card">
+  <dl class="meta">
+    <div><dt>Status</dt><dd>{{template "status" .Status}}</dd></div>
+    <div><dt>Site</dt><dd>{{.Site}}</dd></div>
+    <div><dt>Mode</dt><dd>{{.Mode}}</dd></div>
+    <div><dt>Limits</dt><dd>{{.MaxPages}} pages · depth {{.MaxDepth}}</dd></div>
+    <div><dt>Started</dt><dd>{{fmtTime .CreatedAt}}</dd></div>
+    <div><dt>Last activity</dt><dd>{{fmtTimeP .LastActivityAt}}</dd></div>
+  </dl>
+  {{template "progress" .Progress}}
+</div>
+{{if .SiteStop}}{{template "stop" (stopOf .Site .SiteStop)}}{{end}}
+{{end}}
+<section aria-labelledby="errors-title">
+  <h2 id="errors-title" class="section-title">Errors <span class="muted">({{.Errors.Total}})</span></h2>
+  {{if not .Errors.Items}}<p class="empty">No URL of this crawl has an error.</p>
+  {{else}}
+  <div class="card table-card"><div class="table-wrap"><table>
+    <thead><tr><th scope="col">URL</th><th scope="col">Depth</th><th scope="col">State</th><th scope="col">Error</th><th scope="col">Updated</th></tr></thead>
+    <tbody>
+    {{range .Errors.Items}}
+      <tr><td class="url"><code>{{.URL}}</code></td><td class="num">{{.Depth}}</td><td>{{template "status" .State}}</td><td class="error-text">{{.Error}}</td><td class="nowrap">{{fmtTime .UpdatedAt}}</td></tr>
+    {{end}}
+    </tbody>
+  </table></div></div>
+  {{template "pager" .ErrorsPager}}
+  {{end}}
+</section>
+<p class="updated muted">Data as of {{fmtTime .UpdatedAt}}</p>
+{{end}}

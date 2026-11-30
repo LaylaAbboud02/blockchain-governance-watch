@@ -28,9 +28,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/redis/go-redis/v9"
+
+	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/sites"
 )
 
 // DefaultMaxWait is how long a request may wait for its slot. A slot
@@ -56,6 +60,11 @@ const (
 	keyPrefix     = "bgw:rate:"
 	sentKeyPrefix = "bgw:rate-sent:"
 	seqKeyPrefix  = "bgw:rate-seq:"
+	// pilotKeyPrefix is a host's pilot stage (a hash: budget, released,
+	// stage) and pilotURLsKeyPrefix the URLs it may request (a set), D-77.
+	// Neither expires: only an explicit ClearPilot removes them.
+	pilotKeyPrefix     = "bgw:pilot:"
+	pilotURLsKeyPrefix = "bgw:pilot-urls:"
 )
 
 // claim atomically releases a request to the host: KEYS[1] the host's
@@ -73,6 +82,50 @@ if wait > 0 then
 end
 redis.call('SET', KEYS[1], string.format('%.0f', now), 'PX', math.ceil(tonumber(ARGV[1]) / 1000) + 1000)
 return {1, redis.call('INCR', KEYS[2])}
+`)
+
+// claimPilot is claim for a pilot-only site (D-77), in the same atomic step:
+// KEYS[1..2] as for claim, KEYS[3] the host's pilot stage, KEYS[4] its
+// allowed URLs; ARGV[1] the interval in µs, ARGV[2] the request's URL.
+// Returns {-1, 0} without a pilot stage, {-2, 0} for a URL not in the stage,
+// {-3, released} once the budget is used up (nothing is changed then), and
+// otherwise what claim returns; a release also counts against the budget.
+var claimPilot = redis.NewScript(`
+if redis.call('EXISTS', KEYS[3]) == 0 then
+  return {-1, 0}
+end
+if redis.call('SISMEMBER', KEYS[4], ARGV[2]) == 0 then
+  return {-2, 0}
+end
+local budget = tonumber(redis.call('HGET', KEYS[3], 'budget') or '0')
+local released = tonumber(redis.call('HGET', KEYS[3], 'released') or '0')
+if released >= budget then
+  return {-3, released}
+end
+local t = redis.call('TIME')
+local now = tonumber(t[1]) * 1000000 + tonumber(t[2])
+local last = tonumber(redis.call('GET', KEYS[1]) or '0')
+local wait = last + tonumber(ARGV[1]) - now
+if wait > 0 then
+  return {0, wait}
+end
+redis.call('SET', KEYS[1], string.format('%.0f', now), 'PX', math.ceil(tonumber(ARGV[1]) / 1000) + 1000)
+redis.call('HINCRBY', KEYS[3], 'released', 1)
+return {1, redis.call('INCR', KEYS[2])}
+`)
+
+// setPilot creates a host's pilot stage, only if none exists: KEYS[1] the
+// stage, KEYS[2] its URLs; ARGV[1] budget, ARGV[2] stage label, ARGV[3...]
+// the URLs. Returns 0 if a stage already exists (nothing is changed).
+var setPilot = redis.NewScript(`
+if redis.call('EXISTS', KEYS[1]) == 1 or redis.call('EXISTS', KEYS[2]) == 1 then
+  return 0
+end
+redis.call('HSET', KEYS[1], 'budget', ARGV[1], 'released', 0, 'stage', ARGV[2])
+for i = 3, #ARGV do
+  redis.call('SADD', KEYS[2], ARGV[i])
+end
+return 1
 `)
 
 // reserve atomically reserves the next free slot of a host.
@@ -188,13 +241,127 @@ func (l *Limiter) Wait(ctx context.Context, host string, interval time.Duration)
 // released, retried later) only once its waits would add up to more than the
 // max wait. It returns the context's error if ctx ends first.
 func (l *Limiter) Claim(ctx context.Context, host string, interval time.Duration, recheck func(context.Context) error) (int64, error) {
+	return l.claimLoop(ctx, host, interval, recheck, func() ([]int64, error) {
+		return claim.Run(ctx, l.rdb, []string{sentKeyPrefix + host, seqKeyPrefix + host},
+			interval.Microseconds()).Int64Slice()
+	})
+}
+
+// Pilot refusals (D-77): nothing is released.
+var (
+	// ErrNoPilotStage: the site is pilot-only and no pilot stage is set
+	// for its host (fail closed).
+	ErrNoPilotStage = fmt.Errorf("%w: no pilot stage is configured for this pilot-only site", sites.ErrPilotRefused)
+	// ErrPilotURLNotAllowed: the URL is not one the pilot stage authorized.
+	ErrPilotURLNotAllowed = fmt.Errorf("%w: URL is not authorized by the pilot stage", sites.ErrPilotRefused)
+	// ErrPilotBudgetExhausted: the pilot stage's request budget is used up.
+	ErrPilotBudgetExhausted = fmt.Errorf("%w: pilot request budget exhausted", sites.ErrPilotRefused)
+)
+
+// ClaimPilot is Claim for a pilot-only site (D-77): in the same atomic Redis
+// step as the release it requires the host's pilot stage, the URL to be one
+// the stage authorized, and a remaining budget, and it counts the release
+// against the budget. Every request (robots.txt, pages, retries, redirects)
+// goes through it, so at most the budget is ever released, by all workers
+// together. Without a stage, or once the budget is used up, nothing is
+// released; there is no automatic reset.
+func (l *Limiter) ClaimPilot(ctx context.Context, host string, interval time.Duration, url string, recheck func(context.Context) error) (int64, error) {
+	return l.claimLoop(ctx, host, interval, recheck, func() ([]int64, error) {
+		res, err := claimPilot.Run(ctx, l.rdb,
+			[]string{sentKeyPrefix + host, seqKeyPrefix + host, pilotKeyPrefix + host, pilotURLsKeyPrefix + host},
+			interval.Microseconds(), url).Int64Slice()
+		if err != nil || len(res) != 2 {
+			return res, err
+		}
+		switch res[0] {
+		case -1:
+			return nil, fmt.Errorf("%w: %s", ErrNoPilotStage, host)
+		case -2:
+			return nil, fmt.Errorf("%w: %s", ErrPilotURLNotAllowed, url)
+		case -3:
+			return nil, fmt.Errorf("%w: %s (%d released)", ErrPilotBudgetExhausted, host, res[1])
+		}
+		return res, nil
+	})
+}
+
+// PilotStage is a host's pilot stage (D-77).
+type PilotStage struct {
+	Budget, Released int64
+	Stage            string
+	URLs             []string
+}
+
+// SetPilot creates the host's pilot stage: at most budget requests, only to
+// urls. It fails if a stage already exists: a stage is never replaced or
+// reset implicitly; ClearPilot removes it first, explicitly.
+func (l *Limiter) SetPilot(ctx context.Context, host string, budget int64, stage string, urls []string) error {
+	if budget < 1 || len(urls) == 0 || strings.TrimSpace(stage) == "" {
+		return errors.New("ratelimit: a pilot stage needs a positive budget, a label and at least one URL")
+	}
+	args := []any{budget, stage}
+	for _, u := range urls {
+		args = append(args, u)
+	}
+	ok, err := setPilot.Run(ctx, l.rdb, []string{pilotKeyPrefix + host, pilotURLsKeyPrefix + host}, args...).Int()
+	if err != nil {
+		return fmt.Errorf("ratelimit: setting the pilot stage of %s: %w", host, err)
+	}
+	if ok != 1 {
+		return fmt.Errorf("ratelimit: a pilot stage already exists for %s; clear it explicitly first", host)
+	}
+	return nil
+}
+
+// Pilot returns the host's pilot stage; ok is false if none exists.
+func (l *Limiter) Pilot(ctx context.Context, host string) (PilotStage, bool, error) {
+	c, ok := l.rdb.(redis.Cmdable)
+	if !ok {
+		return PilotStage{}, false, errors.New("ratelimit: the Redis client cannot read the pilot stage")
+	}
+	h, err := c.HGetAll(ctx, pilotKeyPrefix+host).Result()
+	if err != nil {
+		return PilotStage{}, false, fmt.Errorf("ratelimit: reading the pilot stage of %s: %w", host, err)
+	}
+	if len(h) == 0 {
+		return PilotStage{}, false, nil
+	}
+	urls, err := c.SMembers(ctx, pilotURLsKeyPrefix+host).Result()
+	if err != nil {
+		return PilotStage{}, false, fmt.Errorf("ratelimit: reading the pilot URLs of %s: %w", host, err)
+	}
+	p := PilotStage{Stage: h["stage"], URLs: urls}
+	p.Budget, _ = strconv.ParseInt(h["budget"], 10, 64)
+	p.Released, _ = strconv.ParseInt(h["released"], 10, 64)
+	return p, true, nil
+}
+
+// ClearPilot removes the host's pilot stage. A pilot-only site then sends
+// nothing until a new stage is set.
+func (l *Limiter) ClearPilot(ctx context.Context, host string) error {
+	c, ok := l.rdb.(redis.Cmdable)
+	if !ok {
+		return errors.New("ratelimit: the Redis client cannot clear the pilot stage")
+	}
+	if err := c.Del(ctx, pilotKeyPrefix+host, pilotURLsKeyPrefix+host).Err(); err != nil {
+		return fmt.Errorf("ratelimit: clearing the pilot stage of %s: %w", host, err)
+	}
+	return nil
+}
+
+// claimLoop runs a claim script until the request is released, a wait
+// would exceed the max wait, the recheck fails or ctx ends.
+func (l *Limiter) claimLoop(ctx context.Context, host string, interval time.Duration, recheck func(context.Context) error,
+	run func() ([]int64, error)) (int64, error) {
 	if interval <= 0 {
 		return 0, errors.New("ratelimit: interval must be positive")
 	}
 	var waited time.Duration
 	for {
-		res, err := claim.Run(ctx, l.rdb, []string{sentKeyPrefix + host, seqKeyPrefix + host},
-			interval.Microseconds()).Int64Slice()
+		res, err := run()
+		if errors.Is(err, sites.ErrPilotRefused) {
+			return 0, err
+		}
 		if err != nil {
 			return 0, fmt.Errorf("ratelimit: releasing a request to %s: %w", host, err)
 		}

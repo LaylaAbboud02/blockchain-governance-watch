@@ -112,6 +112,14 @@ type Limiter interface {
 	Claim(ctx context.Context, host string, interval time.Duration, recheck func(context.Context) error) (int64, error)
 }
 
+// PilotLimiter releases the requests of a pilot-only site (D-77): like
+// Claim, and in the same atomic step it requires the site's pilot stage,
+// the URL to be authorized by it and a remaining budget, which the release
+// uses up. Refusals wrap sites.ErrPilotRefused; nothing is sent then.
+type PilotLimiter interface {
+	ClaimPilot(ctx context.Context, host string, interval time.Duration, url string, recheck func(context.Context) error) (int64, error)
+}
+
 // Stopper is the site-wide stop shared by all workers (D-51).
 type Stopper interface {
 	// Authorize checks the stop before a request is released: after the
@@ -573,6 +581,18 @@ func (f *Fetcher) policies(ctx context.Context, site sites.Site, target string, 
 		}
 		recheck = func(ctx context.Context) error { return f.stopper.Authorize(ctx, site) }
 	}
+	if site.PilotOnly {
+		// Fail closed: a pilot-only site is released only by its pilot stage (D-77).
+		pl, ok := f.limiter.(PilotLimiter)
+		if !ok {
+			return Ticket{}, fmt.Errorf("%w: site %q is pilot-only and this fetcher has no pilot-capable limiter", sites.ErrPilotRefused, site.Name)
+		}
+		seq, err := pl.ClaimPilot(ctx, site.Host, site.RateInterval, target, recheck)
+		if err != nil {
+			return Ticket{}, err
+		}
+		return Ticket{Seq: seq}, nil
+	}
 	if f.limiter == nil {
 		return Ticket{Seq: f.seq.Add(1)}, nil
 	}
@@ -625,6 +645,11 @@ func (f *Fetcher) send(ctx context.Context, site sites.Site, target string, gate
 			if len(via) > f.maxRedirects {
 				return fmt.Errorf("%w (more than %d)", ErrTooManyRedirects, f.maxRedirects)
 			}
+			if site.PilotOnly {
+				// No redirect is followed during a pilot (D-77): only the
+				// stage's explicit URLs may be requested.
+				return fmt.Errorf("%w: redirects are refused for pilot-only site %q (to %s)", ErrRedirectNotAllowed, site.Name, next.URL)
+			}
 			// A page's redirect must stay in the page scope; robots.txt's
 			// (gated is false only for robots.txt) may only reach robots.txt
 			// on a scoped site (D-76). Checked before the target is requested.
@@ -670,6 +695,9 @@ func policyErrorKind(url string, err error) *Error {
 		return &Error{Kind: KindStopped, Retryable: true, URL: url, Err: err}
 	case errors.Is(err, ErrDisallowed):
 		return &Error{Kind: KindDisallowed, URL: url, Err: err}
+	case errors.Is(err, sites.ErrPilotRefused):
+		// Nothing was sent; not retried (D-77).
+		return &Error{Kind: KindRefused, URL: url, Err: err}
 	case errors.As(err, &unavailable):
 		return &Error{Kind: KindUnavailable, Retryable: true, URL: url, Err: err, RetryAfter: unavailable.After}
 	case errors.As(err, &ra):

@@ -225,6 +225,10 @@ func (c *Checker) fetchAndStore(ctx context.Context, site sites.Site, key string
 			fe.Kind == fetch.KindPolicy || fe.Kind == fetch.KindStopped) {
 			return entry{}, 0, err
 		}
+		if errors.Is(err, sites.ErrPilotRefused) {
+			// Nothing was sent (D-77): not a property of the site, not cached.
+			return entry{}, 0, err
+		}
 		// Network error, timeout, TLS, or a redirect off the site: unreachable.
 		e.State, e.Reason, ttl = stateUnavailable, err.Error(), c.opts.UnavailableTTL
 	case res.StatusCode >= 200 && res.StatusCode < 300:

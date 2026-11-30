@@ -265,6 +265,9 @@ type options struct {
 	// starts browserWorkers browser workers (default 1) on the browser queue.
 	archive        int
 	browserWorkers int
+	// pilot marks the default test site and the forum pilot-only (D-77):
+	// every request needs a pilot stage set in Redis by the test.
+	pilot bool
 }
 
 // withDefaults fills in the options a test did not set.
@@ -335,6 +338,7 @@ func newPipeline(t *testing.T, opts options) *pipeline {
 	// The real bips.dev definition (fetching disabled) is registered too.
 	test := localSite(t, p.fixtures.URL, opts.rate)
 	test.Local = opts.local
+	test.PilotOnly = opts.pilot
 	list := []sites.Site{bips.Site(), test}
 	var err error
 	if opts.paged {
@@ -347,7 +351,9 @@ func newPipeline(t *testing.T, opts options) *pipeline {
 	}
 	if opts.forum > 0 {
 		p.forum = newForumServer(t, bitcointalk.SyntheticForum{Topics: opts.forum, PerPage: 40})
-		list = append(list, forumSite(t, p.forum.URL))
+		fs := forumSite(t, p.forum.URL)
+		fs.PilotOnly = opts.pilot
+		list = append(list, fs)
 	}
 	if opts.archive > 0 {
 		p.archive = newArchiveServer(t, opts.archive)

@@ -46,6 +46,7 @@ import (
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/config"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/dlq"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/queue"
+	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/ratelimit"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/sites"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/sites/production"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/sitestop"
@@ -66,6 +67,14 @@ const usage = `usage:
   crawlctl resume-site -note TEXT SITE
                                  resume a stopped site after the cause is understood;
                                  robots.txt is fetched again before any page
+  crawlctl pilot-set -budget N -stage TEXT SITE URL [URL...]
+                                 configure a pilot stage of a pilot-only site (Site C,
+                                 D-77): at most N requests in total, only to robots.txt
+                                 and these URLs; refused if a stage already exists
+  crawlctl pilot-status SITE     show the pilot stage: budget, requests released, URLs
+  crawlctl pilot-clear -note TEXT SITE
+                                 remove the pilot stage; the pilot-only site then sends
+                                 nothing until a new stage is set
   crawlctl dlq list [-page N] [-page-size N]
                                  list the dead-letter queue: archived crawl tasks with
                                  URL, crawl, last error, attempts and PostgreSQL state,
@@ -97,7 +106,30 @@ func run(args []string, out io.Writer) error {
 	var text string // stop-site reason or resume-site note
 	page, pageSize := 1, dlq.DefaultPageSize
 	var retryID int64
+	var budget int64
 	switch args[0] {
+	case "pilot-set", "pilot-status", "pilot-clear":
+		fs := flag.NewFlagSet(args[0], flag.ContinueOnError)
+		fs.SetOutput(io.Discard)
+		if args[0] == "pilot-set" {
+			fs.Int64Var(&budget, "budget", 0, "most requests in the stage, robots.txt included")
+			fs.StringVar(&text, "stage", "", "stage label and authorization (required)")
+		}
+		if args[0] == "pilot-clear" {
+			fs.StringVar(&text, "note", "", "why (required)")
+		}
+		if err := fs.Parse(args[1:]); err != nil {
+			return fmt.Errorf("%w: %v", errUsage, err)
+		}
+		switch {
+		case args[0] == "pilot-set" && (fs.NArg() < 2 || budget < 1 || strings.TrimSpace(text) == ""):
+			return fmt.Errorf("%w: pilot-set needs -budget >= 1, -stage, a site and at least one URL", errUsage)
+		case args[0] != "pilot-set" && fs.NArg() != 1:
+			return fmt.Errorf("%w: %s needs one site name", errUsage, args[0])
+		case args[0] == "pilot-clear" && strings.TrimSpace(text) == "":
+			return fmt.Errorf("%w: pilot-clear needs -note", errUsage)
+		}
+		return pilotCommand(context.Background(), args[0], fs.Args(), budget, text, os.Getenv("REDIS_ADDR"), out)
 	case "dlq":
 		if args[1] == "retry" {
 			if len(args) != 3 {
@@ -341,4 +373,69 @@ func siteCommand(ctx context.Context, cmd, name, text, redisAddr string, st *sto
 	}
 	_, err = io.WriteString(out, b.String())
 	return err
+}
+
+// pilotCommand configures, shows or clears the pilot stage of a pilot-only
+// site (D-77). pilot-set validates every URL with the site's checks (origin,
+// live-fetch gate, page scope), adds the site's robots.txt URL (it counts
+// against the budget too) and refuses a budget below the number of URLs;
+// it never replaces an existing stage.
+func pilotCommand(ctx context.Context, cmd string, args []string, budget int64, text, redisAddr string, out io.Writer) error {
+	registry, err := production.Registry()
+	if err != nil {
+		return err
+	}
+	site, ok := registry.Lookup(args[0])
+	if !ok {
+		return fmt.Errorf("unknown site %q", args[0])
+	}
+	if !site.PilotOnly {
+		return fmt.Errorf("site %q is not pilot-only; pilot stages apply only to pilot-only sites", site.Name)
+	}
+	if redisAddr == "" {
+		return errors.New("REDIS_ADDR is required")
+	}
+	rdb := redis.NewClient(&redis.Options{Addr: redisAddr, DB: queue.RedisDB})
+	defer func() { _ = rdb.Close() }()
+	limiter := ratelimit.New(rdb, 0)
+
+	switch cmd {
+	case "pilot-set":
+		urls := []string{site.RobotsURL()}
+		for _, raw := range args[1:] {
+			norm, err := site.CheckPage(raw)
+			if err != nil {
+				return err
+			}
+			if !slices.Contains(urls, norm) {
+				urls = append(urls, norm)
+			}
+		}
+		if budget < int64(len(urls)) {
+			return fmt.Errorf("budget %d is below the %d authorized requests (robots.txt and %d URL(s))", budget, len(urls), len(urls)-1)
+		}
+		if err := limiter.SetPilot(ctx, site.Host, budget, text, urls); err != nil {
+			return err
+		}
+		_, err = fmt.Fprintf(out, "pilot stage set for %s: budget %d request(s), %d authorized URL(s) incl. robots.txt\n", site.Name, budget, len(urls))
+		return err
+	case "pilot-clear":
+		if err := limiter.ClearPilot(ctx, site.Host); err != nil {
+			return err
+		}
+		_, err = fmt.Fprintf(out, "pilot stage cleared for %s (%s); it sends nothing until a new stage is set\n", site.Name, text)
+		return err
+	default:
+		p, ok, err := limiter.Pilot(ctx, site.Host)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			_, err = fmt.Fprintf(out, "no pilot stage for %s: every request is refused\n", site.Name)
+			return err
+		}
+		slices.Sort(p.URLs)
+		_, err = fmt.Fprintf(out, "pilot stage %q for %s: %d of %d request(s) released\n  %s\n", p.Stage, site.Name, p.Released, p.Budget, strings.Join(p.URLs, "\n  "))
+		return err
+	}
 }

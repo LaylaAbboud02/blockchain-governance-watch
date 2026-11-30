@@ -71,6 +71,10 @@ const usage = `usage:
                                  configure a pilot stage of a pilot-only site (Site C,
                                  D-77): at most N requests in total, only to robots.txt
                                  and these URLs; refused if a stage already exists
+  crawlctl pilot-set -scope -budget N -stage TEXT SITE
+                                 configure a full-crawl stage (D-78): at most N requests
+                                 in total (at most the site's page limit + 1 for
+                                 robots.txt) to any URL inside the site's page scope
   crawlctl pilot-status SITE     show the pilot stage: budget, requests released, URLs
   crawlctl pilot-clear -note TEXT SITE
                                  remove the pilot stage; the pilot-only site then sends
@@ -107,6 +111,7 @@ func run(args []string, out io.Writer) error {
 	page, pageSize := 1, dlq.DefaultPageSize
 	var retryID int64
 	var budget int64
+	var scope bool
 	switch args[0] {
 	case "pilot-set", "pilot-status", "pilot-clear":
 		fs := flag.NewFlagSet(args[0], flag.ContinueOnError)
@@ -114,6 +119,7 @@ func run(args []string, out io.Writer) error {
 		if args[0] == "pilot-set" {
 			fs.Int64Var(&budget, "budget", 0, "most requests in the stage, robots.txt included")
 			fs.StringVar(&text, "stage", "", "stage label and authorization (required)")
+			fs.BoolVar(&scope, "scope", false, "full-crawl mode: any URL in the site's page scope, no URL list (D-78)")
 		}
 		if args[0] == "pilot-clear" {
 			fs.StringVar(&text, "note", "", "why (required)")
@@ -122,14 +128,18 @@ func run(args []string, out io.Writer) error {
 			return fmt.Errorf("%w: %v", errUsage, err)
 		}
 		switch {
-		case args[0] == "pilot-set" && (fs.NArg() < 2 || budget < 1 || strings.TrimSpace(text) == ""):
-			return fmt.Errorf("%w: pilot-set needs -budget >= 1, -stage, a site and at least one URL", errUsage)
+		case args[0] == "pilot-set" && (budget < 1 || strings.TrimSpace(text) == ""):
+			return fmt.Errorf("%w: pilot-set needs -budget >= 1 and -stage", errUsage)
+		case args[0] == "pilot-set" && scope && fs.NArg() != 1:
+			return fmt.Errorf("%w: pilot-set -scope takes a site and no URLs", errUsage)
+		case args[0] == "pilot-set" && !scope && fs.NArg() < 2:
+			return fmt.Errorf("%w: pilot-set needs a site and at least one URL (or -scope)", errUsage)
 		case args[0] != "pilot-set" && fs.NArg() != 1:
 			return fmt.Errorf("%w: %s needs one site name", errUsage, args[0])
 		case args[0] == "pilot-clear" && strings.TrimSpace(text) == "":
 			return fmt.Errorf("%w: pilot-clear needs -note", errUsage)
 		}
-		return pilotCommand(context.Background(), args[0], fs.Args(), budget, text, os.Getenv("REDIS_ADDR"), out)
+		return pilotCommand(context.Background(), args[0], fs.Args(), budget, scope, text, os.Getenv("REDIS_ADDR"), out)
 	case "dlq":
 		if args[1] == "retry" {
 			if len(args) != 3 {
@@ -380,7 +390,7 @@ func siteCommand(ctx context.Context, cmd, name, text, redisAddr string, st *sto
 // live-fetch gate, page scope), adds the site's robots.txt URL (it counts
 // against the budget too) and refuses a budget below the number of URLs;
 // it never replaces an existing stage.
-func pilotCommand(ctx context.Context, cmd string, args []string, budget int64, text, redisAddr string, out io.Writer) error {
+func pilotCommand(ctx context.Context, cmd string, args []string, budget int64, scope bool, text, redisAddr string, out io.Writer) error {
 	registry, err := production.Registry()
 	if err != nil {
 		return err
@@ -399,8 +409,19 @@ func pilotCommand(ctx context.Context, cmd string, args []string, budget int64, 
 	defer func() { _ = rdb.Close() }()
 	limiter := ratelimit.New(rdb, 0)
 
-	switch cmd {
-	case "pilot-set":
+	switch {
+	case cmd == "pilot-set" && scope:
+		// Full-crawl mode (D-78): the fetcher's page-scope checks decide
+		// which URLs; the budget bounds the whole crawl.
+		if limit := int64(site.Limits.MaxPages) + 1; budget > limit {
+			return fmt.Errorf("budget %d exceeds the site's page limit %d plus robots.txt (%d)", budget, site.Limits.MaxPages, limit)
+		}
+		if err := limiter.SetPilotScope(ctx, site.Host, budget, text); err != nil {
+			return err
+		}
+		_, err = fmt.Fprintf(out, "full-crawl stage set for %s: budget %d request(s) to URLs inside the site's page scope\n", site.Name, budget)
+		return err
+	case cmd == "pilot-set":
 		urls := []string{site.RobotsURL()}
 		for _, raw := range args[1:] {
 			norm, err := site.CheckPage(raw)
@@ -419,7 +440,7 @@ func pilotCommand(ctx context.Context, cmd string, args []string, budget int64, 
 		}
 		_, err = fmt.Fprintf(out, "pilot stage set for %s: budget %d request(s), %d authorized URL(s) incl. robots.txt\n", site.Name, budget, len(urls))
 		return err
-	case "pilot-clear":
+	case cmd == "pilot-clear":
 		if err := limiter.ClearPilot(ctx, site.Host); err != nil {
 			return err
 		}
@@ -435,6 +456,10 @@ func pilotCommand(ctx context.Context, cmd string, args []string, budget int64, 
 			return err
 		}
 		slices.Sort(p.URLs)
+		if p.Mode == ratelimit.PilotModeScope {
+			_, err = fmt.Fprintf(out, "pilot stage %q for %s (scope mode): %d of %d request(s) released\n", p.Stage, site.Name, p.Released, p.Budget)
+			return err
+		}
 		_, err = fmt.Fprintf(out, "pilot stage %q for %s: %d of %d request(s) released\n  %s\n", p.Stage, site.Name, p.Released, p.Budget, strings.Join(p.URLs, "\n  "))
 		return err
 	}

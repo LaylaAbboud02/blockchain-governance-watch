@@ -11,8 +11,14 @@
 #
 #   - limiter releases since start >= BUDGET   -> stop the site (budget used up)
 #   - crawl URLs > SEEDS, or more than one new crawl -> stop the site
-#   - any stored response other than HTTP 200  -> stop the site
-#   - any failed crawl URL                     -> stop the site
+#   - any SERIOUS condition, at once, whatever ALLOW_FAILED says: a stored
+#     response 401, 403, 407, 429, 451, 511 or 5xx, or a crawl URL error
+#     naming one of them, a refused redirect, a challenge or a site stop
+#                                              -> stop the site
+#   - ordinary failures (other non-200 responses such as 404/410, invalid
+#     documents) > ALLOW_FAILED                -> stop the site
+#     (ALLOW_FAILED defaults to 0, as for the pilot stages; the full crawl
+#     tolerates up to 5 explained ordinary failures, docs/compliance.md)
 #   - a site stop recorded by the crawler      -> report it
 #
 # It stops the site through a crawlctl container started in advance, so the
@@ -37,8 +43,10 @@ REPO=$(cd "$HERE/../.." && pwd)
 cd "$REPO"
 SITE=${SITE:-bitcointalk}
 HOST=${HOST:-bitcointalk.org}
-PG=blockchain-governance-watch-postgres-1
-RD=blockchain-governance-watch-redis-1
+ALLOW_FAILED=${ALLOW_FAILED:-0}
+case $ALLOW_FAILED in *[!0-9]* | "") echo "ALLOW_FAILED must be a number" >&2; exit 2 ;; esac
+PG=${WATCHDOG_PG:-blockchain-governance-watch-postgres-1}
+RD=${WATCHDOG_RD:-blockchain-governance-watch-redis-1}
 CTL=bgw-pilot-ctl
 umask 077
 
@@ -69,7 +77,7 @@ fi
 
 BASE=${BASE:-$(seq_now)}
 AFTER=${AFTER_CRAWL:-$(sql "SELECT coalesce(max(id), 0) FROM crawls")}
-log "watchdog start: budget $BUDGET request(s), $SEEDS seed(s), limiter counter base $BASE, crawls after $AFTER"
+log "watchdog start: budget $BUDGET request(s), $SEEDS crawl URL(s) at most, $ALLOW_FAILED failure(s) allowed, limiter counter base $BASE, crawls after $AFTER"
 
 while :; do
 	t=$(now)
@@ -80,11 +88,15 @@ while :; do
 		count(cu.id) FILTER (WHERE cu.state IN ('pending', 'queued')) || '|' ||
 		(SELECT count(*) FROM fetches f JOIN crawl_urls x ON x.id = f.crawl_url_id JOIN crawls y ON y.id = x.crawl_id
 		 WHERE y.id > $AFTER AND y.site = '$SITE' AND f.status_code <> 200) || '|' ||
-		(SELECT count(*) FROM site_stops WHERE site = '$SITE' AND cleared_at IS NULL)
+		(SELECT count(*) FROM site_stops WHERE site = '$SITE' AND cleared_at IS NULL) || '|' ||
+		(SELECT count(*) FROM fetches f JOIN crawl_urls x ON x.id = f.crawl_url_id JOIN crawls y ON y.id = x.crawl_id
+		 WHERE y.id > $AFTER AND y.site = '$SITE' AND (f.status_code IN (401, 403, 407, 429, 451, 511) OR f.status_code >= 500)) +
+		(SELECT count(*) FROM crawl_urls x JOIN crawls y ON y.id = x.crawl_id
+		 WHERE y.id > $AFTER AND y.site = '$SITE' AND x.last_error ~* '(redirect not allowed|redirects are refused|challenge|captcha|site stopped|HTTP (401|403|407|429|451|511|5[0-9][0-9]))')
 		FROM crawls c LEFT JOIN crawl_urls cu ON cu.crawl_id = c.id WHERE c.id > $AFTER AND c.site = '$SITE'") ||
 		{ stop_site "cannot read the database"; break; }
-	IFS='|' read -r crawls urls failed open non200 stops <<<"$row"
-	echo "$(date -u +%T) releases=$delta/$BUDGET crawls=$crawls urls=$urls/$SEEDS open=$open failed=$failed non200=$non200 stops=$stops" >>"$OUT"
+	IFS='|' read -r crawls urls failed open non200 stops serious <<<"$row"
+	echo "$(date -u +%T) releases=$delta/$BUDGET crawls=$crawls urls=$urls/$SEEDS open=$open failed=$failed non200=$non200 serious=$serious stops=$stops" >>"$OUT"
 	if [ "$stops" != 0 ]; then
 		log "site is stopped (by the crawler or a person): releases=$delta urls=$urls failed=$failed non200=$non200"
 		break
@@ -93,8 +105,9 @@ while :; do
 	[ "$delta" -ge "$BUDGET" ] && reason="$reason; request budget reached ($delta of $BUDGET releases)"
 	[ "$crawls" -gt 1 ] && reason="$reason; more than one new crawl ($crawls)"
 	[ "$urls" -gt "$SEEDS" ] && reason="$reason; crawl URLs beyond the seeds ($urls > $SEEDS)"
-	[ "$non200" -gt 0 ] && reason="$reason; non-200 response stored ($non200)"
-	[ "$failed" -gt 0 ] && reason="$reason; failed crawl URL ($failed)"
+	[ "$serious" -gt 0 ] && reason="$reason; SERIOUS: access restriction, throttling, server error, refused redirect or challenge ($serious)"
+	[ "$non200" -gt "$ALLOW_FAILED" ] && reason="$reason; ordinary non-200 responses ($non200 > $ALLOW_FAILED)"
+	[ "$failed" -gt "$ALLOW_FAILED" ] && reason="$reason; failed crawl URLs ($failed > $ALLOW_FAILED)"
 	reason=${reason#; }
 	if [ -n "$reason" ]; then
 		stop_site "$reason"

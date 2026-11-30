@@ -2,13 +2,13 @@
 
 A distributed, fault-tolerant web crawler for blockchain governance proposals, improvement proposals and technical discussions, with an authenticated REST API and a server-rendered web UI. Built in Go.
 
-> **Status: Milestone 4 (fault tolerance), Checkpoint C.** Crawl runs flow from `crawlctl` through the dispatcher, the Asynq queue and scalable workers (HTTP fetcher, BIPs adapter, cleaning, validation, versioning) into PostgreSQL, with link discovery and crawl limits, robots.txt enforcement, a per-domain rate limit shared by all workers, conditional (incremental) re-crawls, and a site-wide stop on 403s, bot challenges or repeated throttling. Site A (bips.dev) is enabled, and one explicitly authorized live crawl was run on 2026-11-27 (217 cleaned BIP documents); every further live crawl needs its own authorization ([docs/compliance.md](docs/compliance.md)). Day to day it crawls the local demo fixture server and test servers. Failures can be simulated on the local fixture server, and the dead-letter queue can be listed read-only with `crawlctl dlq list`. Authentication, the crawl API and search are not implemented yet. One failed local job can be retried from it with `crawlctl dlq retry`. See [docs/requirements.md](docs/requirements.md) for progress and [docs/architecture.md](docs/architecture.md) for the design.
+> **Status: Milestone 6 (REST API, authentication and full-text search).** Crawl runs flow from the API (`POST /crawls`, local fixture sites only) or `crawlctl` through the dispatcher, the Asynq queues and scalable workers (HTTP fetcher, site adapters, cleaning, validation, versioning) into PostgreSQL, with link discovery and crawl limits, robots.txt enforcement, a per-domain rate limit shared by all workers, conditional (incremental) re-crawls, and a site-wide stop on 403s, bot challenges or repeated throttling. The authenticated REST API (admin and viewer roles, HTTP Basic) serves crawl progress, raw pages, documents and their versions, PostgreSQL full-text search with highlighted snippets, and the dead-letter queue with admin retry; `GET /health` is public. Site A (bips.dev) is enabled, and one explicitly authorized live crawl was run on 2026-11-27 (217 cleaned BIP documents); every further live crawl needs its own authorization ([docs/compliance.md](docs/compliance.md)). Sites B and C have adapters on local fixtures with fetching disabled. The web UI views are not implemented yet. See [docs/requirements.md](docs/requirements.md) for progress and [docs/architecture.md](docs/architecture.md) for the design.
 
 ## Services
 
 | Service | What it does | Address |
 |---|---|---|
-| `api` | REST API (Go + chi). Currently only `GET /health`. | http://localhost:8080 |
+| `api` | REST API (Go + chi): crawls, raw pages, documents, versions, full-text search, dead-letter queue; HTTP Basic with admin and viewer roles; public `GET /health`. See [REST API](#rest-api). | http://localhost:8080 |
 | `web` | Web UI (Go `html/template`). Gets its data from the API. | http://localhost:8081 |
 | `worker` | Crawl worker (Asynq server): fetches, extracts and stores pages. Stateless; scale it horizontally. | — |
 | `dispatcher` | Moves pending crawl URLs from PostgreSQL into the queue and recovers missing or archived tasks. | — |
@@ -147,14 +147,47 @@ Other things to try:
 
   The crawler also stops a site by itself on a 403, a bot challenge, a login or legal block, a `Retry-After` over 6 hours, or 2 consecutive 429/5xx responses. Only a person resumes it.
 - List the dead-letter queue (read-only): `docker compose run --rm crawlctl dlq list` (`-page N`, `-page-size N`, 1-100). Each archived crawl task is shown with its URL, crawl, last error, attempts and PostgreSQL state; entries where the PostgreSQL state disagrees with the archived task are marked DISCREPANCY. It shows the archived tasks Asynq retains (90 days, at most 10,000), not every failure ever recorded in PostgreSQL. For example, a crawl URL seeded as `'http://fixture-server:8080/9/?fail=404&times=1'` with `-max-depth 0` fails permanently (404 is not retried) and appears in the list.
-- Retry one dead-letter entry of the local fixture site: `docker compose run --rm crawlctl dlq retry CRAWL_URL_ID`. Only an archived task whose PostgreSQL row is `failed`, on a local site that is not stopped, is retried; it gets a fresh task with the normal retry budget, and its crawl runs again until the URL finishes. Everything else is refused without any change, and **real sites (bips.dev included) are always refused**: a retry never authorizes live requests. Each attempt writes one JSON line to stderr (`admin retry`, or `admin retry not done` with the reason); this is not a durable audit history. `crawlctl` has no login: anyone who can run it against the stack can retry, so access to the Docker host is the access control until the authenticated admin API exists. For example, `crawlctl dlq retry <crawl URL ID>` for the `fail=404&times=1` seed above fetches it again; its one failure is used up, so this time the page is stored and the entry leaves the dead-letter queue.
+- Retry one dead-letter entry of the local fixture site: `docker compose run --rm crawlctl dlq retry CRAWL_URL_ID`. Only an archived task whose PostgreSQL row is `failed`, on a local site that is not stopped, is retried; it gets a fresh task with the normal retry budget, and its crawl runs again until the URL finishes. Everything else is refused without any change, and **real sites (bips.dev included) are always refused**: a retry never authorizes live requests. Each attempt writes one JSON line to stderr (`admin retry`, or `admin retry not done` with the reason); this is not a durable audit history. `crawlctl` has no login: anyone who can run it against the stack can retry, so access to the Docker host is the access control; the authenticated alternative is `POST /dlq/{id}/retry` (admin role). For example, `crawlctl dlq retry <crawl URL ID>` for the `fail=404&times=1` seed above fetches it again; its one failure is used up, so this time the page is stored and the entry leaves the dead-letter queue.
 - See which worker processed each page: `docker compose logs worker | grep "crawl URL done"`. With four tiny local pages, one or two worker containers usually process every task before the others poll the queue again (Asynq checks for new work about once a second when idle). That is expected; scaling across workers is measured properly in the 500+ page benchmark.
 
 ### Not implemented yet
 
 - **One authorized live crawl of bips.dev has been run** (2026-11-27, crawl 32: 217 cleaned BIP documents; results in [docs/compliance.md](docs/compliance.md)). Every further live crawl needs its own explicit authorization and the preflight checklist there.
-- **Full dead-letter queue administration:** failed tasks are kept in Asynq's archive and their rows are marked `failed`, but listing and admin retry are future work.
-- Authentication, the crawl API, search, and the web UI views.
+- The web UI views (login, dashboard, search, document page), the 500+ page scaling benchmark, removed-page tracking and the sample data export.
+
+## REST API
+
+Every endpoint except `GET /health` needs **HTTP Basic** authentication with one of two accounts from the environment: **admin** (starts crawls, lists and retries the dead-letter queue, and can call every viewer endpoint) and **viewer** (read-only). There are **no default credentials**: until all four settings are in your `.env`, the API starts and `GET /health` works, but every other endpoint answers **503** `auth_not_configured`. Choose your own values (passwords 12-256 characters, names and passwords different for the two accounts):
+
+```bash
+cp .env.example .env
+```
+
+Then set `API_ADMIN_USER`, `API_ADMIN_PASSWORD`, `API_VIEWER_USER` and `API_VIEWER_PASSWORD` in `.env` and restart the API (`docker compose up -d api`). Missing or wrong credentials get **401**, a viewer calling an admin endpoint **403**. Basic credentials travel with every request: use HTTPS in front of the API for anything beyond your own machine. The API never logs passwords or `Authorization` headers.
+
+| Method and path | Role | What it returns |
+|---|---|---|
+| `GET /health` | public | API, PostgreSQL and Redis status; queue length and per-queue counts (`crawl`, `crawl-browser`); worker processes, their concurrency slots and running tasks; the crawl backlog. 503 when PostgreSQL or Redis is unavailable. |
+| `POST /crawls` | admin | Starts a crawl: `{"urls": [...], "mode": "full"\|"incremental", "max_pages": N, "max_depth": N}`. **Local fixture sites only:** every real site, bips.dev included, is refused with 403 `real_site_refused` before anything is written. |
+| `GET /crawls`, `GET /crawls/{id}`, `GET /crawls/{id}/errors` | viewer | Crawl runs with status, mode, limits, timestamps, URL counts by state, the site's active stop and errors (the first 10 inline, all of them paged). |
+| `GET /pages/{id}/raw[?fetch_id=N]` | viewer | A stored fetch (newest by default): status code, fetch time, validators and the raw HTML **as data inside JSON** (UTF-8 text, or base64 for other encodings); `initial_body` for browser sites; a 304 has no body and `body_fetch_id` points to the earlier 200 response it confirmed. |
+| `GET /documents[?site=]`, `GET /documents/{id}` | viewer | Cleaned documents (latest version of each, by ID) with their site-specific fields; one document with its content blocks. |
+| `GET /documents/{id}/versions`, `GET /documents/{id}/versions/{n}` | viewer | Version history (oldest first) and any stored version's content. |
+| `GET /search?q=...[&site=][&all_versions=true]` | viewer | PostgreSQL full-text search over titles and content, best first, with plain-text snippets split into matching and non-matching segments. `q` supports words, `"phrases"`, `OR` and `-excluded`. |
+| `GET /dlq`, `POST /dlq/{crawl_url_id}/retry` | admin | The dead-letter queue of both crawl queues; admin retry with the same rules as `crawlctl dlq retry` (local sites only, real sites always refused). |
+| `GET /openapi.json` | viewer | The OpenAPI 3.1 document, also in the repository at [internal/api/openapi.json](internal/api/openapi.json). |
+
+Listings take `page` (from 1) and `page_size` (1-100, default 20). Errors have the body `{"error": {"code": "...", "message": "..."}}`. For example, with your own values from `.env`:
+
+```bash
+curl -u "$API_VIEWER_USER:$API_VIEWER_PASSWORD" 'http://localhost:8080/search?q=segregated+witness&site=bips'
+```
+
+```bash
+curl -u "$API_ADMIN_USER:$API_ADMIN_PASSWORD" -H 'Content-Type: application/json' -d '{"urls":["http://fixture-server:8080/"]}' http://localhost:8080/crawls
+```
+
+Full-text search uses a GIN-indexed `tsvector` column (migration `00006_document_search.sql`) that PostgreSQL computes for every stored and every new document version, so existing documents become searchable when the migration runs.
 
 ## Run tests and linters
 

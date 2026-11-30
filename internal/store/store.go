@@ -289,6 +289,8 @@ type CrawlSummary struct {
 	CreatedAt time.Time
 	Options   CrawlOptions
 	States    map[string]int
+	// LastActivityAt is the latest change to any of the crawl's URLs.
+	LastActivityAt time.Time
 }
 
 // GetCrawlSummary returns the summary of a crawl run, or ErrNotFound.
@@ -303,22 +305,8 @@ func (s *Store) GetCrawlSummary(ctx context.Context, crawlID int64) (CrawlSummar
 	if err != nil {
 		return CrawlSummary{}, fmt.Errorf("loading crawl %d: %w", crawlID, err)
 	}
-	rows, err := s.pool.Query(ctx,
-		`SELECT state, count(*) FROM crawl_urls WHERE crawl_id = $1 GROUP BY state`, crawlID)
-	if err != nil {
-		return CrawlSummary{}, fmt.Errorf("counting crawl %d URLs: %w", crawlID, err)
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var state string
-		var n int
-		if err := rows.Scan(&state, &n); err != nil {
-			return CrawlSummary{}, fmt.Errorf("counting crawl %d URLs: %w", crawlID, err)
-		}
-		sum.States[state] = n
-	}
-	if err := rows.Err(); err != nil {
-		return CrawlSummary{}, fmt.Errorf("counting crawl %d URLs: %w", crawlID, err)
+	if err := s.countStates(ctx, []int64{crawlID}, map[int64]*CrawlSummary{crawlID: &sum}); err != nil {
+		return CrawlSummary{}, fmt.Errorf("crawl %d: %w", crawlID, err)
 	}
 	return sum, nil
 }

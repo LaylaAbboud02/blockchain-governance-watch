@@ -1,0 +1,2017 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Blockchain Governance Watch API",
+    "version": "1.0.0",
+    "description": "REST API of the Blockchain Governance Watch crawler (Phase 1). Every endpoint except GET /health needs HTTP Basic authentication with one of two accounts configured in the environment: admin (manages crawls and the dead-letter queue, and can call every viewer endpoint) or viewer (read-only). Missing or invalid credentials get 401, a viewer on an admin endpoint 403, and every protected endpoint answers 503 while the accounts are not configured. Use HTTPS for any deployment beyond the local machine. Listings are paginated with page (from 1) and page_size (1-100, default 20). Crawl submission (POST /crawls) accepts only local fixture sites; real sites are refused with 403 real_site_refused. Unknown paths answer 404 not_found and unsupported methods 405 method_not_allowed. Errors have the body {\"error\": {\"code\", \"message\"}}."
+  },
+  "tags": [
+    {
+      "name": "health"
+    },
+    {
+      "name": "docs"
+    },
+    {
+      "name": "crawls"
+    },
+    {
+      "name": "pages"
+    },
+    {
+      "name": "documents"
+    },
+    {
+      "name": "search"
+    },
+    {
+      "name": "dlq"
+    }
+  ],
+  "security": [
+    {
+      "basicAuth": []
+    }
+  ],
+  "paths": {
+    "/health": {
+      "get": {
+        "summary": "Health, queue length and active workers",
+        "tags": [
+          "health"
+        ],
+        "security": [],
+        "x-required-role": "public",
+        "description": "The only public endpoint (API-8). Reports PostgreSQL and Redis availability, the crawl queues (crawl, crawl-browser), worker processes versus their concurrency slots and running tasks, and the PostgreSQL crawl backlog.",
+        "responses": {
+          "200": {
+            "description": "All dependencies available.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Health"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "PostgreSQL or Redis unavailable; the unavailable parts are null.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Health"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/openapi.json": {
+      "get": {
+        "summary": "This OpenAPI document",
+        "description": "The API contract; authenticated like every route but /health.",
+        "tags": [
+          "docs"
+        ],
+        "x-required-role": "viewer",
+        "security": [
+          {
+            "basicAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "503": {
+            "$ref": "#/components/responses/AuthNotConfigured"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/crawls": {
+      "post": {
+        "summary": "Start a crawl (full or incremental)",
+        "description": "API-1. Validates the URLs (one registered site, fetching enabled, normalized, each once) and records the crawl with all its seed URLs in one transaction (internal/submit). **Only local fixture sites are accepted**: every real site, bips.dev included, is refused with 403 real_site_refused before anything is written; an admin login is not an authorization to crawl a real website. The API never fetches; the workers do, with robots.txt, the shared rate limit and the site-wide stop.",
+        "tags": [
+          "crawls"
+        ],
+        "x-required-role": "admin",
+        "security": [
+          {
+            "basicAuth": []
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Created. Location: /crawls/{id}.",
+            "headers": {
+              "Location": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Crawl"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "409": {
+            "description": "The site is stopped (code site_stopped); resume it first.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "description": "Either the credentials are not an admin's (code forbidden), or a URL belongs to a real website (code real_site_refused): API submission accepts only local fixture sites, every real site (bips.dev included) is refused before anything is written or fetched, and an admin login is not an authorization to crawl a real website.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "$ref": "#/components/responses/AuthNotConfigured"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateCrawlRequest"
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "summary": "List crawls",
+        "description": "Crawl runs, newest first, with progress (for the dashboard).",
+        "tags": [
+          "crawls"
+        ],
+        "x-required-role": "viewer",
+        "security": [
+          {
+            "basicAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CrawlList"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "503": {
+            "$ref": "#/components/responses/AuthNotConfigured"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Page"
+          },
+          {
+            "$ref": "#/components/parameters/PageSize"
+          }
+        ]
+      }
+    },
+    "/crawls/{id}": {
+      "get": {
+        "summary": "A crawl's progress and errors",
+        "description": "API-2. Status, mode, limits, timestamps, URL counts by state, the site's active stop and the first 10 errors.",
+        "tags": [
+          "crawls"
+        ],
+        "x-required-role": "viewer",
+        "security": [
+          {
+            "basicAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Crawl"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "503": {
+            "$ref": "#/components/responses/AuthNotConfigured"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ID"
+          }
+        ]
+      }
+    },
+    "/crawls/{id}/errors": {
+      "get": {
+        "summary": "A crawl's errors",
+        "description": "Every crawl URL of the crawl with an error, failed first, then by ID.",
+        "tags": [
+          "crawls"
+        ],
+        "x-required-role": "viewer",
+        "security": [
+          {
+            "basicAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CrawlErrors"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "503": {
+            "$ref": "#/components/responses/AuthNotConfigured"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ID"
+          },
+          {
+            "$ref": "#/components/parameters/Page"
+          },
+          {
+            "$ref": "#/components/parameters/PageSize"
+          }
+        ]
+      }
+    },
+    "/pages/{id}/raw": {
+      "get": {
+        "summary": "Raw HTML and fetch details",
+        "description": "API-3. A stored fetch of a page (the newest, or fetch_id): status code, fetch time, validators and the raw body as data. A 304 has no body; body_fetch_id points to the earlier 200 response it confirmed. Browser sites also have initial_body.",
+        "tags": [
+          "pages"
+        ],
+        "x-required-role": "viewer",
+        "security": [
+          {
+            "basicAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RawPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "503": {
+            "$ref": "#/components/responses/AuthNotConfigured"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ID"
+          },
+          {
+            "name": "fetch_id",
+            "in": "query",
+            "description": "A specific fetch of this page.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        ]
+      }
+    },
+    "/documents": {
+      "get": {
+        "summary": "List documents",
+        "description": "API-4. The latest version of each document (no duplicates per version), by document ID, without content blocks.",
+        "tags": [
+          "documents"
+        ],
+        "x-required-role": "viewer",
+        "security": [
+          {
+            "basicAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DocumentList"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "503": {
+            "$ref": "#/components/responses/AuthNotConfigured"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Site"
+          },
+          {
+            "$ref": "#/components/parameters/Page"
+          },
+          {
+            "$ref": "#/components/parameters/PageSize"
+          }
+        ]
+      }
+    },
+    "/documents/{id}": {
+      "get": {
+        "summary": "A document (latest version)",
+        "description": "API-4. The cleaned document: ID, URL, site, title, content blocks, content hash, crawl time, version and site-specific fields.",
+        "tags": [
+          "documents"
+        ],
+        "x-required-role": "viewer",
+        "security": [
+          {
+            "basicAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Document"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "503": {
+            "$ref": "#/components/responses/AuthNotConfigured"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ID"
+          }
+        ]
+      }
+    },
+    "/documents/{id}/versions": {
+      "get": {
+        "summary": "Version history",
+        "description": "API-5. The document's versions, oldest first.",
+        "tags": [
+          "documents"
+        ],
+        "x-required-role": "viewer",
+        "security": [
+          {
+            "basicAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VersionList"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "503": {
+            "$ref": "#/components/responses/AuthNotConfigured"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ID"
+          },
+          {
+            "$ref": "#/components/parameters/Page"
+          },
+          {
+            "$ref": "#/components/parameters/PageSize"
+          }
+        ]
+      }
+    },
+    "/documents/{id}/versions/{version}": {
+      "get": {
+        "summary": "One version",
+        "description": "API-5. A stored historical version with its content, read from the database (never fetched again).",
+        "tags": [
+          "documents"
+        ],
+        "x-required-role": "viewer",
+        "security": [
+          {
+            "basicAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Document"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "503": {
+            "$ref": "#/components/responses/AuthNotConfigured"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ID"
+          },
+          {
+            "name": "version",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        ]
+      }
+    },
+    "/search": {
+      "get": {
+        "summary": "Full-text search",
+        "description": "API-6. PostgreSQL full-text search (GIN-indexed tsvector over title and content blocks, english stemming; never LIKE). q uses web search syntax: words (all must match), \"quoted phrases\", OR, -excluded; other punctuation is ignored, so no input is a syntax error. Latest versions only unless all_versions=true. Snippets are plain text with match segments.",
+        "tags": [
+          "search"
+        ],
+        "x-required-role": "viewer",
+        "security": [
+          {
+            "basicAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SearchResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "503": {
+            "$ref": "#/components/responses/AuthNotConfigured"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        },
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "required": true,
+            "description": "The search words, 1-500 characters.",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 500
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Site"
+          },
+          {
+            "name": "all_versions",
+            "in": "query",
+            "description": "Also search older versions (default false).",
+            "schema": {
+              "type": "boolean",
+              "default": false
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Page"
+          },
+          {
+            "$ref": "#/components/parameters/PageSize"
+          }
+        ]
+      }
+    },
+    "/dlq": {
+      "get": {
+        "summary": "Dead-letter queue",
+        "description": "API-7. Archived crawl tasks of both queues (crawl, then crawl-browser; each oldest first) with their URL, last error, attempts and PostgreSQL state. Read-only. Shows the tasks Asynq retains (90 days, at most 10,000 per queue).",
+        "tags": [
+          "dlq"
+        ],
+        "x-required-role": "admin",
+        "security": [
+          {
+            "basicAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DLQResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "503": {
+            "$ref": "#/components/responses/AuthNotConfigured"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Page"
+          },
+          {
+            "$ref": "#/components/parameters/PageSize"
+          }
+        ]
+      }
+    },
+    "/dlq/{id}/retry": {
+      "post": {
+        "summary": "Retry a dead-letter entry",
+        "description": "API-7. Admin retry of one crawl URL ID (D-58): only an archived task whose PostgreSQL row is failed, of a LOCAL site with fetching enabled and no active stop. Real sites, bips.dev included, are always refused (409 not_eligible) and nothing changes. The row moves failed -> queued and a fresh task is enqueued.",
+        "tags": [
+          "dlq"
+        ],
+        "x-required-role": "admin",
+        "security": [
+          {
+            "basicAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RetryResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "409": {
+            "description": "Not eligible (code not_eligible), including every real site (bips.dev included, D-58); nothing was changed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Unexpected failure (code internal_error; details only in the API log), or the retry is incomplete (code retry_incomplete): the crawl URL was reset in PostgreSQL but not enqueued, and the dispatcher's reconciliation enqueues it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "503": {
+            "$ref": "#/components/responses/AuthNotConfigured"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ID",
+            "description": "The crawl URL ID (crawl_url_id in GET /dlq)."
+          }
+        ]
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "basicAuth": {
+        "type": "http",
+        "scheme": "basic",
+        "description": "Accounts from API_ADMIN_USER/API_ADMIN_PASSWORD (role admin) and API_VIEWER_USER/API_VIEWER_PASSWORD (role viewer)."
+      }
+    },
+    "parameters": {
+      "Page": {
+        "name": "page",
+        "in": "query",
+        "description": "Page number, from 1 (default 1).",
+        "schema": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100000,
+          "default": 1
+        }
+      },
+      "PageSize": {
+        "name": "page_size",
+        "in": "query",
+        "description": "Items per page (default 20, at most 100).",
+        "schema": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100,
+          "default": 20
+        }
+      },
+      "Site": {
+        "name": "site",
+        "in": "query",
+        "description": "Only this registered site (e.g. bips, bitcointalk, bips-fixtures).",
+        "schema": {
+          "type": "string"
+        }
+      },
+      "ID": {
+        "name": "id",
+        "in": "path",
+        "required": true,
+        "schema": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    },
+    "responses": {
+      "BadRequest": {
+        "description": "Invalid parameters or body (code invalid_request).",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Unauthorized": {
+        "description": "Missing or invalid credentials (code unauthorized).",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        },
+        "headers": {
+          "WWW-Authenticate": {
+            "schema": {
+              "type": "string"
+            },
+            "description": "Basic realm=\"blockchain-governance-watch\", charset=\"UTF-8\""
+          }
+        }
+      },
+      "Forbidden": {
+        "description": "Valid credentials, but the operation needs the admin role (code forbidden).",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "NotFound": {
+        "description": "No such resource (code not_found).",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "AuthNotConfigured": {
+        "description": "The API's accounts are not configured (code auth_not_configured): every protected route fails closed until API_ADMIN_USER, API_ADMIN_PASSWORD, API_VIEWER_USER and API_VIEWER_PASSWORD are set.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "InternalError": {
+        "description": "Unexpected failure (code internal_error); details are only in the API log.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      }
+    },
+    "schemas": {
+      "Error": {
+        "type": "object",
+        "properties": {
+          "error": {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string",
+                "description": "Machine-readable error code."
+              },
+              "message": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "code",
+              "message"
+            ]
+          }
+        },
+        "required": [
+          "error"
+        ]
+      },
+      "Health": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "ok when PostgreSQL and Redis answer; degraded otherwise (HTTP 503).",
+            "enum": [
+              "ok",
+              "degraded"
+            ]
+          },
+          "api": {
+            "type": "string",
+            "enum": [
+              "ok"
+            ]
+          },
+          "postgres": {
+            "$ref": "#/components/schemas/Dependency"
+          },
+          "redis": {
+            "$ref": "#/components/schemas/Dependency"
+          },
+          "queue_length": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "Crawl tasks waiting in the crawl queues (pending + scheduled + retry), not running or archived; null when Redis is unavailable."
+          },
+          "queues": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "Per crawl queue (crawl, crawl-browser); null when Redis is unavailable.",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/QueueStats"
+            }
+          },
+          "active_workers": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "Running worker processes (one per worker container) with a live Asynq heartbeat that serve a crawl queue; not concurrency slots. Null when Redis is unavailable."
+          },
+          "workers": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/WorkerStats"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "crawl_backlog": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Backlog"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "status",
+          "api",
+          "postgres",
+          "redis",
+          "queue_length",
+          "queues",
+          "active_workers",
+          "workers",
+          "crawl_backlog"
+        ],
+        "description": "Public: counts and states only, no URLs or configuration."
+      },
+      "Dependency": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "ok",
+              "unavailable"
+            ]
+          },
+          "error": {
+            "type": "string",
+            "description": "A generic reason when unavailable; details are in the API log."
+          }
+        },
+        "required": [
+          "status"
+        ]
+      },
+      "QueueStats": {
+        "type": "object",
+        "properties": {
+          "waiting": {
+            "type": "integer",
+            "description": "pending + scheduled + retry"
+          },
+          "pending": {
+            "type": "integer"
+          },
+          "scheduled": {
+            "type": "integer"
+          },
+          "retry": {
+            "type": "integer"
+          },
+          "active": {
+            "type": "integer",
+            "description": "Tasks being processed."
+          },
+          "archived": {
+            "type": "integer",
+            "description": "Dead-letter queue size."
+          }
+        },
+        "required": [
+          "waiting",
+          "pending",
+          "scheduled",
+          "retry",
+          "active",
+          "archived"
+        ]
+      },
+      "WorkerStats": {
+        "type": "object",
+        "properties": {
+          "processes": {
+            "type": "integer",
+            "description": "Worker processes (Asynq servers) with a live heartbeat; a killed worker disappears when its heartbeat expires."
+          },
+          "concurrency_slots": {
+            "type": "integer",
+            "description": "Tasks those processes can run at once (sum of WORKER_CONCURRENCY)."
+          },
+          "active_tasks": {
+            "type": "integer",
+            "description": "Tasks being run now."
+          },
+          "by_queue": {
+            "type": "object",
+            "description": "The same counts per crawl queue.",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/WorkerStats"
+            }
+          }
+        },
+        "required": [
+          "processes",
+          "concurrency_slots",
+          "active_tasks"
+        ]
+      },
+      "Backlog": {
+        "type": "object",
+        "properties": {
+          "pending": {
+            "type": "integer",
+            "description": "Crawl URLs waiting for the dispatcher (also those of a stopped site)."
+          },
+          "queued": {
+            "type": "integer",
+            "description": "Crawl URLs handed to the queue."
+          }
+        },
+        "required": [
+          "pending",
+          "queued"
+        ]
+      },
+      "CreateCrawlRequest": {
+        "type": "object",
+        "properties": {
+          "urls": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 1000,
+            "items": {
+              "type": "string",
+              "format": "uri"
+            },
+            "description": "Seed URLs, all of one registered LOCAL site."
+          },
+          "mode": {
+            "type": "string",
+            "description": "full (default) or incremental (conditional requests; a 304 creates no version).",
+            "enum": [
+              "full",
+              "incremental"
+            ]
+          },
+          "max_pages": {
+            "type": "integer",
+            "description": "Most crawl URLs in the run, seeds included; default: the site's limit.",
+            "minimum": 1,
+            "maximum": 100000
+          },
+          "max_depth": {
+            "type": "integer",
+            "description": "Deepest link level followed (seeds are 0); default: the site's limit.",
+            "minimum": 0,
+            "maximum": 20
+          }
+        },
+        "required": [
+          "urls"
+        ]
+      },
+      "Progress": {
+        "type": "object",
+        "properties": {
+          "total": {
+            "type": "integer"
+          },
+          "pending": {
+            "type": "integer"
+          },
+          "queued": {
+            "type": "integer"
+          },
+          "done": {
+            "type": "integer"
+          },
+          "failed": {
+            "type": "integer"
+          },
+          "finished": {
+            "type": "integer",
+            "description": "done + failed"
+          }
+        },
+        "required": [
+          "total",
+          "pending",
+          "queued",
+          "done",
+          "failed",
+          "finished"
+        ]
+      },
+      "SiteStop": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "forbidden",
+              "challenge",
+              "auth",
+              "legal",
+              "retry_after",
+              "throttled",
+              "manual"
+            ]
+          },
+          "reason": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          },
+          "status_code": {
+            "type": "integer"
+          },
+          "stopped_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "kind",
+          "reason",
+          "stopped_at"
+        ]
+      },
+      "CrawlError": {
+        "type": "object",
+        "properties": {
+          "crawl_url_id": {
+            "type": "integer"
+          },
+          "url": {
+            "type": "string"
+          },
+          "depth": {
+            "type": "integer"
+          },
+          "state": {
+            "type": "string",
+            "description": "failed, or pending/queued for an error that will be retried.",
+            "enum": [
+              "pending",
+              "queued",
+              "done",
+              "failed"
+            ]
+          },
+          "error": {
+            "type": "string"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "crawl_url_id",
+          "url",
+          "depth",
+          "state",
+          "error",
+          "updated_at"
+        ]
+      },
+      "CrawlErrors": {
+        "type": "object",
+        "properties": {
+          "page": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "page_size": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          },
+          "total": {
+            "type": "integer",
+            "description": "Number of items over all pages.",
+            "minimum": 0
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CrawlError"
+            }
+          }
+        },
+        "required": [
+          "page",
+          "page_size",
+          "total",
+          "items"
+        ]
+      },
+      "Crawl": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "site": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "running",
+              "finished"
+            ]
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "full",
+              "incremental"
+            ]
+          },
+          "max_pages": {
+            "type": "integer"
+          },
+          "max_depth": {
+            "type": "integer"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "last_activity_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Latest change to any of the crawl's URLs."
+          },
+          "progress": {
+            "$ref": "#/components/schemas/Progress"
+          },
+          "site_stop": {
+            "$ref": "#/components/schemas/SiteStop",
+            "description": "The site's active stop; only in GET /crawls/{id}, omitted when the site is not stopped."
+          },
+          "errors": {
+            "$ref": "#/components/schemas/CrawlErrors",
+            "description": "Only in GET /crawls/{id}: the first 10 crawl URLs with an error (failed first) and their total; page through all with GET /crawls/{id}/errors."
+          }
+        },
+        "required": [
+          "id",
+          "site",
+          "status",
+          "mode",
+          "max_pages",
+          "max_depth",
+          "created_at",
+          "last_activity_at",
+          "progress"
+        ]
+      },
+      "CrawlList": {
+        "type": "object",
+        "properties": {
+          "page": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "page_size": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          },
+          "total": {
+            "type": "integer",
+            "description": "Number of items over all pages.",
+            "minimum": 0
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Crawl"
+            }
+          }
+        },
+        "required": [
+          "page",
+          "page_size",
+          "total",
+          "items"
+        ]
+      },
+      "RawBody": {
+        "type": "object",
+        "properties": {
+          "encoding": {
+            "type": "string",
+            "description": "utf-8 when the bytes are valid UTF-8, otherwise base64 (lossless).",
+            "enum": [
+              "utf-8",
+              "base64"
+            ]
+          },
+          "size": {
+            "type": "integer",
+            "description": "Bytes."
+          },
+          "content": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "encoding",
+          "size",
+          "content"
+        ]
+      },
+      "RawPage": {
+        "type": "object",
+        "properties": {
+          "page_id": {
+            "type": "integer",
+            "description": "The page (= document) ID."
+          },
+          "url": {
+            "type": "string"
+          },
+          "site": {
+            "type": "string"
+          },
+          "fetch_id": {
+            "type": "integer"
+          },
+          "crawl_id": {
+            "type": "integer"
+          },
+          "crawl_url_id": {
+            "type": "integer"
+          },
+          "status_code": {
+            "type": "integer"
+          },
+          "fetched_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "content_type": {
+            "type": "string"
+          },
+          "etag": {
+            "type": "string"
+          },
+          "last_modified": {
+            "type": "string"
+          },
+          "not_modified": {
+            "type": "boolean",
+            "description": "A 304 to a conditional request: no body was received."
+          },
+          "body": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RawBody"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The stored HTML as data (for a browser site, the rendered DOM); null when the fetch has no body."
+          },
+          "initial_body": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RawBody"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Browser sites: the page as served before rendering; null otherwise."
+          },
+          "fetch_count": {
+            "type": "integer",
+            "description": "Stored fetches of this page."
+          },
+          "body_fetch_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "The fetch holding the HTML this fetch stands for: this fetch when it has a body; for a 304, the earlier 200 response it confirmed (read it with ?fetch_id=), never a later fetch; null otherwise."
+          }
+        },
+        "required": [
+          "page_id",
+          "url",
+          "site",
+          "fetch_id",
+          "crawl_id",
+          "crawl_url_id",
+          "status_code",
+          "fetched_at",
+          "content_type",
+          "etag",
+          "last_modified",
+          "not_modified",
+          "body",
+          "initial_body",
+          "fetch_count",
+          "body_fetch_id"
+        ],
+        "description": "One stored fetch. The HTML is untrusted scraped data, returned inside JSON; it is never served as text/html or run."
+      },
+      "Block": {
+        "type": "object",
+        "description": "One content block. type decides the other fields: heading (level, text), paragraph/code/quote (text), list (ordered, items), table (header, rows).",
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "heading",
+              "paragraph",
+              "list",
+              "table",
+              "code",
+              "quote"
+            ]
+          },
+          "level": {
+            "type": "integer"
+          },
+          "text": {
+            "type": "string"
+          },
+          "ordered": {
+            "type": "boolean"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "header": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "rows": {
+            "type": "array",
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "required": [
+          "type"
+        ]
+      },
+      "DocumentSummary": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer",
+            "description": "Document ID (the page ID), stable across crawls."
+          },
+          "url": {
+            "type": "string"
+          },
+          "site": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "version_count": {
+            "type": "integer",
+            "description": "Number of versions (the latest version number)."
+          },
+          "is_latest": {
+            "type": "boolean"
+          },
+          "content_hash": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "crawled_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "fetch_id": {
+            "type": "integer",
+            "description": "The raw fetch this version was extracted from (GET /pages/{id}/raw?fetch_id=)."
+          },
+          "fields": {
+            "type": "object",
+            "description": "Site-specific fields, e.g. BIP number, status and authors."
+          }
+        },
+        "required": [
+          "id",
+          "url",
+          "site",
+          "title",
+          "version",
+          "version_count",
+          "is_latest",
+          "content_hash",
+          "crawled_at",
+          "fetch_id",
+          "fields"
+        ]
+      },
+      "Document": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/DocumentSummary"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "blocks": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "$ref": "#/components/schemas/Block"
+                }
+              },
+              "first_seen_at": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "last_crawled_at": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "created_at": {
+                "type": "string",
+                "format": "date-time"
+              }
+            },
+            "required": [
+              "blocks",
+              "first_seen_at",
+              "last_crawled_at",
+              "created_at"
+            ]
+          }
+        ]
+      },
+      "DocumentList": {
+        "type": "object",
+        "properties": {
+          "page": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "page_size": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          },
+          "total": {
+            "type": "integer",
+            "description": "Number of items over all pages.",
+            "minimum": 0
+          },
+          "site": {
+            "type": "string",
+            "description": "The site filter, when given."
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DocumentSummary"
+            }
+          }
+        },
+        "required": [
+          "page",
+          "page_size",
+          "total",
+          "items"
+        ]
+      },
+      "VersionList": {
+        "type": "object",
+        "properties": {
+          "page": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "page_size": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          },
+          "total": {
+            "type": "integer",
+            "description": "Number of items over all pages.",
+            "minimum": 0
+          },
+          "document_id": {
+            "type": "integer"
+          },
+          "url": {
+            "type": "string"
+          },
+          "site": {
+            "type": "string"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DocumentSummary"
+            },
+            "description": "Versions, oldest first."
+          }
+        },
+        "required": [
+          "page",
+          "page_size",
+          "total",
+          "document_id",
+          "url",
+          "site",
+          "items"
+        ]
+      },
+      "Segment": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string"
+          },
+          "match": {
+            "type": "boolean",
+            "description": "True for text that matched the query."
+          }
+        },
+        "required": [
+          "text",
+          "match"
+        ]
+      },
+      "SearchHit": {
+        "type": "object",
+        "properties": {
+          "document_id": {
+            "type": "integer"
+          },
+          "url": {
+            "type": "string"
+          },
+          "site": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer"
+          },
+          "latest_version": {
+            "type": "integer"
+          },
+          "title": {
+            "type": "string"
+          },
+          "crawled_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "rank": {
+            "type": "number",
+            "description": "ts_rank_cd; title matches weigh more than content matches."
+          },
+          "title_segments": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Segment"
+            }
+          },
+          "snippet": {
+            "type": "string",
+            "description": "A content excerpt as plain text (not HTML)."
+          },
+          "snippet_segments": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Segment"
+            },
+            "description": "The snippet split into matching and non-matching parts; render them escaped, e.g. matches in <mark>."
+          }
+        },
+        "required": [
+          "document_id",
+          "url",
+          "site",
+          "version",
+          "latest_version",
+          "title",
+          "crawled_at",
+          "rank",
+          "title_segments",
+          "snippet",
+          "snippet_segments"
+        ]
+      },
+      "SearchResponse": {
+        "type": "object",
+        "properties": {
+          "page": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "page_size": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          },
+          "total": {
+            "type": "integer",
+            "description": "Number of items over all pages.",
+            "minimum": 0
+          },
+          "query": {
+            "type": "string"
+          },
+          "site": {
+            "type": "string"
+          },
+          "all_versions": {
+            "type": "boolean"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SearchHit"
+            },
+            "description": "Best first: rank, then document ID, then newest version."
+          }
+        },
+        "required": [
+          "page",
+          "page_size",
+          "total",
+          "query",
+          "all_versions",
+          "items"
+        ]
+      },
+      "DLQCrawlURL": {
+        "type": "object",
+        "properties": {
+          "crawl_id": {
+            "type": "integer"
+          },
+          "site": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "queued",
+              "done",
+              "failed"
+            ]
+          },
+          "last_error": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "crawl_id",
+          "site",
+          "url",
+          "state",
+          "last_error"
+        ]
+      },
+      "DLQEntry": {
+        "type": "object",
+        "properties": {
+          "queue": {
+            "type": "string",
+            "enum": [
+              "crawl",
+              "crawl-browser"
+            ]
+          },
+          "task_id": {
+            "type": "string"
+          },
+          "crawl_url_id": {
+            "type": "integer",
+            "description": "0 if the task is unreadable."
+          },
+          "attempts": {
+            "type": "integer"
+          },
+          "max_attempts": {
+            "type": "integer"
+          },
+          "last_error": {
+            "type": "string",
+            "description": "Asynq's last error."
+          },
+          "archived_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "status": {
+            "type": "string",
+            "description": "How the PostgreSQL row relates to the task. Only consistent entries of local sites can be retried.",
+            "enum": [
+              "consistent",
+              "awaiting-reconciliation",
+              "stale-task",
+              "unexpected-state",
+              "missing-row",
+              "unreadable-task"
+            ]
+          },
+          "note": {
+            "type": "string",
+            "description": "Explains any status but consistent."
+          },
+          "crawl_url": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DLQCrawlURL"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The PostgreSQL row; null if missing or the task is unreadable."
+          }
+        },
+        "required": [
+          "queue",
+          "task_id",
+          "crawl_url_id",
+          "attempts",
+          "max_attempts",
+          "last_error",
+          "archived_at",
+          "status",
+          "crawl_url"
+        ]
+      },
+      "DLQResponse": {
+        "type": "object",
+        "properties": {
+          "page": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "page_size": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          },
+          "total": {
+            "type": "integer",
+            "description": "Number of items over all pages.",
+            "minimum": 0
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DLQEntry"
+            }
+          }
+        },
+        "required": [
+          "page",
+          "page_size",
+          "total",
+          "items"
+        ]
+      },
+      "RetryResponse": {
+        "type": "object",
+        "properties": {
+          "crawl_url_id": {
+            "type": "integer"
+          },
+          "crawl_id": {
+            "type": "integer"
+          },
+          "url": {
+            "type": "string"
+          },
+          "site": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "queued"
+            ]
+          },
+          "archived_attempts": {
+            "type": "integer"
+          },
+          "archived_error": {
+            "type": "string"
+          },
+          "previous_error": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "crawl_url_id",
+          "crawl_id",
+          "url",
+          "site",
+          "state",
+          "archived_attempts",
+          "archived_error",
+          "previous_error"
+        ]
+      }
+    }
+  }
+}

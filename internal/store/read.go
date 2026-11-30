@@ -51,14 +51,14 @@ func (s *Store) ListCrawls(ctx context.Context, limit, offset int) ([]CrawlSumma
 		return nil, 0, fmt.Errorf("counting crawls: %w", err)
 	}
 	rows, err := s.pool.Query(ctx, `
-		SELECT id, site, status, created_at, mode, max_pages, max_depth
+		SELECT id, site, status, created_at, mode, max_pages, max_depth, recheck_known
 		FROM crawls ORDER BY id DESC LIMIT $1 OFFSET $2`, limit, offset)
 	if err != nil {
 		return nil, 0, fmt.Errorf("listing crawls: %w", err)
 	}
 	list, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (CrawlSummary, error) {
 		c := CrawlSummary{States: map[string]int{}}
-		err := row.Scan(&c.ID, &c.Site, &c.Status, &c.CreatedAt, &c.Options.Mode, &c.Options.MaxPages, &c.Options.MaxDepth)
+		err := row.Scan(&c.ID, &c.Site, &c.Status, &c.CreatedAt, &c.Options.Mode, &c.Options.MaxPages, &c.Options.MaxDepth, &c.Options.RecheckKnown)
 		return c, err
 	})
 	if err != nil {
@@ -231,6 +231,11 @@ type DocumentVersion struct {
 	FetchID     int64 // the raw fetch the version was extracted from
 	CrawledAt   time.Time
 	CreatedAt   time.Time
+	// RemovedAt is set while the page is marked removed (D-73): the time of
+	// the 404 or 410 fetch RemovedFetchID that showed it was gone. A page's
+	// removal applies to the document, not to one version.
+	RemovedAt      *time.Time
+	RemovedFetchID *int64
 }
 
 // DocumentFilter selects documents. An empty Site means every site.
@@ -242,11 +247,13 @@ type DocumentFilter struct {
 // p = pages, dv = document_versions and latest = the page's newest version
 // number. blocks is selected separately.
 const documentColumns = `p.id, p.url, p.site, p.first_seen_at, p.last_crawled_at,
-	dv.version, latest.version, dv.title, dv.fields, dv.content_hash, dv.fetch_id, dv.crawled_at, dv.created_at`
+	dv.version, latest.version, dv.title, dv.fields, dv.content_hash, dv.fetch_id, dv.crawled_at, dv.created_at,
+	p.removed_at, p.removed_fetch_id`
 
 func scanDocument(row pgx.Row, d *DocumentVersion, extra ...any) error {
 	return row.Scan(append([]any{&d.PageID, &d.URL, &d.Site, &d.FirstSeenAt, &d.LastCrawledAt,
-		&d.Version, &d.LatestVersion, &d.Title, &d.Fields, &d.ContentHash, &d.FetchID, &d.CrawledAt, &d.CreatedAt},
+		&d.Version, &d.LatestVersion, &d.Title, &d.Fields, &d.ContentHash, &d.FetchID, &d.CrawledAt, &d.CreatedAt,
+		&d.RemovedAt, &d.RemovedFetchID},
 		extra...)...)
 }
 

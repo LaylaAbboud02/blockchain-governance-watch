@@ -27,6 +27,9 @@ type Options struct {
 	Mode     string // "" means full
 	MaxPages int    // SiteDefault, or 1..MaxMaxPages
 	MaxDepth int    // SiteDefault, or 0..MaxMaxDepth
+	// RecheckKnown: an incremental crawl that also requests every page the
+	// site already has a document for (D-73). Off unless explicitly asked.
+	RecheckKnown bool
 }
 
 // Defaults uses the site's limits and a full crawl.
@@ -36,7 +39,7 @@ func Defaults() Options {
 
 // Resolve returns the crawl options for site and a number of seed URLs.
 func (o Options) Resolve(site sites.Site, seeds int) (store.CrawlOptions, error) {
-	c := store.CrawlOptions{Mode: o.Mode, MaxPages: o.MaxPages, MaxDepth: o.MaxDepth}
+	c := store.CrawlOptions{Mode: o.Mode, MaxPages: o.MaxPages, MaxDepth: o.MaxDepth, RecheckKnown: o.RecheckKnown}
 	if c.Mode == "" {
 		c.Mode = store.ModeFull
 	}

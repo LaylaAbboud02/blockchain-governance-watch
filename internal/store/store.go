@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"slices"
 	"time"
 
@@ -60,6 +61,12 @@ type CrawlOptions struct {
 	Mode     string
 	MaxPages int // most crawl URLs in the run, seeds included
 	MaxDepth int // deepest link level followed; seeds are depth 0
+	// RecheckKnown (incremental crawls only, explicit opt-in, D-73) also
+	// adds every page the site already has a document for, so a page that
+	// left its listings is still requested and can be confirmed removed or
+	// restored. Without it a crawl requests only its seeds and what they
+	// lead to, within its limits.
+	RecheckKnown bool
 }
 
 // SeedOnly crawls exactly the given URLs and follows no links.
@@ -77,6 +84,9 @@ func (o CrawlOptions) Validate(seeds int) error {
 	}
 	if o.MaxDepth < 0 {
 		return fmt.Errorf("max depth %d must not be negative", o.MaxDepth)
+	}
+	if o.RecheckKnown && o.Mode != ModeIncremental {
+		return errors.New("re-checking known pages needs an incremental crawl")
 	}
 	return nil
 }
@@ -114,8 +124,8 @@ func (s *Store) CreateCrawlWithURLs(ctx context.Context, site string, urls []str
 
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		if err := tx.QueryRow(ctx,
-			`INSERT INTO crawls (site, mode, max_pages, max_depth) VALUES ($1, $2, $3, $4) RETURNING id`,
-			site, opts.Mode, opts.MaxPages, opts.MaxDepth,
+			`INSERT INTO crawls (site, mode, max_pages, max_depth, recheck_known) VALUES ($1, $2, $3, $4, $5) RETURNING id`,
+			site, opts.Mode, opts.MaxPages, opts.MaxDepth, opts.RecheckKnown,
 		).Scan(&crawlID); err != nil {
 			return fmt.Errorf("inserting crawl: %w", err)
 		}
@@ -127,12 +137,44 @@ func (s *Store) CreateCrawlWithURLs(ctx context.Context, site string, urls []str
 				return fmt.Errorf("inserting crawl URL %q: %w", u, err)
 			}
 		}
+		if opts.RecheckKnown {
+			return addKnownDocuments(ctx, tx, crawlID, site, opts, len(urls))
+		}
 		return nil
 	})
 	if err != nil {
 		return 0, nil, err
 	}
 	return crawlID, ids, nil
+}
+
+// addKnownDocuments adds the site's known document pages to an incremental
+// crawl that explicitly asked for it (RecheckKnown, D-73), so it requests
+// every page the site has a document for,
+// even one its listings no longer link to: only a direct 404 or 410 marks
+// a page removed, and a removed page must be requested again to be
+// restored. They are added at the crawl's max depth, like pages reached by
+// discovery at the deepest level, so their links are recorded but not
+// followed further, and only while the crawl has room (max_pages), oldest
+// pages first. Seeds and later discoveries of the same URL are deduplicated
+// by the crawl's seen set (D-13).
+func addKnownDocuments(ctx context.Context, tx pgx.Tx, crawlID int64, site string, opts CrawlOptions, seeds int) error {
+	room := opts.MaxPages - seeds
+	if room <= 0 {
+		return nil
+	}
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO crawl_urls (crawl_id, url, depth)
+		SELECT $1, p.url, $3 FROM pages p
+		WHERE p.site = $2
+		  AND EXISTS (SELECT 1 FROM document_versions dv WHERE dv.page_id = p.id)
+		  AND NOT EXISTS (SELECT 1 FROM crawl_urls cu WHERE cu.crawl_id = $1 AND cu.url = p.url)
+		ORDER BY p.id
+		LIMIT $4`,
+		crawlID, site, opts.MaxDepth, room); err != nil {
+		return fmt.Errorf("adding the site's known documents: %w", err)
+	}
+	return nil
 }
 
 // ClaimPending moves up to limit pending crawl URLs to queued and returns
@@ -297,8 +339,8 @@ type CrawlSummary struct {
 func (s *Store) GetCrawlSummary(ctx context.Context, crawlID int64) (CrawlSummary, error) {
 	sum := CrawlSummary{ID: crawlID, States: map[string]int{}}
 	err := s.pool.QueryRow(ctx,
-		`SELECT site, status, created_at, mode, max_pages, max_depth FROM crawls WHERE id = $1`, crawlID,
-	).Scan(&sum.Site, &sum.Status, &sum.CreatedAt, &sum.Options.Mode, &sum.Options.MaxPages, &sum.Options.MaxDepth)
+		`SELECT site, status, created_at, mode, max_pages, max_depth, recheck_known FROM crawls WHERE id = $1`, crawlID,
+	).Scan(&sum.Site, &sum.Status, &sum.CreatedAt, &sum.Options.Mode, &sum.Options.MaxPages, &sum.Options.MaxDepth, &sum.Options.RecheckKnown)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return CrawlSummary{}, fmt.Errorf("crawl %d: %w", crawlID, ErrNotFound)
 	}
@@ -447,6 +489,10 @@ type Outcome struct {
 	FailureReason string
 	Links         []Link
 	Children      []Child
+	// Redirected: the response came after one or more (same-site)
+	// redirects, so it is not a direct answer for the page's own URL. A
+	// redirected 404 or 410 never marks the page removed (D-73).
+	Redirected bool
 }
 
 // Result says what CompleteCrawlURL did.
@@ -482,6 +528,11 @@ type Completion struct {
 	ChildrenAdded     int // discovered URLs new to this crawl run
 	ChildrenTooDeep   int // skipped: deeper than the crawl's max_depth
 	ChildrenOverLimit int // skipped: the crawl already holds max_pages URLs
+
+	// Removed: this 404 or 410 marked the document page removed (D-73).
+	Removed bool
+	// Restored: this successful response cleared the page's removed mark.
+	Restored bool
 }
 
 // CompleteCrawlURL records the terminal outcome of a crawl URL in a single
@@ -499,7 +550,9 @@ type Completion struct {
 //     are new to the crawl run, within its depth and page limits (D-42,
 //     D-43). The crawl row is locked, so concurrent completions in one crawl
 //     add children one at a time and never exceed max_pages.
-//  6. Mark the crawl URL done (or failed).
+//  6. A 404 or 410 marks a document page removed; any successful outcome
+//     clears that mark (D-73). Nothing is deleted.
+//  7. Mark the crawl URL done (or failed).
 //
 // Because children are added in the same transaction that completes their
 // parent, a crawl always has a pending or queued URL until its last
@@ -582,7 +635,9 @@ func (s *Store) CompleteCrawlURL(ctx context.Context, o Outcome) (Completion, er
 			// validators are stale and must not become the latest again.
 			// The page upsert above locks the page row until commit, so
 			// completions of the same page are serialized and this check sees
-			// every fetch committed before it.
+			// every fetch committed before it. A removed page (D-73) has no
+			// valid representation: validators from before its 404 must not
+			// restore it; the worker then fetches it unconditionally.
 			var valid bool
 			if err := tx.QueryRow(ctx, `
 				SELECT EXISTS (
@@ -591,7 +646,8 @@ func (s *Store) CompleteCrawlURL(ctx context.Context, o Outcome) (Completion, er
 				AND ($3 OR EXISTS (SELECT 1 FROM document_versions WHERE page_id = $2))
 				AND NOT EXISTS (
 					SELECT 1 FROM fetches f JOIN crawl_urls cu ON cu.id = f.crawl_url_id
-					WHERE f.page_id = $2 AND f.id > $1 AND f.status_code IN (200, 304) AND cu.state = 'done')`,
+					WHERE f.page_id = $2 AND f.id > $1 AND f.status_code IN (200, 304) AND cu.state = 'done')
+				AND NOT EXISTS (SELECT 1 FROM pages WHERE id = $2 AND removed_at IS NOT NULL)`,
 				o.NotModified.RepresentationFetchID, c.PageID, o.NotModified.Listing,
 			).Scan(&valid); err != nil {
 				return fmt.Errorf("checking the stored representation: %w", err)
@@ -619,7 +675,14 @@ func (s *Store) CompleteCrawlURL(ctx context.Context, o Outcome) (Completion, er
 
 		if o.FailureReason != "" {
 			c.Result = ResultFailed
+			if err := markRemoved(ctx, tx, &c, o); err != nil {
+				return err
+			}
 			return setTerminalState(ctx, tx, o.CrawlURLID, StateFailed, o.FailureReason)
+		}
+		// Any successful response shows the page exists (D-73).
+		if err := clearRemoved(ctx, tx, &c, f); err != nil {
+			return err
 		}
 		if o.Listing || o.NotModified != nil {
 			c.Result = ResultListing
@@ -664,6 +727,52 @@ func (s *Store) CompleteCrawlURL(ctx context.Context, o Outcome) (Completion, er
 	return c, nil
 }
 
+// markRemoved marks a document page removed when its own URL answered 404
+// or 410 directly, without a redirect (D-73, T4-10). Only these statuses are evidence that a page is
+// gone: timeouts, 403, 429, 5xx, robots.txt refusals and site stops never
+// reach here as a 404/410 fetch, and a page a crawl did not reach is never
+// judged. A page without a version (a listing page, or a URL that never
+// held a document) is not a document and is not marked. Nothing is
+// deleted. The first evidence is kept while the page stays removed, and a
+// successful fetch sent after this one (committed earlier by another crawl)
+// wins: the page is not marked.
+func markRemoved(ctx context.Context, tx pgx.Tx, c *Completion, o Outcome) error {
+	f := o.Fetch
+	if (f.StatusCode != http.StatusNotFound && f.StatusCode != http.StatusGone) || o.Redirected || c.Version == 0 {
+		return nil
+	}
+	tag, err := tx.Exec(ctx, `
+		UPDATE pages SET removed_at = $3, removed_fetch_id = $2
+		WHERE id = $1 AND removed_at IS NULL
+		  AND NOT EXISTS (
+			SELECT 1 FROM fetches sf JOIN crawl_urls cu ON cu.id = sf.crawl_url_id
+			WHERE sf.page_id = $1 AND sf.status_code IN (200, 304) AND cu.state = 'done'
+			  AND sf.fetched_at > $3)`,
+		c.PageID, c.FetchID, f.FetchedAt)
+	if err != nil {
+		return fmt.Errorf("marking page %d removed: %w", c.PageID, err)
+	}
+	c.Removed = tag.RowsAffected() == 1
+	return nil
+}
+
+// clearRemoved clears a page's removed mark after a successful response
+// (a valid document, an accepted 304 or a listing page): the page exists
+// again (D-73). Its versions continue; a new one is created only if the
+// content changed. A response sent before the removal evidence (committed
+// late by another crawl) does not clear it.
+func clearRemoved(ctx context.Context, tx pgx.Tx, c *Completion, f Fetch) error {
+	tag, err := tx.Exec(ctx, `
+		UPDATE pages SET removed_at = NULL, removed_fetch_id = NULL
+		WHERE id = $1 AND removed_at IS NOT NULL AND removed_at <= $2`,
+		c.PageID, f.FetchedAt)
+	if err != nil {
+		return fmt.Errorf("clearing the removed mark of page %d: %w", c.PageID, err)
+	}
+	c.Restored = tag.RowsAffected() == 1
+	return nil
+}
+
 // Representation is a page's latest successful fetch: the one an incremental
 // crawl validates against (D-48).
 type Representation struct {
@@ -672,6 +781,9 @@ type Representation struct {
 	LastModified string
 	// HasVersion reports whether the page has a document version.
 	HasVersion bool
+	// Removed reports whether the page is marked removed (D-73): it is then
+	// requested unconditionally, never validated against older validators.
+	Removed bool
 	// Links is the page's latest link set: the links that fetch saw.
 	Links []Link
 }
@@ -685,13 +797,13 @@ func (s *Store) LatestRepresentation(ctx context.Context, pageURL string) (Repre
 	var pageID int64
 	err := s.pool.QueryRow(ctx, `
 		SELECT f.id, p.id, COALESCE(f.etag, ''), COALESCE(f.last_modified, ''),
-		       EXISTS (SELECT 1 FROM document_versions dv WHERE dv.page_id = p.id)
+		       EXISTS (SELECT 1 FROM document_versions dv WHERE dv.page_id = p.id), p.removed_at IS NOT NULL
 		FROM pages p
 		JOIN fetches f ON f.page_id = p.id
 		JOIN crawl_urls cu ON cu.id = f.crawl_url_id
 		WHERE p.url = $1 AND f.status_code IN (200, 304) AND cu.state = 'done'
 		ORDER BY f.id DESC LIMIT 1`, pageURL,
-	).Scan(&r.FetchID, &pageID, &r.ETag, &r.LastModified, &r.HasVersion)
+	).Scan(&r.FetchID, &pageID, &r.ETag, &r.LastModified, &r.HasVersion, &r.Removed)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Representation{}, false, nil
 	}

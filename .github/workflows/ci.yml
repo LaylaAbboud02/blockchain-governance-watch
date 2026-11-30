@@ -84,6 +84,10 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
+      - name: Chrome for the browser end-to-end tests
+        # TestWebUIEndToEnd and the Site B e2e tests drive the runner's
+        # preinstalled Chrome; in CI they fail (never skip) without it.
+        run: google-chrome --version
       - name: go test (integration)
         # -p 1: integration packages share the test database (they also
         # serialize on a PostgreSQL advisory lock).

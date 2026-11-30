@@ -101,6 +101,8 @@ func NewRouter(d Deps) http.Handler {
 	admin := r.With(d.Accounts.require(RoleAdmin))
 
 	viewer.Get("/openapi.json", serveOpenAPI)
+	viewer.Get("/me", s.getMe)
+	viewer.Get("/sites", s.listSites)
 
 	admin.Post("/crawls", s.createCrawl)
 	viewer.Get("/crawls", s.listCrawls)

@@ -26,6 +26,14 @@
     },
     {
       "name": "dlq"
+    },
+    {
+      "name": "auth",
+      "description": "Authentication"
+    },
+    {
+      "name": "sites",
+      "description": "Registered sites"
     }
   ],
   "security": [
@@ -87,6 +95,78 @@
               "application/json": {
                 "schema": {
                   "type": "object"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "503": {
+            "$ref": "#/components/responses/AuthNotConfigured"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/me": {
+      "get": {
+        "summary": "The authenticated caller",
+        "description": "The user name and role of the credentials sent (D-69). The web UI calls it at login to check the credentials and learn the role, so accounts are validated only by the API.",
+        "tags": [
+          "auth"
+        ],
+        "x-required-role": "viewer",
+        "security": [
+          {
+            "basicAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Me"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "503": {
+            "$ref": "#/components/responses/AuthNotConfigured"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/sites": {
+      "get": {
+        "summary": "Registered sites",
+        "description": "Every registered site in registry order with its fetching state, whether POST /crawls accepts it (local fixture sites only, D-68), its default crawl limits and its active site stop, if any (D-51, D-70). Read only.",
+        "tags": [
+          "sites"
+        ],
+        "x-required-role": "viewer",
+        "security": [
+          {
+            "basicAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SiteList"
                 }
               }
             }
@@ -2010,6 +2090,113 @@
           "archived_attempts",
           "archived_error",
           "previous_error"
+        ]
+      },
+      "Me": {
+        "type": "object",
+        "properties": {
+          "user": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "admin",
+              "viewer"
+            ]
+          }
+        },
+        "required": [
+          "user",
+          "role"
+        ]
+      },
+      "Site": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "base_url": {
+            "type": "string",
+            "description": "The site's origin, e.g. https://bips.dev/."
+          },
+          "local": {
+            "type": "boolean",
+            "description": "A local fixture site (test or demo server), never a real website."
+          },
+          "fetch_enabled": {
+            "type": "boolean",
+            "description": "Whether workers may fetch it. False for every real site until live crawling is authorized."
+          },
+          "method": {
+            "type": "string",
+            "enum": [
+              "http",
+              "browser"
+            ]
+          },
+          "api_crawls": {
+            "type": "boolean",
+            "description": "Whether POST /crawls accepts it: local fixture sites with fetching enabled."
+          },
+          "default_max_pages": {
+            "type": "integer"
+          },
+          "default_max_depth": {
+            "type": "integer"
+          },
+          "site_stop": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SiteStop"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The active site stop; null when the site is not stopped."
+          }
+        },
+        "required": [
+          "name",
+          "base_url",
+          "local",
+          "fetch_enabled",
+          "method",
+          "api_crawls",
+          "default_max_pages",
+          "default_max_depth",
+          "site_stop"
+        ]
+      },
+      "SiteList": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Site"
+            }
+          },
+          "max_pages": {
+            "type": "integer",
+            "description": "Largest max_pages a crawl may request."
+          },
+          "max_depth": {
+            "type": "integer",
+            "description": "Largest max_depth a crawl may request."
+          },
+          "max_urls": {
+            "type": "integer",
+            "description": "Most seed URLs in one crawl."
+          }
+        },
+        "required": [
+          "items",
+          "max_pages",
+          "max_depth",
+          "max_urls"
         ]
       }
     }

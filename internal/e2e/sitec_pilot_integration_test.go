@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -209,4 +210,77 @@ func TestPilotCountsRetriesAndRefusesRedirects(t *testing.T) {
 	if got := p.states(p.fixtures, c); got["/2/"] != "failed" {
 		t.Errorf("crawl = %v, want /2/ failed", got)
 	}
+}
+
+// TestSiteCFullCrawlUnderScopeStage (D-78): the full-crawl settings (600
+// URLs, depth 1, one worker, no retries) with a scope-mode stage of 601
+// requests run the whole board 6 pagination on the synthetic forum: 600
+// crawl URLs done, at least 500 distinct topics and 100 documents, exactly
+// 601 requests (robots.txt and 600 pages), each once, all in scope. A
+// smaller budget stops the crawl at exactly that many requests.
+func TestSiteCFullCrawlUnderScopeStage(t *testing.T) {
+	run := func(t *testing.T, budget int64) (*pipeline, int64, *ratelimit.Limiter) {
+		p := newPipeline(t, options{workers: 1, dispatch: true, forum: realBoardTopics, pilot: true})
+		u, _ := url.Parse(p.forum.URL)
+		l := ratelimit.New(p.rdb, 0)
+		if err := l.SetPilotScope(context.Background(), u.Host, budget, "full crawl"); err != nil {
+			t.Fatal(err)
+		}
+		id, _, _, opts, err := submit.Crawl(bgctx, p.store, p.registry, []string{p.forum.URL + "/index.php?board=6.0"},
+			submit.Options{Mode: store.ModeFull, MaxPages: 600, MaxDepth: 1})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if opts != (store.CrawlOptions{Mode: store.ModeFull, MaxPages: 600, MaxDepth: 1}) {
+			t.Fatalf("crawl options %+v", opts)
+		}
+		p.waitForCrawlWithin(id, 4*time.Minute)
+		return p, id, l
+	}
+
+	t.Run("budget 601", func(t *testing.T) {
+		p, id, l := run(t, 601)
+		if n := p.count(`SELECT count(*) FROM crawl_urls WHERE crawl_id = $1 AND state = 'done'`, id); n != 600 {
+			t.Errorf("%d of 600 crawl URLs done", n)
+		}
+		topics := p.count(`SELECT count(DISTINCT url) FROM crawl_urls WHERE crawl_id = $1 AND url LIKE '%?topic=%'`, id)
+		docs := p.count(`SELECT count(*) FROM document_versions dv JOIN fetches f ON f.id = dv.fetch_id
+			JOIN crawl_urls c ON c.id = f.crawl_url_id WHERE c.crawl_id = $1`, id)
+		if topics < 500 || docs < 100 {
+			t.Errorf("%d distinct topics, %d documents; want at least 500 and 100", topics, docs)
+		}
+		if n := p.released(l, p.forum.URL); n != 601 {
+			t.Errorf("released %d, want 601", n)
+		}
+		hits, _ := p.forum.snapshot()
+		total := 0
+		for uri, n := range hits {
+			total += n
+			if n != 1 {
+				t.Errorf("%s requested %d times", uri, n)
+			}
+			if uri != "/robots.txt" && !strings.HasPrefix(uri, "/index.php?board=6.") && !strings.HasPrefix(uri, "/index.php?topic=") {
+				t.Errorf("out-of-scope request %s", uri)
+			}
+		}
+		if total != 601 {
+			t.Errorf("the forum received %d requests, want 601", total)
+		}
+		t.Logf("600 crawl URLs, %d distinct topics, %d documents, 601 requests", topics, docs)
+	})
+
+	t.Run("budget 51 stops the crawl", func(t *testing.T) {
+		p, id, l := run(t, 51)
+		hits, _ := p.forum.snapshot()
+		total := 0
+		for _, n := range hits {
+			total += n
+		}
+		if total != 51 || p.released(l, p.forum.URL) != 51 {
+			t.Errorf("the forum received %d requests, %d released; want exactly 51", total, p.released(l, p.forum.URL))
+		}
+		if n := p.count(`SELECT count(*) FROM crawl_urls WHERE crawl_id = $1 AND state = 'failed' AND last_error LIKE '%pilot request budget exhausted%'`, id); n == 0 {
+			t.Error("no crawl URL was refused by the exhausted budget")
+		}
+	})
 }

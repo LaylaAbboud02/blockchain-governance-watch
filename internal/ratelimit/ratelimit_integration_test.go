@@ -5,6 +5,7 @@ package ratelimit
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -591,5 +592,75 @@ func TestMalformedPilotStageFailsClosed(t *testing.T) {
 		if _, _, err := l.Pilot(ctx, pilotHost); !errors.Is(err, ErrPilotStageMalformed) {
 			t.Errorf("%s: Pilot() = %v, want ErrPilotStageMalformed", name, err)
 		}
+	}
+}
+
+// TestScopeStageReleasesAnyURLWithinTheBudget (D-78): a scope-mode stage
+// has no URL list (the fetcher's page-scope checks decide); it still
+// requires the stage and stops at the budget, shared by all workers.
+func TestScopeStageReleasesAnyURLWithinTheBudget(t *testing.T) {
+	c := client(t)
+	ctx := context.Background()
+	l := New(c, 5*time.Second)
+	if _, err := l.ClaimPilot(ctx, pilotHost, time.Millisecond, "http://pilot.test/any", nil); !errors.Is(err, ErrNoPilotStage) {
+		t.Fatalf("no stage: %v, want ErrNoPilotStage", err)
+	}
+	if err := l.SetPilotScope(ctx, pilotHost, 6, "full crawl"); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.SetPilotScope(ctx, pilotHost, 99, "again"); err == nil {
+		t.Error("an existing stage was replaced")
+	}
+	var released, refused atomic.Int64
+	var wg sync.WaitGroup
+	for w := 0; w < 4; w++ {
+		wg.Add(1)
+		go func(w int) {
+			defer wg.Done()
+			wl := New(c, 5*time.Second)
+			for i := 0; i < 4; i++ {
+				_, err := wl.ClaimPilot(ctx, pilotHost, 2*time.Millisecond, fmt.Sprintf("http://pilot.test/%d/%d", w, i), nil)
+				switch {
+				case err == nil:
+					released.Add(1)
+				case errors.Is(err, ErrPilotBudgetExhausted):
+					refused.Add(1)
+				default:
+					t.Errorf("unexpected: %v", err)
+				}
+			}
+		}(w)
+	}
+	wg.Wait()
+	if released.Load() != 6 || refused.Load() != 10 {
+		t.Errorf("released %d, refused %d; want 6 and 10", released.Load(), refused.Load())
+	}
+	p, ok, err := l.Pilot(ctx, pilotHost)
+	if err != nil || !ok || p.Mode != PilotModeScope || p.Released != 6 || len(p.URLs) != 0 {
+		t.Errorf("stage = %+v, %v, %v", p, ok, err)
+	}
+}
+
+// TestUnknownPilotModeFailsClosed (D-78): a stage whose mode is neither
+// "urls" nor "scope" releases nothing; a stage without a mode is a URL
+// stage (the stricter default).
+func TestUnknownPilotModeFailsClosed(t *testing.T) {
+	c := client(t)
+	ctx := context.Background()
+	l := New(c, time.Second)
+	if err := c.HSet(ctx, pilotKeyPrefix+pilotHost, "budget", 5, "released", 0, "stage", "x", "mode", "everything").Err(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := l.ClaimPilot(ctx, pilotHost, time.Millisecond, "http://pilot.test/a", nil); !errors.Is(err, ErrPilotStageMalformed) {
+		t.Errorf("unknown mode: %v, want ErrPilotStageMalformed", err)
+	}
+	if err := c.HDel(ctx, pilotKeyPrefix+pilotHost, "mode").Err(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := l.ClaimPilot(ctx, pilotHost, time.Millisecond, "http://pilot.test/a", nil); !errors.Is(err, ErrPilotURLNotAllowed) {
+		t.Errorf("no mode (URL stage, empty list): %v, want ErrPilotURLNotAllowed", err)
+	}
+	if p, _, _ := l.Pilot(ctx, pilotHost); p.Released != 0 {
+		t.Errorf("released %d", p.Released)
 	}
 }

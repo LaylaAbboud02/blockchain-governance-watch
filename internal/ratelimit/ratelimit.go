@@ -25,6 +25,7 @@
 package ratelimit
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -86,7 +87,10 @@ return {1, redis.call('INCR', KEYS[2])}
 
 // claimPilot is claim for a pilot-only site (D-77), in the same atomic step:
 // KEYS[1..2] as for claim, KEYS[3] the host's pilot stage, KEYS[4] its
-// allowed URLs; ARGV[1] the interval in µs, ARGV[2] the request's URL.
+// allowed URLs; ARGV[1] the interval in µs, ARGV[2] the request's URL. A
+// stage in mode "urls" (the default when the field is missing) releases
+// only its listed URLs; a stage in mode "scope" (D-78) releases any URL the
+// fetcher already checked against the site's page scope.
 // Returns {-1, 0} without a pilot stage, {-2, 0} for a URL not in the stage,
 // {-3, released} once the budget is used up, {-4, 0} when the stage's
 // budget or released count is missing, not an integer or negative (nothing
@@ -96,7 +100,11 @@ var claimPilot = redis.NewScript(`
 if redis.call('EXISTS', KEYS[3]) == 0 then
   return {-1, 0}
 end
-if redis.call('SISMEMBER', KEYS[4], ARGV[2]) == 0 then
+local mode = redis.call('HGET', KEYS[3], 'mode') or 'urls'
+if mode ~= 'urls' and mode ~= 'scope' then
+  return {-4, 0}
+end
+if mode == 'urls' and redis.call('SISMEMBER', KEYS[4], ARGV[2]) == 0 then
   return {-2, 0}
 end
 local budget = tonumber(redis.call('HGET', KEYS[3], 'budget') or 'x')
@@ -121,14 +129,15 @@ return {1, redis.call('INCR', KEYS[2])}
 `)
 
 // setPilot creates a host's pilot stage, only if none exists: KEYS[1] the
-// stage, KEYS[2] its URLs; ARGV[1] budget, ARGV[2] stage label, ARGV[3...]
-// the URLs. Returns 0 if a stage already exists (nothing is changed).
+// stage, KEYS[2] its URLs; ARGV[1] budget, ARGV[2] stage label, ARGV[3]
+// mode ("urls" or "scope"), ARGV[4...] the URLs ("urls" mode). Returns 0 if
+// a stage already exists (nothing is changed).
 var setPilot = redis.NewScript(`
 if redis.call('EXISTS', KEYS[1]) == 1 or redis.call('EXISTS', KEYS[2]) == 1 then
   return 0
 end
-redis.call('HSET', KEYS[1], 'budget', ARGV[1], 'released', 0, 'stage', ARGV[2])
-for i = 3, #ARGV do
+redis.call('HSET', KEYS[1], 'budget', ARGV[1], 'released', 0, 'stage', ARGV[2], 'mode', ARGV[3])
+for i = 4, #ARGV do
   redis.call('SADD', KEYS[2], ARGV[i])
 end
 return 1
@@ -296,10 +305,20 @@ func (l *Limiter) ClaimPilot(ctx context.Context, host string, interval time.Dur
 	})
 }
 
-// PilotStage is a host's pilot stage (D-77).
+// Pilot stage modes.
+const (
+	// PilotModeURLs releases only the stage's listed URLs (D-77).
+	PilotModeURLs = "urls"
+	// PilotModeScope releases any URL that passed the site's page-scope
+	// checks in the fetcher, within the budget (D-78: the full crawl).
+	PilotModeScope = "scope"
+)
+
+// PilotStage is a host's pilot stage (D-77, D-78).
 type PilotStage struct {
 	Budget, Released int64
 	Stage            string
+	Mode             string
 	URLs             []string
 }
 
@@ -307,10 +326,25 @@ type PilotStage struct {
 // urls. It fails if a stage already exists: a stage is never replaced or
 // reset implicitly; ClearPilot removes it first, explicitly.
 func (l *Limiter) SetPilot(ctx context.Context, host string, budget int64, stage string, urls []string) error {
-	if budget < 1 || len(urls) == 0 || strings.TrimSpace(stage) == "" {
-		return errors.New("ratelimit: a pilot stage needs a positive budget, a label and at least one URL")
+	if len(urls) == 0 {
+		return errors.New("ratelimit: a pilot stage in URL mode needs at least one URL")
 	}
-	args := []any{budget, stage}
+	return l.setPilotStage(ctx, host, budget, stage, PilotModeURLs, urls)
+}
+
+// SetPilotScope creates the host's pilot stage in scope mode (D-78): at
+// most budget requests in total, to any URL the fetcher accepted under the
+// site's page scope (robots.txt included). Like SetPilot it never replaces
+// an existing stage.
+func (l *Limiter) SetPilotScope(ctx context.Context, host string, budget int64, stage string) error {
+	return l.setPilotStage(ctx, host, budget, stage, PilotModeScope, nil)
+}
+
+func (l *Limiter) setPilotStage(ctx context.Context, host string, budget int64, stage, mode string, urls []string) error {
+	if budget < 1 || strings.TrimSpace(stage) == "" {
+		return errors.New("ratelimit: a pilot stage needs a positive budget and a label")
+	}
+	args := []any{budget, stage, mode}
 	for _, u := range urls {
 		args = append(args, u)
 	}
@@ -341,11 +375,11 @@ func (l *Limiter) Pilot(ctx context.Context, host string) (PilotStage, bool, err
 	if err != nil {
 		return PilotStage{}, false, fmt.Errorf("ratelimit: reading the pilot URLs of %s: %w", host, err)
 	}
-	p := PilotStage{Stage: h["stage"], URLs: urls}
+	p := PilotStage{Stage: h["stage"], Mode: cmp.Or(h["mode"], PilotModeURLs), URLs: urls}
 	var errB, errR error
 	p.Budget, errB = strconv.ParseInt(h["budget"], 10, 64)
 	p.Released, errR = strconv.ParseInt(h["released"], 10, 64)
-	if errB != nil || errR != nil || p.Budget < 0 || p.Released < 0 {
+	if errB != nil || errR != nil || p.Budget < 0 || p.Released < 0 || (p.Mode != PilotModeURLs && p.Mode != PilotModeScope) {
 		return p, true, fmt.Errorf("%w: %s (budget %q, released %q)", ErrPilotStageMalformed, host, h["budget"], h["released"])
 	}
 	return p, true, nil

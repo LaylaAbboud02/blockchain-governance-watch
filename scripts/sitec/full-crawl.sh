@@ -12,8 +12,12 @@
 #       worker and the dispatcher with CRAWL_MAX_RETRY=0; if any step after
 #       the resume fails, Site C is stopped again before exiting
 #   scripts/sitec/full-crawl.sh submit EVIDENCE_DIR
-#       re-checks the stage and the services, then submits the one crawl:
-#       board 6 seed, 600 URLs, depth 1, full mode
+#       submits the one crawl (board 6 seed, 600 URLs, depth 1, full mode)
+#       after re-checking: exactly one submission per setup (an atomic lock,
+#       and no Site C crawl since setup, so a second submission is refused
+#       even before the first request is released); the watchdog running and
+#       polling; the running worker, dispatcher and helper on the current
+#       images with the D-77/D-78 safeguards; the unused stage; no retries
 #   scripts/sitec/full-crawl.sh finish EVIDENCE_DIR
 #       stops the worker and dispatcher, keeps Site C stopped, records the
 #       final counters, clears the stage (only after the services stopped),
@@ -118,6 +122,7 @@ setup() {
 	docker exec -i "$PG" pg_restore --list <"$dump" >/dev/null || die "the backup is not readable"
 	shasum -a 256 "$dump" >"$dump.sha256"
 	site_a >"$E/site-a-before.txt" || die "cannot fingerprint Site A"
+	sql "SELECT coalesce(max(id), 0) FROM crawls" >"$E/crawls-before.txt" || die "cannot read crawls"
 	say "backup $(basename "$dump") verified; Site A: $(cat "$E/site-a-before.txt")"
 
 	trap restop EXIT
@@ -155,11 +160,49 @@ setup() {
 	say "next: scripts/sitec/full-crawl.sh submit $E"
 }
 
+# running_image_ok SERVICE_CONTAINER IMAGE: the container runs the image's
+# current build.
+running_image_ok() {
+	local want got
+	want=$(docker image inspect -f '{{.Id}}' "$2") || return 1
+	got=$(docker inspect -f '{{.Image}}' "$1") || return 1
+	[ "$want" = "$got" ]
+}
+
 submit() {
 	evidence "$@"
-	[ "$(running worker)" = 1 ] && [ "$(running dispatcher)" = 1 ] || die "run setup first: one worker and the dispatcher must be running"
-	ctl pilot-status "$SITE" | grep -q "(scope mode): 0 of $BUDGET request(s) released" || die "the full-crawl stage is missing or already used"
+	[ -s "$E/crawls-before.txt" ] || die "no setup record in $E: run setup first"
+	# One submission per setup: the lock is atomic and never removed, and no
+	# Site C crawl may exist since setup (even one whose first request has
+	# not been released yet).
+	[ ! -e "$E/crawl.id" ] || die "a crawl was already submitted for this setup (crawl $(cat "$E/crawl.id"))"
+	local since
+	since=$(sql "SELECT count(*) FROM crawls WHERE site = '$SITE' AND id > $(cat "$E/crawls-before.txt")") || die "cannot read crawls"
+	[ "$since" = 0 ] || die "$since Site C crawl(s) exist since setup: refusing a second submission"
+	[ ! -e "$E/.submit.lock" ] || die "a submission for this setup was already started"
+
+	[ "$(running worker)" = 1 ] && [ "$(running dispatcher)" = 1 ] || die "exactly one worker and the dispatcher must be running"
+	local c
+	for c in worker dispatcher; do
+		running_image_ok "$PROJECT-$c-1" "${PROJECT}_$c" || die "$c is not running the current ${PROJECT}_$c image"
+		docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$PROJECT-$c-1" | grep -qx 'CRAWL_MAX_RETRY=0' || die "$c does not run with CRAWL_MAX_RETRY=0"
+	done
+	running_image_ok "$CTL" "${PROJECT}_crawlctl" || die "the crawlctl helper is not running the current crawlctl image"
+	docker exec "$PROJECT-worker-1" sh -c "grep -q 'pilot request budget exhausted' /usr/local/bin/app && grep -q 'redirects are refused for pilot-only site' /usr/local/bin/app" ||
+		die "the running worker lacks the pilot safeguards (D-77)"
+	docker exec "$CTL" sh -c "grep -q 'full-crawl stage set' /usr/local/bin/app" || die "the running crawlctl helper lacks scope mode (D-78)"
+
 	kill -0 "$(cat "$E/watchdog.pid")" 2>/dev/null || die "the watchdog is not running"
+	grep -q "watchdog start: budget $BUDGET request(s), $MAX_URLS crawl URL(s)" "$E/watchdog.log" || die "the watchdog was not started for budget $BUDGET"
+	local before after
+	before=$(grep -c 'releases=' "$E/watchdog.log")
+	sleep 5
+	after=$(grep -c 'releases=' "$E/watchdog.log")
+	[ "$after" -gt "$before" ] || die "the watchdog is not polling"
+	ctl pilot-status "$SITE" | grep -q "(scope mode): 0 of $BUDGET request(s) released" || die "the full-crawl stage is missing or already used"
+
+	# Taken last, atomically: of two concurrent submissions only one passes.
+	mkdir "$E/.submit.lock" 2>/dev/null || die "another submission holds the lock for this setup"
 	local out id
 	out=$(ctl submit -max-pages "$MAX_URLS" -max-depth "$DEPTH" "$SEED") || die "submission failed: $out"
 	echo "$out" | tee -a "$LOG"

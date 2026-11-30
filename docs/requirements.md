@@ -136,8 +136,8 @@ Every requirement starts as **NOT STARTED**. Update the status only when the acc
 
 | ID | Requirement | Acceptance criteria | Status |
 |---|---|---|---|
-| DLQ-1 | The DLQ keeps each failed job's **URL, last error and attempt count**. | DLQ entries show all three fields. | DONE (CLI) — M4-B: `crawlctl dlq list` shows URL, last error and attempts (with retry limit, crawl ID and the PostgreSQL state, flagging discrepancies), paginated and read-only; it shows the tasks Asynq retains (90 days, at most 10,000), not the full failure history (D-57) (`internal/dlq` tests; `TestDLQListPagesTheArchiveReadOnly`; `TestR11WorkerKilledOnItsFinalAttempt`). The API listing is API-7 (not started). |
-| DLQ-2 | Admins can retry jobs from the DLQ. | Retried job runs again and, if it now succeeds, leaves the DLQ. | DONE (CLI) — M4-C: `crawlctl dlq retry CRAWL_URL_ID` (D-58), local sites only; real sites are refused. `TestAdminRetryRecoversAnArchivedJob` (retried job leaves the DLQ, completes once, crawl finished), `TestAdminRetryRefusesIneligibleEntries`, `TestAdminRetryRefusesRealSites`, `TestInterruptedAdminRetryIsRecovered`, `TestConcurrentRequeuesMoveTheRowOnce`, `TestFinishCrawlsDuringRequeueOfARunningCrawl` / `…OfAFinishedCrawl` (no crawl finished while a retried URL is queued), `internal/dlq` unit tests. "Admins" means whoever can run `crawlctl` against the stack: no authentication, and the stderr log is not a durable audit history (D-58). The role-checked API endpoint is API-7 (not started). |
+| DLQ-1 | The DLQ keeps each failed job's **URL, last error and attempt count**. | DLQ entries show all three fields. | DONE (CLI and API) — M6: `GET /dlq` (admin) shows the same entries (API-7). Before: M4-B: `crawlctl dlq list` shows URL, last error and attempts (with retry limit, crawl ID and the PostgreSQL state, flagging discrepancies), paginated and read-only; it shows the tasks Asynq retains (90 days, at most 10,000), not the full failure history (D-57) (`internal/dlq` tests; `TestDLQListPagesTheArchiveReadOnly`; `TestR11WorkerKilledOnItsFinalAttempt`). |
+| DLQ-2 | Admins can retry jobs from the DLQ. | Retried job runs again and, if it now succeeds, leaves the DLQ. | DONE (CLI and API) — M6: `POST /dlq/{id}/retry` (admin role) runs the same `dlq.Retry`; `TestAPIEndToEnd` shows a retried local job leaving the DLQ. Before: M4-C: `crawlctl dlq retry CRAWL_URL_ID` (D-58), local sites only; real sites are refused. `TestAdminRetryRecoversAnArchivedJob` (retried job leaves the DLQ, completes once, crawl finished), `TestAdminRetryRefusesIneligibleEntries`, `TestAdminRetryRefusesRealSites`, `TestInterruptedAdminRetryIsRecovered`, `TestConcurrentRequeuesMoveTheRowOnce`, `TestFinishCrawlsDuringRequeueOfARunningCrawl` / `…OfAFinishedCrawl` (no crawl finished while a retried URL is queued), `internal/dlq` unit tests. "Admins" means whoever can run `crawlctl` against the stack: no authentication, and the stderr log is not a durable audit history (D-58). |
 
 ### 3.3 Scaling benchmark
 
@@ -161,30 +161,30 @@ Every requirement starts as **NOT STARTED**. Update the status only when the acc
 | T4-7 | Add **site-specific fields** extracted with selectors where the site has clear structure. | E.g. BIP number/status/authors; governance action type/status; forum board/author/post date. | IN PROGRESS |
 | T4-8 | **Content types:** besides text, handle at least one of tables (stored as rows and columns) or linked PDFs. **Decision: tables.** | Tables stored as rows and columns. | IN PROGRESS |
 | T4-9 | **Versioning:** a re-crawl that changes a page creates a new version; old versions are kept. | Version history shows all versions. | IN PROGRESS |
-| T4-10 | Pages that disappear are **marked removed, not deleted**. | Removed page keeps its history and is flagged. | NOT STARTED |
+| T4-10 | Pages that disappear are **marked removed, not deleted**. | Removed page keeps its history and is flagged. | NOT STARTED — still outstanding after M6 (no removed flag in the schema or the API). Nothing is ever deleted today, so history is kept, but disappearance is not detected or flagged. |
 | T4-11 | **Links:** for each page store the links it contains (source page, target URL, link text). | Link records exist; "which pages link to which" can be shown. | IN PROGRESS |
 
 ## 7. Task 5 — API (PDF p.5) — *10 pts*
 
 | ID | Requirement | Acceptance criteria | Status |
 |---|---|---|---|
-| T5-1 | API documented with **OpenAPI/Swagger**. | OpenAPI spec served or included and matches implemented endpoints. | NOT STARTED |
-| T5-2 | Every endpoint **except the health check** requires authentication. | Unauthenticated requests get 401. | NOT STARTED |
-| T5-3 | Two roles: **admin** (manages crawls and failed jobs) and **viewer** (read-only). | Viewer gets 403 on admin endpoints. | NOT STARTED |
-| T5-4 | Admins can call every viewer endpoint too. | Admin succeeds on all viewer endpoints. | NOT STARTED |
+| T5-1 | API documented with **OpenAPI/Swagger**. | OpenAPI spec served or included and matches implemented endpoints. | DONE — M6 (D-67): handwritten OpenAPI 3.1 `internal/api/openapi.json`, served at `GET /openapi.json` (authenticated); `TestOpenAPIDescribesExactlyTheImplementedRoutes` (router ↔ spec, both directions), `TestOpenAPISecurityAndRoles`, `TestOpenAPIReferencesResolve`, `TestHandlerResponsesMatchTheSpec` (real responses validated against the schemas). |
+| T5-2 | Every endpoint **except the health check** requires authentication. | Unauthenticated requests get 401. | DONE — M6 (D-65, HTTP Basic): `TestEveryRouteButHealthNeedsCredentials` (no, wrong, crossed, empty and bearer credentials → 401 with a Basic challenge on every route; the route table is checked against the router by `TestRouteTableIsComplete`); missing configuration fails closed with 503 (`TestMissingAuthConfigFailsClosed`); e2e over HTTP in `TestAPIEndToEnd`. |
+| T5-3 | Two roles: **admin** (manages crawls and failed jobs) and **viewer** (read-only). | Viewer gets 403 on admin endpoints. | DONE — M6: `TestRoles` (viewer → 403 on `POST /crawls`, `GET /dlq`, `POST /dlq/{id}/retry`, nothing written); e2e `TestAPIEndToEnd`. |
+| T5-4 | Admins can call every viewer endpoint too. | Admin succeeds on all viewer endpoints. | DONE — M6: `TestRoles` (admin passes every route). |
 
 Required endpoints (paths are suggestions; the capability is required):
 
 | ID | Endpoint | Role | Purpose | Status |
 |---|---|---|---|---|
-| API-1 | `POST /crawls` | admin | Start a crawl (**full or incremental**) | NOT STARTED |
-| API-2 | `GET /crawls/:id` | viewer | See a crawl's progress and errors | NOT STARTED |
-| API-3 | `GET /pages/:id/raw` | viewer | Raw HTML and fetch details | NOT STARTED |
-| API-4 | `GET /documents`, `GET /documents/:id` | viewer | Cleaned documents, **filterable and paginated** | NOT STARTED |
-| API-5 | `GET /documents/:id/versions` | viewer | Version history | NOT STARTED |
-| API-6 | `GET /search?q=` | viewer | Keyword search using a **real full-text index (not `LIKE '%term%'`)**, with **highlighted snippets** | NOT STARTED |
-| API-7 | `GET /dlq`, `POST /dlq/:id/retry` | admin | Failed jobs and retry | NOT STARTED |
-| API-8 | `GET /health` | public | Health, **queue length, active workers** | NOT STARTED |
+| API-1 | `POST /crawls` | admin | Start a crawl (**full or incremental**) | DONE for local fixture sites (D-68): reuses `internal/submit`; `mode`, `max_pages`, `max_depth`; `TestCreateCrawlAcceptsLocalSites`, `TestCreateCrawlValidation`, e2e `TestAPIEndToEnd` (full crawls started over HTTP and completed). Every real site (bips.dev included) is refused with 403 before any database or network access by design (`TestCreateCrawlRefusesRealSites`, `TestAPIRefusesRealSites`); real crawls stay `crawlctl`-only with their own authorization. |
+| API-2 | `GET /crawls/:id` | viewer | See a crawl's progress and errors | DONE — M6: status, mode, limits, created and last-activity times, counts by URL state, the site's active stop, the first 10 errors; all errors paged at `GET /crawls/{id}/errors`; `GET /crawls` lists crawls for the dashboard. `TestGetCrawlHasProgressStopAndErrors`, `TestGetFetchAndCrawlReads`, e2e `TestAPIEndToEnd` (2 done, 1 failed with its 404 error, then 3 done after the retry). |
+| API-3 | `GET /pages/:id/raw` | viewer | Raw HTML and fetch details | DONE — M6: newest or `fetch_id` fetch with status code, fetch time, validators; raw body inside JSON (UTF-8, or base64 if not UTF-8), `initial_body` for browser sites, 304 without body pointing to the newest body fetch. `TestRawPageIsReturnedAsData`, `TestGetFetchAndCrawlReads`, e2e. |
+| API-4 | `GET /documents`, `GET /documents/:id` | viewer | Cleaned documents, **filterable and paginated** | DONE — M6: latest version of each document (one entry per document), ordered by ID, `site` filter, `page`/`page_size`; one document with blocks, fields and the T4-6 fields. `TestDocumentReads`, `TestDocumentEndpoints`, e2e. |
+| API-5 | `GET /documents/:id/versions` | viewer | Version history | DONE — M6: versions oldest first, and `GET /documents/{id}/versions/{n}` returns any stored version's content from PostgreSQL. `TestDocumentReads`, e2e `TestAPIEndToEnd` (a changed page gives version 2; version 1 still readable). |
+| API-6 | `GET /search?q=` | viewer | Keyword search using a **real full-text index (not `LIKE '%term%'`)**, with **highlighted snippets** | DONE — M6 (D-66): GIN-indexed tsvector generated column (migration 00006), `websearch_to_tsquery`, latest versions by default, site filter, ranking, `ts_headline` snippets as plain-text match segments. `TestSearch*` (store), `TestMigration6IndexesExistingDocuments` (existing documents indexed by the migration), `TestSearchValidatesTheQuery`, `TestSearchSnippetsAreSegments`, e2e (newly crawled and re-crawled documents found). On a copy of the development database, all 220 stored versions were indexed. |
+| API-7 | `GET /dlq`, `POST /dlq/:id/retry` | admin | Failed jobs and retry | DONE — M6: `dlq.List` and `dlq.Retry` reused (both queues, D-57/D-58 unchanged). e2e `TestAPIEndToEnd` (archived local job listed, retried, completed, DLQ empty; a second retry refused), `TestAPIRefusesRealSites` (bips.dev retry refused, nothing changed), `TestDLQRetryRefusesRealSites`. |
+| API-8 | `GET /health` | public | Health, **queue length, active workers** | DONE — M6: API, PostgreSQL and Redis status (503 when one is down), queue length and per-queue counts for `crawl` and `crawl-browser`, worker processes vs. concurrency slots vs. running tasks (per queue), PostgreSQL backlog. `TestHealthReportsQueuesAndWorkers`, `TestHealthReportsUnavailableDependencies`, e2e `TestAPIEndToEnd` (2 workers, 4 slots), `TestAPIHealthWithRedisDown`. |
 
 ## 8. Task 6 — Web UI (PDF p.5) — *5 pts*
 

@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"reflect"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -544,5 +545,51 @@ func TestPilotRefusesWithoutAStageAndUnlistedURLs(t *testing.T) {
 	// Other hosts and plain Claim are unaffected.
 	if _, err := l.Claim(ctx, "other.test", time.Millisecond, nil); err != nil {
 		t.Errorf("plain Claim: %v", err)
+	}
+}
+
+// TestMalformedPilotStageFailsClosed (D-77): a stage whose budget or
+// released count is missing, not an integer or negative releases nothing,
+// and its fields are left as they are (never reset).
+func TestMalformedPilotStageFailsClosed(t *testing.T) {
+	c := client(t)
+	l := New(c, time.Second)
+	ctx := context.Background()
+	const u = "http://pilot.test/a"
+	for name, fields := range map[string][]string{
+		"released missing":     {"budget", "5"},
+		"budget missing":       {"released", "0"},
+		"released not integer": {"budget", "5", "released", "abc"},
+		"budget not integer":   {"budget", "x", "released", "0"},
+		"budget fractional":    {"budget", "2.5", "released", "0"},
+		"released negative":    {"budget", "5", "released", "-1"},
+	} {
+		if err := c.Del(ctx, pilotKeyPrefix+pilotHost, pilotURLsKeyPrefix+pilotHost, seqKeyPrefix+pilotHost, sentKeyPrefix+pilotHost).Err(); err != nil {
+			t.Fatal(err)
+		}
+		args := []any{"stage", "malformed"}
+		for _, f := range fields {
+			args = append(args, f)
+		}
+		if err := c.HSet(ctx, pilotKeyPrefix+pilotHost, args...).Err(); err != nil {
+			t.Fatal(err)
+		}
+		if err := c.SAdd(ctx, pilotURLsKeyPrefix+pilotHost, u).Err(); err != nil {
+			t.Fatal(err)
+		}
+		before, _ := c.HGetAll(ctx, pilotKeyPrefix+pilotHost).Result()
+		if _, err := l.ClaimPilot(ctx, pilotHost, time.Millisecond, u, nil); !errors.Is(err, ErrPilotStageMalformed) || !errors.Is(err, sites.ErrPilotRefused) {
+			t.Errorf("%s: %v, want ErrPilotStageMalformed", name, err)
+		}
+		after, _ := c.HGetAll(ctx, pilotKeyPrefix+pilotHost).Result()
+		if !reflect.DeepEqual(before, after) {
+			t.Errorf("%s: stage changed from %v to %v", name, before, after)
+		}
+		if n, _ := c.Exists(ctx, seqKeyPrefix+pilotHost, sentKeyPrefix+pilotHost).Result(); n != 0 {
+			t.Errorf("%s: a request was released", name)
+		}
+		if _, _, err := l.Pilot(ctx, pilotHost); !errors.Is(err, ErrPilotStageMalformed) {
+			t.Errorf("%s: Pilot() = %v, want ErrPilotStageMalformed", name, err)
+		}
 	}
 }

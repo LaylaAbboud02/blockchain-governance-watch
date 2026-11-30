@@ -88,8 +88,10 @@ return {1, redis.call('INCR', KEYS[2])}
 // KEYS[1..2] as for claim, KEYS[3] the host's pilot stage, KEYS[4] its
 // allowed URLs; ARGV[1] the interval in µs, ARGV[2] the request's URL.
 // Returns {-1, 0} without a pilot stage, {-2, 0} for a URL not in the stage,
-// {-3, released} once the budget is used up (nothing is changed then), and
-// otherwise what claim returns; a release also counts against the budget.
+// {-3, released} once the budget is used up, {-4, 0} when the stage's
+// budget or released count is missing, not an integer or negative (nothing
+// is changed in any of these cases), and otherwise what claim returns; a
+// release also counts against the budget.
 var claimPilot = redis.NewScript(`
 if redis.call('EXISTS', KEYS[3]) == 0 then
   return {-1, 0}
@@ -97,8 +99,12 @@ end
 if redis.call('SISMEMBER', KEYS[4], ARGV[2]) == 0 then
   return {-2, 0}
 end
-local budget = tonumber(redis.call('HGET', KEYS[3], 'budget') or '0')
-local released = tonumber(redis.call('HGET', KEYS[3], 'released') or '0')
+local budget = tonumber(redis.call('HGET', KEYS[3], 'budget') or 'x')
+local released = tonumber(redis.call('HGET', KEYS[3], 'released') or 'x')
+if budget == nil or released == nil or budget < 0 or released < 0
+   or budget ~= math.floor(budget) or released ~= math.floor(released) then
+  return {-4, 0}
+end
 if released >= budget then
   return {-3, released}
 end
@@ -254,6 +260,9 @@ var (
 	ErrNoPilotStage = fmt.Errorf("%w: no pilot stage is configured for this pilot-only site", sites.ErrPilotRefused)
 	// ErrPilotURLNotAllowed: the URL is not one the pilot stage authorized.
 	ErrPilotURLNotAllowed = fmt.Errorf("%w: URL is not authorized by the pilot stage", sites.ErrPilotRefused)
+	// ErrPilotStageMalformed: the pilot stage's budget or released count is
+	// missing or invalid; it is never reset, nothing is released.
+	ErrPilotStageMalformed = fmt.Errorf("%w: pilot stage budget fields are missing or invalid", sites.ErrPilotRefused)
 	// ErrPilotBudgetExhausted: the pilot stage's request budget is used up.
 	ErrPilotBudgetExhausted = fmt.Errorf("%w: pilot request budget exhausted", sites.ErrPilotRefused)
 )
@@ -280,6 +289,8 @@ func (l *Limiter) ClaimPilot(ctx context.Context, host string, interval time.Dur
 			return nil, fmt.Errorf("%w: %s", ErrPilotURLNotAllowed, url)
 		case -3:
 			return nil, fmt.Errorf("%w: %s (%d released)", ErrPilotBudgetExhausted, host, res[1])
+		case -4:
+			return nil, fmt.Errorf("%w: %s", ErrPilotStageMalformed, host)
 		}
 		return res, nil
 	})
@@ -331,8 +342,12 @@ func (l *Limiter) Pilot(ctx context.Context, host string) (PilotStage, bool, err
 		return PilotStage{}, false, fmt.Errorf("ratelimit: reading the pilot URLs of %s: %w", host, err)
 	}
 	p := PilotStage{Stage: h["stage"], URLs: urls}
-	p.Budget, _ = strconv.ParseInt(h["budget"], 10, 64)
-	p.Released, _ = strconv.ParseInt(h["released"], 10, 64)
+	var errB, errR error
+	p.Budget, errB = strconv.ParseInt(h["budget"], 10, 64)
+	p.Released, errR = strconv.ParseInt(h["released"], 10, 64)
+	if errB != nil || errR != nil || p.Budget < 0 || p.Released < 0 {
+		return p, true, fmt.Errorf("%w: %s (budget %q, released %q)", ErrPilotStageMalformed, host, h["budget"], h["released"])
+	}
 	return p, true, nil
 }
 

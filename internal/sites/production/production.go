@@ -112,6 +112,11 @@ func SiteA() sites.Site {
 func SiteC() sites.Site {
 	s := bitcointalk.Site()
 	s.FetchEnabled = true
+	// Pilot-only (D-77): every request needs an explicitly configured pilot
+	// stage (crawlctl pilot-set) with its URLs and request budget, released
+	// atomically by the shared limiter; redirects are refused. Lifting it
+	// for a full crawl is a separate, reviewed change.
+	s.PilotOnly = true
 	return s
 }
 

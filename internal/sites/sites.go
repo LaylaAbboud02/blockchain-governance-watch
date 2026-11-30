@@ -73,6 +73,9 @@ var (
 	// ErrOutOfScope: the URL is on the site's origin but outside the pages
 	// the site may request (Site.InScope, D-76).
 	ErrOutOfScope = errors.New("URL is outside the site's crawl scope")
+	// ErrPilotRefused: a pilot-only site's request was refused by its pilot
+	// stage (none configured, URL not authorized, budget used up), D-77.
+	ErrPilotRefused = errors.New("refused by the pilot request budget")
 )
 
 // Site is one crawlable website.
@@ -121,6 +124,13 @@ type Site struct {
 	// site's own /robots.txt (CheckRobots). nil means every page of the
 	// origin, as for Site A and the local fixture sites.
 	InScope func(pageURL string) bool
+	// PilotOnly (D-77): every request to the site (robots.txt, pages,
+	// retries) must be released by an explicitly configured pilot stage in
+	// Redis (crawlctl pilot-set): only the stage's URLs, at most its budget,
+	// atomically with the shared rate limit; redirects are refused. Without
+	// a stage nothing is sent (fail closed). false for every site but the
+	// production Site C.
+	PilotOnly bool
 	// Links extracts a page's links. nil means links are neither stored nor followed.
 	Links LinkExtractor
 	// Limits apply when a submission gives none. Zero values fall back to

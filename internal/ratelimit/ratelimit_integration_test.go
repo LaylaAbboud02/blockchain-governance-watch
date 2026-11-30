@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"reflect"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/redis/go-redis/v9"
 
+	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/sites"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/testenv"
 )
 
@@ -434,5 +436,160 @@ func TestClaimFailsClosedWithoutRedis(t *testing.T) {
 	_ = rdb.Close()
 	if _, err := l.Claim(context.Background(), "example.test", time.Second, nil); err == nil {
 		t.Fatal("Claim succeeded with Redis closed")
+	}
+	// The pilot state is unavailable too: nothing is released (D-77).
+	if _, err := l.ClaimPilot(context.Background(), pilotHost, time.Second, "http://pilot.test/a", nil); err == nil {
+		t.Fatal("ClaimPilot succeeded with Redis closed")
+	}
+}
+
+// Pilot stages (D-77).
+
+const pilotHost = "pilot.test"
+
+func TestPilotBudgetIsExhaustedAtomically(t *testing.T) {
+	c := client(t)
+	l := New(c, time.Second)
+	ctx := context.Background()
+	urls := []string{"http://pilot.test/robots.txt", "http://pilot.test/a", "http://pilot.test/b"}
+	if err := l.SetPilot(ctx, pilotHost, 3, "test stage", urls); err != nil {
+		t.Fatal(err)
+	}
+	for i, u := range []string{urls[0], urls[1], urls[1]} { // a repeat (retry) counts too
+		if _, err := l.ClaimPilot(ctx, pilotHost, time.Millisecond, u, nil); err != nil {
+			t.Fatalf("release %d: %v", i+1, err)
+		}
+	}
+	if _, err := l.ClaimPilot(ctx, pilotHost, time.Millisecond, urls[2], nil); !errors.Is(err, ErrPilotBudgetExhausted) || !errors.Is(err, sites.ErrPilotRefused) {
+		t.Fatalf("4th release: %v, want ErrPilotBudgetExhausted", err)
+	}
+	p, ok, err := l.Pilot(ctx, pilotHost)
+	if err != nil || !ok || p.Released != 3 || p.Budget != 3 {
+		t.Errorf("stage = %+v, %v, %v; want 3 of 3 released", p, ok, err)
+	}
+	if n, _ := c.Get(ctx, seqKeyPrefix+pilotHost).Int(); n != 3 {
+		t.Errorf("release counter = %d, want 3", n)
+	}
+	// No automatic reset: it stays exhausted.
+	time.Sleep(20 * time.Millisecond)
+	if _, err := l.ClaimPilot(ctx, pilotHost, time.Millisecond, urls[0], nil); !errors.Is(err, ErrPilotBudgetExhausted) {
+		t.Errorf("later release: %v, want ErrPilotBudgetExhausted", err)
+	}
+}
+
+func TestConcurrentPilotClaimsNeverExceedTheBudget(t *testing.T) {
+	c := client(t)
+	ctx := context.Background()
+	const budget, workers, attempts = 5, 8, 4
+	if err := New(c, time.Second).SetPilot(ctx, pilotHost, budget, "concurrency", []string{"http://pilot.test/x"}); err != nil {
+		t.Fatal(err)
+	}
+	var released, refused atomic.Int64
+	var wg sync.WaitGroup
+	for w := 0; w < workers; w++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			l := New(c, 5*time.Second) // one limiter per worker, like separate containers
+			for i := 0; i < attempts; i++ {
+				_, err := l.ClaimPilot(ctx, pilotHost, 2*time.Millisecond, "http://pilot.test/x", nil)
+				switch {
+				case err == nil:
+					released.Add(1)
+				case errors.Is(err, ErrPilotBudgetExhausted):
+					refused.Add(1)
+				default:
+					t.Errorf("unexpected error: %v", err)
+				}
+			}
+		}()
+	}
+	wg.Wait()
+	if released.Load() != budget || refused.Load() != workers*attempts-budget {
+		t.Errorf("released %d, refused %d; want exactly %d released of %d attempts", released.Load(), refused.Load(), budget, workers*attempts)
+	}
+	if n, _ := c.Get(ctx, seqKeyPrefix+pilotHost).Int(); n != budget {
+		t.Errorf("release counter = %d, want %d", n, budget)
+	}
+}
+
+func TestPilotRefusesWithoutAStageAndUnlistedURLs(t *testing.T) {
+	c := client(t)
+	l := New(c, time.Second)
+	ctx := context.Background()
+	if _, err := l.ClaimPilot(ctx, pilotHost, time.Millisecond, "http://pilot.test/a", nil); !errors.Is(err, ErrNoPilotStage) {
+		t.Errorf("no stage: %v, want ErrNoPilotStage (fail closed)", err)
+	}
+	if err := l.SetPilot(ctx, pilotHost, 10, "stage", []string{"http://pilot.test/a"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := l.ClaimPilot(ctx, pilotHost, time.Millisecond, "http://pilot.test/b", nil); !errors.Is(err, ErrPilotURLNotAllowed) {
+		t.Errorf("unlisted URL: %v, want ErrPilotURLNotAllowed", err)
+	}
+	if p, _, _ := l.Pilot(ctx, pilotHost); p.Released != 0 {
+		t.Errorf("released %d after refusals, want 0", p.Released)
+	}
+	if n, err := c.Exists(ctx, seqKeyPrefix+pilotHost, sentKeyPrefix+pilotHost).Result(); err != nil || n != 0 {
+		t.Errorf("refusals touched the limiter state (%d keys, %v)", n, err)
+	}
+	// A stage is never replaced implicitly; clearing is explicit.
+	if err := l.SetPilot(ctx, pilotHost, 99, "other", []string{"http://pilot.test/b"}); err == nil {
+		t.Error("an existing stage was replaced")
+	}
+	if err := l.ClearPilot(ctx, pilotHost); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := l.ClaimPilot(ctx, pilotHost, time.Millisecond, "http://pilot.test/a", nil); !errors.Is(err, ErrNoPilotStage) {
+		t.Errorf("after clearing: %v, want ErrNoPilotStage", err)
+	}
+	// Other hosts and plain Claim are unaffected.
+	if _, err := l.Claim(ctx, "other.test", time.Millisecond, nil); err != nil {
+		t.Errorf("plain Claim: %v", err)
+	}
+}
+
+// TestMalformedPilotStageFailsClosed (D-77): a stage whose budget or
+// released count is missing, not an integer or negative releases nothing,
+// and its fields are left as they are (never reset).
+func TestMalformedPilotStageFailsClosed(t *testing.T) {
+	c := client(t)
+	l := New(c, time.Second)
+	ctx := context.Background()
+	const u = "http://pilot.test/a"
+	for name, fields := range map[string][]string{
+		"released missing":     {"budget", "5"},
+		"budget missing":       {"released", "0"},
+		"released not integer": {"budget", "5", "released", "abc"},
+		"budget not integer":   {"budget", "x", "released", "0"},
+		"budget fractional":    {"budget", "2.5", "released", "0"},
+		"released negative":    {"budget", "5", "released", "-1"},
+	} {
+		if err := c.Del(ctx, pilotKeyPrefix+pilotHost, pilotURLsKeyPrefix+pilotHost, seqKeyPrefix+pilotHost, sentKeyPrefix+pilotHost).Err(); err != nil {
+			t.Fatal(err)
+		}
+		args := []any{"stage", "malformed"}
+		for _, f := range fields {
+			args = append(args, f)
+		}
+		if err := c.HSet(ctx, pilotKeyPrefix+pilotHost, args...).Err(); err != nil {
+			t.Fatal(err)
+		}
+		if err := c.SAdd(ctx, pilotURLsKeyPrefix+pilotHost, u).Err(); err != nil {
+			t.Fatal(err)
+		}
+		before, _ := c.HGetAll(ctx, pilotKeyPrefix+pilotHost).Result()
+		if _, err := l.ClaimPilot(ctx, pilotHost, time.Millisecond, u, nil); !errors.Is(err, ErrPilotStageMalformed) || !errors.Is(err, sites.ErrPilotRefused) {
+			t.Errorf("%s: %v, want ErrPilotStageMalformed", name, err)
+		}
+		after, _ := c.HGetAll(ctx, pilotKeyPrefix+pilotHost).Result()
+		if !reflect.DeepEqual(before, after) {
+			t.Errorf("%s: stage changed from %v to %v", name, before, after)
+		}
+		if n, _ := c.Exists(ctx, seqKeyPrefix+pilotHost, sentKeyPrefix+pilotHost).Result(); n != 0 {
+			t.Errorf("%s: a request was released", name)
+		}
+		if _, _, err := l.Pilot(ctx, pilotHost); !errors.Is(err, ErrPilotStageMalformed) {
+			t.Errorf("%s: Pilot() = %v, want ErrPilotStageMalformed", name, err)
+		}
 	}
 }

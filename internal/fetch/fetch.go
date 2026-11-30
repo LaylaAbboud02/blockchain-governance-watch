@@ -112,6 +112,14 @@ type Limiter interface {
 	Claim(ctx context.Context, host string, interval time.Duration, recheck func(context.Context) error) (int64, error)
 }
 
+// PilotLimiter releases the requests of a pilot-only site (D-77): like
+// Claim, and in the same atomic step it requires the site's pilot stage,
+// the URL to be authorized by it and a remaining budget, which the release
+// uses up. Refusals wrap sites.ErrPilotRefused; nothing is sent then.
+type PilotLimiter interface {
+	ClaimPilot(ctx context.Context, host string, interval time.Duration, url string, recheck func(context.Context) error) (int64, error)
+}
+
 // Stopper is the site-wide stop shared by all workers (D-51).
 type Stopper interface {
 	// Authorize checks the stop before a request is released: after the
@@ -181,17 +189,46 @@ type retryAfterer interface{ RetryAfter() time.Duration }
 
 // Fetcher fetches pages over HTTP. It is safe for concurrent use.
 type Fetcher struct {
-	gate         Gate
-	limiter      Limiter
-	stopper      Stopper
-	transport    http.RoundTripper
-	timeout      time.Duration
-	maxBytes     int64
-	contact      string
-	userAgent    string
-	maxRedirects int
+	gate      Gate
+	limiter   Limiter
+	stopper   Stopper
+	transport http.RoundTripper
+	// pilotTransport serves pilot-only sites (D-77): see newPilotTransport.
+	pilotTransport *http.Transport
+	timeout        time.Duration
+	maxBytes       int64
+	contact        string
+	userAgent      string
+	maxRedirects   int
 	// seq numbers requests when there is no limiter (tests only).
 	seq atomic.Int64
+}
+
+// newPilotTransport returns the transport for pilot-only sites (D-77): a
+// fresh HTTP/1.1 connection for every request, keep-alives and HTTP/2
+// disabled. Go's transport retries an idempotent request by itself only on
+// a reused connection; with no connection reuse that never happens, so each
+// request released by the pilot budget is sent at most once.
+func newPilotTransport() *http.Transport {
+	return &http.Transport{
+		Proxy:                 http.ProxyFromEnvironment,
+		DialContext:           (&net.Dialer{Timeout: dialTimeout}).DialContext,
+		TLSHandshakeTimeout:   tlsHandshakeTimeout,
+		ResponseHeaderTimeout: responseHeaderTimeout,
+		DisableKeepAlives:     true,
+		ForceAttemptHTTP2:     false,
+		// A non-nil, empty map disables HTTP/2 (no "h2" in ALPN).
+		TLSNextProto: map[string]func(string, *tls.Conn) http.RoundTripper{},
+	}
+}
+
+// transportFor returns the transport for a site's requests: the pilot
+// transport for pilot-only sites, the shared one for every other site.
+func (f *Fetcher) transportFor(site sites.Site) http.RoundTripper {
+	if site.PilotOnly {
+		return f.pilotTransport
+	}
+	return f.transport
 }
 
 // New returns a Fetcher with its own HTTP transport.
@@ -219,15 +256,16 @@ func New(opts Options) (*Fetcher, error) {
 		IdleConnTimeout:       90 * time.Second,
 	}
 	return &Fetcher{
-		gate:         opts.Gate,
-		limiter:      opts.Limiter,
-		stopper:      opts.Stopper,
-		transport:    transport,
-		timeout:      opts.Timeout,
-		maxBytes:     opts.MaxBytes,
-		contact:      strings.TrimSpace(opts.Contact),
-		userAgent:    UserAgent(strings.TrimSpace(opts.Contact)),
-		maxRedirects: opts.MaxRedirects,
+		gate:           opts.Gate,
+		limiter:        opts.Limiter,
+		stopper:        opts.Stopper,
+		transport:      transport,
+		pilotTransport: newPilotTransport(),
+		timeout:        opts.Timeout,
+		maxBytes:       opts.MaxBytes,
+		contact:        strings.TrimSpace(opts.Contact),
+		userAgent:      UserAgent(strings.TrimSpace(opts.Contact)),
+		maxRedirects:   opts.MaxRedirects,
 	}, nil
 }
 
@@ -573,6 +611,18 @@ func (f *Fetcher) policies(ctx context.Context, site sites.Site, target string, 
 		}
 		recheck = func(ctx context.Context) error { return f.stopper.Authorize(ctx, site) }
 	}
+	if site.PilotOnly {
+		// Fail closed: a pilot-only site is released only by its pilot stage (D-77).
+		pl, ok := f.limiter.(PilotLimiter)
+		if !ok {
+			return Ticket{}, fmt.Errorf("%w: site %q is pilot-only and this fetcher has no pilot-capable limiter", sites.ErrPilotRefused, site.Name)
+		}
+		seq, err := pl.ClaimPilot(ctx, site.Host, site.RateInterval, target, recheck)
+		if err != nil {
+			return Ticket{}, err
+		}
+		return Ticket{Seq: seq}, nil
+	}
 	if f.limiter == nil {
 		return Ticket{Seq: f.seq.Add(1)}, nil
 	}
@@ -620,10 +670,15 @@ func (f *Fetcher) send(ctx context.Context, site sites.Site, target string, gate
 
 	// A per-call client shares the transport but checks redirects against this site.
 	client := &http.Client{
-		Transport: f.transport,
+		Transport: f.transportFor(site),
 		CheckRedirect: func(next *http.Request, via []*http.Request) error {
 			if len(via) > f.maxRedirects {
 				return fmt.Errorf("%w (more than %d)", ErrTooManyRedirects, f.maxRedirects)
+			}
+			if site.PilotOnly {
+				// No redirect is followed during a pilot (D-77): only the
+				// stage's explicit URLs may be requested.
+				return fmt.Errorf("%w: redirects are refused for pilot-only site %q (to %s)", ErrRedirectNotAllowed, site.Name, next.URL)
 			}
 			// A page's redirect must stay in the page scope; robots.txt's
 			// (gated is false only for robots.txt) may only reach robots.txt
@@ -670,6 +725,9 @@ func policyErrorKind(url string, err error) *Error {
 		return &Error{Kind: KindStopped, Retryable: true, URL: url, Err: err}
 	case errors.Is(err, ErrDisallowed):
 		return &Error{Kind: KindDisallowed, URL: url, Err: err}
+	case errors.Is(err, sites.ErrPilotRefused):
+		// Nothing was sent; not retried (D-77).
+		return &Error{Kind: KindRefused, URL: url, Err: err}
 	case errors.As(err, &unavailable):
 		return &Error{Kind: KindUnavailable, Retryable: true, URL: url, Err: err, RetryAfter: unavailable.After}
 	case errors.As(err, &ra):

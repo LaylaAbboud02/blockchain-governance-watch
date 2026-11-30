@@ -420,6 +420,9 @@ func TestSiteCOutOfScopeRequestsNeverReachTheServer(t *testing.T) {
 	u, _ := url.Parse(srv.URL)
 	c := SiteC() // production definition: adapter, scope, limits
 	c.Scheme, c.Host, c.Local = u.Scheme, u.Host, true
+	// The page-scope layer on its own; the pilot layer (D-77) is tested by
+	// TestSiteCIsPilotOnlyAndFailsClosed and the ratelimit and e2e tests.
+	c.PilotOnly = false
 	f, err := fetch.New(fetch.Options{Timeout: 5 * time.Second, MaxBytes: 1 << 20})
 	if err != nil {
 		t.Fatal(err)
@@ -474,6 +477,7 @@ func TestSiteCRobotsRedirectCannotReachAPage(t *testing.T) {
 	u, _ := url.Parse(srv.URL)
 	c := SiteC()
 	c.Scheme, c.Host, c.Local = u.Scheme, u.Host, true
+	c.PilotOnly = false // the scope layer on its own (D-76)
 	f, err := fetch.New(fetch.Options{Timeout: 5 * time.Second, MaxBytes: 1 << 20})
 	if err != nil {
 		t.Fatal(err)
@@ -485,6 +489,49 @@ func TestSiteCRobotsRedirectCannotReachAPage(t *testing.T) {
 	defer mu.Unlock()
 	if hits["/index.php?board=6.0"] != 0 {
 		t.Error("the robots.txt redirect reached a page")
+	}
+}
+
+// TestSiteCIsPilotOnlyAndFailsClosed (D-77): the production Site C is
+// pilot-only, every other site is not, and a fetcher whose limiter cannot
+// release pilot requests sends nothing to it, robots.txt included: the
+// local test server receives no request.
+func TestSiteCIsPilotOnlyAndFailsClosed(t *testing.T) {
+	r, err := Registry()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range r.Sites() {
+		if s.PilotOnly != (s.Name == bitcointalk.Name) {
+			t.Errorf("site %q: PilotOnly = %v; only bitcointalk.org is pilot-only (D-77)", s.Name, s.PilotOnly)
+		}
+	}
+	var mu sync.Mutex
+	hits := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		mu.Lock()
+		hits++
+		mu.Unlock()
+		_, _ = w.Write([]byte("page"))
+	}))
+	defer srv.Close()
+	u, _ := url.Parse(srv.URL)
+	c := SiteC()
+	c.Scheme, c.Host, c.Local = u.Scheme, u.Host, true
+	f, err := fetch.New(fetch.Options{Timeout: 5 * time.Second, MaxBytes: 1 << 20})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Fetch(context.Background(), c, srv.URL+"/index.php?board=6.0"); !errors.Is(err, sites.ErrPilotRefused) {
+		t.Errorf("page: %v, want ErrPilotRefused", err)
+	}
+	if _, err := f.FetchRobots(context.Background(), c); !errors.Is(err, sites.ErrPilotRefused) {
+		t.Errorf("robots.txt: %v, want ErrPilotRefused", err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if hits != 0 {
+		t.Errorf("the server received %d request(s)", hits)
 	}
 }
 

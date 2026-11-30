@@ -61,6 +61,14 @@ type Config struct {
 	// ChromePath is the Chrome or Chromium binary of a browser worker
 	// (CHROME_PATH); empty means the usual install locations.
 	ChromePath string
+
+	// API accounts (D-65): one admin and one viewer, HTTP Basic. They have
+	// no defaults; the API checks them (internal/api.NewAccounts) and,
+	// while they are missing or invalid, refuses every route except GET
+	// /health. They must never be logged (API_ADMIN_USER,
+	// API_ADMIN_PASSWORD, API_VIEWER_USER, API_VIEWER_PASSWORD).
+	APIAdminUser, APIAdminPassword   string
+	APIViewerUser, APIViewerPassword string
 }
 
 // Defaults for optional settings.
@@ -107,6 +115,11 @@ func Load(getenv func(string) string) (Config, error) {
 		DispatchBatch:      DefaultDispatchBatch,
 		RenderTimeout:      DefaultRenderTimeout,
 		ChromePath:         strings.TrimSpace(getenv("CHROME_PATH")),
+
+		APIAdminUser:      getenv("API_ADMIN_USER"),
+		APIAdminPassword:  getenv("API_ADMIN_PASSWORD"),
+		APIViewerUser:     getenv("API_VIEWER_USER"),
+		APIViewerPassword: getenv("API_VIEWER_PASSWORD"),
 	}
 
 	level := valueOr(getenv("LOG_LEVEL"), DefaultLogLevel)

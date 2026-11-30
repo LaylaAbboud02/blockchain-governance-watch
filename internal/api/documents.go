@@ -28,6 +28,12 @@ type documentSummary struct {
 	CrawledAt    time.Time       `json:"crawled_at"`
 	FetchID      int64           `json:"fetch_id"`
 	Fields       json.RawMessage `json:"fields"`
+	// Removed is true while the page is marked removed (T4-10, D-73): its
+	// URL answered 404 or 410 on a later crawl. Every version stays
+	// readable. RemovedAt and RemovedFetchID are that fetch's time and ID.
+	Removed        bool       `json:"removed"`
+	RemovedAt      *time.Time `json:"removed_at"`
+	RemovedFetchID *int64     `json:"removed_fetch_id"`
 }
 
 // documentResponse is one full version of a document (T4-6): ID, URL,
@@ -62,7 +68,8 @@ func toSummary(d store.DocumentVersion) documentSummary {
 	}
 	return documentSummary{ID: d.PageID, URL: d.URL, Site: d.Site, Title: d.Title, Version: d.Version,
 		VersionCount: d.LatestVersion, IsLatest: d.Version == d.LatestVersion, ContentHash: d.ContentHash,
-		CrawledAt: d.CrawledAt, FetchID: d.FetchID, Fields: fields}
+		CrawledAt: d.CrawledAt, FetchID: d.FetchID, Fields: fields,
+		Removed: d.RemovedAt != nil, RemovedAt: d.RemovedAt, RemovedFetchID: d.RemovedFetchID}
 }
 
 func toDocument(d store.DocumentVersion) documentResponse {

@@ -1,7 +1,7 @@
 // Command crawlctl submits crawl runs and shows their progress, until the
 // authenticated API's POST /crawls exists (D-28).
 //
-//	crawlctl submit [-mode full|incremental] [-max-pages N] [-max-depth N] URL [URL...]
+//	crawlctl submit [-mode full|incremental] [-recheck-known] [-max-pages N] [-max-depth N] URL [URL...]
 //	                               start one crawl run with these seed URLs (one site)
 //	crawlctl status CRAWL_ID       show a crawl run's status, limits and URL counts
 //	crawlctl stop-site -reason TEXT SITE
@@ -54,7 +54,7 @@ import (
 )
 
 const usage = `usage:
-  crawlctl submit [-mode full|incremental] [-max-pages N] [-max-depth N] URL [URL...]
+  crawlctl submit [-mode full|incremental] [-recheck-known] [-max-pages N] [-max-depth N] URL [URL...]
                                  start one crawl run with these seed URLs (one site);
                                  mode defaults to full; limits default to the site's
                                  (bips.dev: 250 pages, depth 1)
@@ -143,6 +143,7 @@ func run(args []string, out io.Writer) error {
 		fs := flag.NewFlagSet("submit", flag.ContinueOnError)
 		fs.SetOutput(io.Discard)
 		fs.StringVar(&opts.Mode, "mode", store.ModeFull, "full, or incremental (conditional requests)")
+		fs.BoolVar(&opts.RecheckKnown, "recheck-known", false, "incremental only: also request every page the site already has a document for (D-73)")
 		fs.IntVar(&opts.MaxPages, "max-pages", submit.SiteDefault, "most crawl URLs in the run, seeds included")
 		fs.IntVar(&opts.MaxDepth, "max-depth", submit.SiteDefault, "deepest link level to follow; seeds are 0")
 		if err := fs.Parse(args[1:]); err != nil {
@@ -209,7 +210,7 @@ func run(args []string, out io.Writer) error {
 		}
 		var b strings.Builder
 		fmt.Fprintf(&b, "crawl %d  site %s  status %s  created %s\n", sum.ID, sum.Site, sum.Status, sum.CreatedAt.UTC().Format("2006-01-02T15:04:05Z"))
-		fmt.Fprintf(&b, "  mode %s  max pages %d  max depth %d\n", sum.Options.Mode, sum.Options.MaxPages, sum.Options.MaxDepth)
+		fmt.Fprintf(&b, "  mode %s  max pages %d  max depth %d  recheck known %v\n", sum.Options.Mode, sum.Options.MaxPages, sum.Options.MaxDepth, sum.Options.RecheckKnown)
 		states := make([]string, 0, len(sum.States))
 		for s := range sum.States {
 			states = append(states, s)

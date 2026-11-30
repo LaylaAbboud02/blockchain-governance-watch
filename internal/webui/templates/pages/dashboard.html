@@ -29,6 +29,7 @@
       <legend>Mode</legend>
       <label class="choice"><input type="radio" name="mode" value="full" checked> Full: fetch every page again</label>
       <label class="choice"><input type="radio" name="mode" value="incremental"> Incremental: conditional requests, new versions only for changed pages</label>
+      <label class="choice"><input type="checkbox" name="recheck_known" value="true" id="recheck_known"> Incremental only: also re-check every page this site already has a document for (finds pages removed from listings; within max pages)</label>
     </fieldset>
     {{with index .Data.CrawlSites 0}}
     <div class="field">

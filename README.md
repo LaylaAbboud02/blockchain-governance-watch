@@ -2,7 +2,7 @@
 
 A distributed, fault-tolerant web crawler for blockchain governance proposals, improvement proposals and technical discussions, with an authenticated REST API and a server-rendered web UI. Built in Go.
 
-> **Status: Milestone 7 (web UI).** Crawl runs flow from the API (`POST /crawls`, local fixture sites only) or `crawlctl` through the dispatcher, the Asynq queues and scalable workers (HTTP fetcher, site adapters, cleaning, validation, versioning) into PostgreSQL, with link discovery and crawl limits, robots.txt enforcement, a per-domain rate limit shared by all workers, conditional (incremental) re-crawls, and a site-wide stop on 403s, bot challenges or repeated throttling. The authenticated REST API (admin and viewer roles, HTTP Basic) serves crawl progress, raw pages, documents and their versions, PostgreSQL full-text search with highlighted snippets, and the dead-letter queue with admin retry; `GET /health` is public. Site A (bips.dev) is enabled, and one explicitly authorized live crawl was run on 2026-11-27 (217 cleaned BIP documents); every further live crawl needs its own authorization ([docs/compliance.md](docs/compliance.md)). Sites B and C have adapters on local fixtures with fetching disabled. The web UI (login with admin and viewer roles, a live dashboard, admin crawl and dead-letter actions, search, and a document viewer with version history) runs on top of the API. See [docs/requirements.md](docs/requirements.md) for progress and [docs/architecture.md](docs/architecture.md) for the design.
+> **Status: Milestone 8 (scaling benchmark, removed pages, demonstrations).** Crawl runs flow from the API (`POST /crawls`, local fixture sites only) or `crawlctl` through the dispatcher, the Asynq queues and scalable workers (HTTP fetcher, site adapters, cleaning, validation, versioning) into PostgreSQL, with link discovery and crawl limits, robots.txt enforcement, a per-domain rate limit shared by all workers, conditional (incremental) re-crawls, and a site-wide stop on 403s, bot challenges or repeated throttling. The authenticated REST API (admin and viewer roles, HTTP Basic) serves crawl progress, raw pages, documents and their versions, PostgreSQL full-text search with highlighted snippets, and the dead-letter queue with admin retry; `GET /health` is public. Site A (bips.dev) is enabled, and one explicitly authorized live crawl was run on 2026-11-27 (217 cleaned BIP documents); every further live crawl needs its own authorization ([docs/compliance.md](docs/compliance.md)). Sites B and C have adapters on local fixtures with fetching disabled. The web UI (login with admin and viewer roles, a live dashboard, admin crawl and dead-letter actions, search, and a document viewer with version history) runs on top of the API. Milestone 8 adds removed-page tracking, the 1/2/4-worker scaling benchmark on 600 local pages ([docs/benchmark.md](docs/benchmark.md)) and reproducible local demonstrations of fault tolerance and versioning. See [docs/requirements.md](docs/requirements.md) for progress and [docs/architecture.md](docs/architecture.md) for the design.
 
 ## Services
 
@@ -14,6 +14,7 @@ A distributed, fault-tolerant web crawler for blockchain governance proposals, i
 | `dispatcher` | Moves pending crawl URLs from PostgreSQL into the queue and recovers missing or archived tasks. | — |
 | `crawlctl` | Command-line tool to submit crawls, show their status, and stop or resume a site (`tools` profile, run on demand). | — |
 | `fixture-server` | Local demo only: serves a synthetic home page and the saved BIP fixtures as `http://fixture-server:8080`, with `ETag`/`Last-Modified` and 304 responses (`demo` profile). | internal only |
+| `bench-server` | Local benchmark and demos only: the same image in bench mode, serving 600 synthetic Site A-style pages with fixed 150-350 ms delays as `http://bench-server:8080` (`bench` profile). | internal only |
 | `migrate` | Applies database migrations once, then exits. Other services wait for it. | — |
 | `postgres` | PostgreSQL 17, data kept in the `pgdata` volume. | internal only |
 | `redis` | Redis 7 with append-only persistence in the `redisdata` volume. | internal only |
@@ -36,6 +37,12 @@ Then open http://localhost:8081 and log in with an account from your `.env` (see
 
 ```bash
 curl http://localhost:8080/health
+```
+
+On a Docker VM with little memory (about 2 GB), `--build` compiles all images in parallel and the Go compiler can be killed. Build one image at a time first, then start without `--build`:
+
+```bash
+for s in migrate api web dispatcher worker; do docker compose build "$s"; done
 ```
 
 No `.env` file is needed. `docker-compose.yml` contains **local-development-only** defaults. To override them (for example, to change ports or the database password), copy the example file and edit it:
@@ -153,7 +160,49 @@ Other things to try:
 ### Not implemented yet
 
 - **One authorized live crawl of bips.dev has been run** (2026-11-27, crawl 32: 217 cleaned BIP documents; results in [docs/compliance.md](docs/compliance.md)). Every further live crawl needs its own explicit authorization and the preflight checklist there.
-- The 500+ page scaling benchmark, removed-page tracking and the sample data export.
+- The sample data export (DEL-3).
+
+## Removed pages
+
+A document page whose own URL answers **404 or 410** on a later crawl is **marked removed, never deleted** (`removed`, `removed_at` and `removed_fetch_id` on every document in the API; a banner on the web UI's document page). Every version and raw fetch stays readable. Timeouts, 401/403/429, 5xx, robots.txt refusals, site stops and pages a crawl did not reach never mark a page removed. A 404 reached through a redirect does not count. If the page comes back, the mark is cleared (a new version only if the content changed); a removed page is always requested without validators. Crawls stay **targeted** by default: to also re-request every page a site already has a document for, so that a page dropped from its listing is still checked, start an incremental crawl with the explicit re-check option (D-73):
+
+```bash
+docker compose run --rm crawlctl submit -mode incremental -recheck-known http://fixture-server:8080/
+```
+
+The API takes `"recheck_known": true` (incremental crawls only) and the admin crawl form has a checkbox for it.
+
+## Scaling benchmark and demonstrations (local only)
+
+All three run in a separate, disposable Compose project, `bgw-m8` (own containers, network and volumes, API and web UI on 127.0.0.1:18080/18081), with settings from committed env files, never your `.env`. They **delete that project's volumes** (`docker compose -p bgw-m8 down -v`) before they start, after checking by name and Compose labels that every volume and container they would remove belongs to `bgw-m8` (and only `bgw-m8` is accepted); they stop with an error, before removing anything, on any Docker error or unclear ownership, and if the development project's containers or volumes change. `scripts/lib/safety_test.sh` tests these checks. Only local containers are contacted. Evidence is written to a directory you choose, outside the repository. On a Docker VM with about 2 GB, images are built one at a time.
+
+**Scaling benchmark** (BEN-1 to BEN-3, D-72): the same 600 synthetic pages, full crawl, with 1, 2 and 4 worker containers, each run on a fresh dataset, 3 repeats each. It writes one JSON file per run, queue and `docker stats` samples, the service logs, `runs.csv`, `summary.csv` and `chart.svg`:
+
+```bash
+scripts/bench/run.sh ../bgw-m8-evidence/benchmark 3 1 2 4
+```
+
+**Fault tolerance** (FAIL-1 to FAIL-4, DLQ-1, DLQ-2): a timeout followed by success, a URL that always times out reaching the dead-letter queue, a 429 with `Retry-After` honored, a 404 going to the dead-letter queue and an admin retry through the API removing it, and `docker kill` of the worker container that is running a task, with another worker recovering it (about 1-2 minutes, Asynq's lease). Each scenario prints PASS/FAIL lines:
+
+```bash
+EVIDENCE_DIR=../bgw-m8-evidence/faults scripts/demo/faults.sh
+```
+
+Run single scenarios by name: `timeout`, `exhaust`, `throttle`, `dlq`, `kill`.
+
+**Versioning and removed pages** (DED-4, T4-9, T4-10): a 20-page copy of the benchmark site. A full crawl creates version 1, an unchanged incremental crawl creates nothing (304s), a controlled edit (`BENCH_EDITED=7`) creates version 2 of page 7 with version 1 still readable in the API and UI; page 8 is then removed (`BENCH_REMOVED=8`): a targeted incremental crawl leaves it alone, an incremental crawl with `-recheck-known` marks it removed, and it is restored when it comes back. It also saves web UI screenshots (local Chrome):
+
+```bash
+EVIDENCE_DIR=../bgw-m8-evidence/versioning scripts/demo/versioning.sh
+```
+
+**Development database:** back up the development database (read-only `pg_dump`) and rehearse every pending migration on a throwaway copy, checking that documents, versions, raw fetches, links and crawl history are unchanged:
+
+```bash
+BACKUP_DIR=../bgw-m8-evidence/devdb scripts/devdb/rehearse-migration.sh
+```
+
+To then migrate the development database itself: stop the writers (`docker compose stop worker dispatcher api web`), keep the backup from the rehearsal, run `docker compose run --rm migrate`, and start the services again. To go back, restore the backup into an empty database with `pg_restore`.
 
 ## REST API
 
@@ -279,6 +328,7 @@ GitHub Actions ([.github/workflows/ci.yml](.github/workflows/ci.yml)) runs on ev
 
 ```
 cmd/            entry points: api, web, worker, dispatcher, migrate, crawlctl, fixtureserver
+scripts/        bench/ scaling benchmark, demo/ fault-tolerance and versioning demos, devdb/ backup and migration rehearsal
 internal/
   config/       environment-variable configuration
   server/       logger and graceful HTTP server shared by the services
@@ -301,11 +351,12 @@ internal/
   sitestop/     site-wide stop: stop rules, the PostgreSQL stop record, manual resume
   dlq/          read-only dead-letter queue listing (Asynq archive joined with PostgreSQL)
   failsim/      on-demand failures (delays, timeouts, error statuses, Retry-After) for the local test servers
+  benchsite/    the local benchmark site: 600 deterministic synthetic pages with fixed delays and controlled edits
   e2e/          end-to-end pipeline integration tests, including the failure scenarios
   testenv/      safety checks and setup for integration tests
   sites/        code-defined site registry and live-fetch gate
     bips/       Site A adapter (bips.dev), its saved HTML fixtures and the synthetic home page
     bitcointalk/ Site C adapter (bitcointalk.org board 6; disabled), sanitized snapshots, synthetic fixtures and a synthetic paginated forum
-    production/ the sites the services know (bips.dev, bitcointalk.org with fetching disabled, local demo fixture site)
+    production/ the sites the services know (bips.dev, bitcointalk.org with fetching disabled, the local demo fixture and benchmark sites)
 docs/           architecture, requirements and compliance
 ```

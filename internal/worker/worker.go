@@ -149,7 +149,9 @@ func (h *Handler) ProcessTask(ctx context.Context, t *asynq.Task) error {
 		if err != nil {
 			return fmt.Errorf("loading the stored representation of %s: %w", cu.URL, err)
 		}
-		if ok && (listing || r.HasVersion) && (r.ETag != "" || r.LastModified != "") {
+		// A removed page (D-73) is requested unconditionally: only its
+		// current response may restore it.
+		if ok && !r.Removed && (listing || r.HasVersion) && (r.ETag != "" || r.LastModified != "") {
 			rep = &r
 		}
 	}
@@ -264,7 +266,7 @@ func (h *Handler) completeNotModified(ctx context.Context, log *slog.Logger, sit
 	}
 	log.Info("crawl URL done", "result", c.Result, "page_id", c.PageID, "version", c.Version,
 		"links", c.LinksStored, "children_added", c.ChildrenAdded,
-		"children_too_deep", c.ChildrenTooDeep, "children_over_limit", c.ChildrenOverLimit)
+		"children_too_deep", c.ChildrenTooDeep, "children_over_limit", c.ChildrenOverLimit, "restored", c.Restored)
 	return nil
 }
 
@@ -334,7 +336,7 @@ func (h *Handler) completeOK(ctx context.Context, log *slog.Logger, o store.Outc
 	}
 	log.Info("crawl URL done", "result", c.Result, "page_id", c.PageID, "version", c.Version,
 		"links", c.LinksStored, "children_added", c.ChildrenAdded,
-		"children_too_deep", c.ChildrenTooDeep, "children_over_limit", c.ChildrenOverLimit)
+		"children_too_deep", c.ChildrenTooDeep, "children_over_limit", c.ChildrenOverLimit, "restored", c.Restored)
 	return nil
 }
 
@@ -342,7 +344,8 @@ func (h *Handler) completeOK(ctx context.Context, log *slog.Logger, o store.Outc
 // failed. permanent selects SkipRetry; otherwise this is the final attempt
 // and a plain error lets Asynq archive the exhausted task.
 func (h *Handler) completeFailed(ctx context.Context, log *slog.Logger, id int64, res *fetch.Result, reason string, permanent bool) error {
-	c, err := h.store.CompleteCrawlURL(ctx, store.Outcome{CrawlURLID: id, Fetch: toFetch(res), FailureReason: reason})
+	c, err := h.store.CompleteCrawlURL(ctx, store.Outcome{CrawlURLID: id, Fetch: toFetch(res), FailureReason: reason,
+		Redirected: res.FinalURL != res.RequestedURL})
 	if err != nil {
 		return fmt.Errorf("storing failed crawl URL %d: %w", id, err)
 	}
@@ -350,7 +353,7 @@ func (h *Handler) completeFailed(ctx context.Context, log *slog.Logger, id int64
 		log.Info("crawl URL finished by another run; nothing written")
 		return nil
 	}
-	log.Warn("crawl URL failed", "reason", reason, "permanent", permanent)
+	log.Warn("crawl URL failed", "reason", reason, "permanent", permanent, "page_removed", c.Removed)
 	if permanent {
 		return fmt.Errorf("%s: %w", reason, asynq.SkipRetry)
 	}

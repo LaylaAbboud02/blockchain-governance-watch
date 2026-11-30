@@ -34,7 +34,8 @@ type fakeStore struct {
 	mu        sync.Mutex
 	pingErr   error
 	created   [][]string // CreateCrawlWithURLs calls
-	stopped   bool       // ActiveSiteStop answers stopped
+	options   []store.CrawlOptions
+	stopped   bool // ActiveSiteStop answers stopped
 	fetch     store.StoredFetch
 	searchArg store.SearchQuery
 	hits      []store.SearchHit
@@ -46,10 +47,11 @@ func (f *fakeStore) GetBacklog(context.Context) (store.Backlog, error) {
 	return store.Backlog{Pending: 2, Queued: 1}, f.pingErr
 }
 
-func (f *fakeStore) CreateCrawlWithURLs(_ context.Context, _ string, urls []string, _ store.CrawlOptions) (int64, []int64, error) {
+func (f *fakeStore) CreateCrawlWithURLs(_ context.Context, _ string, urls []string, opts store.CrawlOptions) (int64, []int64, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.created = append(f.created, urls)
+	f.options = append(f.options, opts)
 	ids := make([]int64, len(urls))
 	for i := range ids {
 		ids[i] = int64(i + 1)

@@ -8,6 +8,11 @@
     <div class="banner banner-info" role="status">You are viewing <b>version {{.Version}}</b>, an older stored version.
       <a href="/documents/{{.ID}}">View the latest version ({{$.Data.Latest}})</a>.</div>
     {{end}}
+    {{if .Removed}}
+    <div class="banner banner-error" role="status" id="removed-banner"><b>Removed from the source site.</b>
+      Its URL answered HTTP 404 or 410 on {{fmtTimeP .RemovedAt}}{{with .RemovedFetchID}} (<a href="/pages/{{$.Data.Doc.ID}}/raw?fetch_id={{.}}">fetch {{.}}</a>){{end}}.
+      The document is kept: every stored version below stays readable, and it is restored if a later crawl finds the page again.</div>
+    {{end}}
     {{if $.Data.Local}}
     <div class="banner banner-fixture">Local fixture: this copy was served by the local test server, not fetched from the live website.</div>
     {{end}}

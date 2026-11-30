@@ -109,4 +109,6 @@ jobs:
           | jq -e '[.services.worker, .services.dispatcher, .services.crawlctl]
           | all(.environment.CRAWLER_CONTACT == "ci-check@example.invalid")'
       - name: Build all service images
-        run: docker compose build
+        # The profiles include crawlctl (tools), fixture-server (demo) and
+        # bench-server (bench), which a plain build skips.
+        run: docker compose --profile tools --profile demo --profile bench build

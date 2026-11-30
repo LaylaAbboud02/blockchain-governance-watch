@@ -15,7 +15,7 @@
   <dl class="meta">
     <div><dt>Status</dt><dd>{{template "status" .Status}}</dd></div>
     <div><dt>Site</dt><dd>{{.Site}}</dd></div>
-    <div><dt>Mode</dt><dd>{{.Mode}}</dd></div>
+    <div><dt>Mode</dt><dd>{{.Mode}}{{if .RecheckKnown}} · re-checks known pages{{end}}</dd></div>
     <div><dt>Limits</dt><dd>{{.MaxPages}} pages · depth {{.MaxDepth}}</dd></div>
     <div><dt>Started</dt><dd>{{fmtTime .CreatedAt}}</dd></div>
     <div><dt>Last activity</dt><dd>{{fmtTimeP .LastActivityAt}}</dd></div>

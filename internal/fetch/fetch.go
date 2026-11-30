@@ -376,7 +376,7 @@ func (f *Fetcher) FetchForBrowser(ctx context.Context, site sites.Site, rawURL s
 func (f *Fetcher) UserAgent() string { return f.userAgent }
 
 func (f *Fetcher) fetch(ctx context.Context, site sites.Site, rawURL string, o FetchOptions, method sites.FetchMethod) (*Result, error) {
-	requested, err := f.checkSite(site, rawURL, method)
+	requested, err := f.checkSite(site, rawURL, site.CheckPage, method)
 	if err != nil {
 		return nil, err
 	}
@@ -487,7 +487,7 @@ type RobotsResult struct {
 // redirects must stay on the site (D-46). It is a plain HTTP request for
 // every site, browser sites included.
 func (f *Fetcher) FetchRobots(ctx context.Context, site sites.Site) (*RobotsResult, error) {
-	requested, err := f.checkSite(site, site.Scheme+"://"+site.Host+"/robots.txt", sites.FetchHTTP, sites.FetchBrowser)
+	requested, err := f.checkSite(site, site.RobotsURL(), site.CheckRobots, sites.FetchHTTP, sites.FetchBrowser)
 	if err != nil {
 		return nil, err
 	}
@@ -520,14 +520,15 @@ func (f *Fetcher) FetchRobots(ctx context.Context, site sites.Site) (*RobotsResu
 	return r, nil
 }
 
-// checkSite checks the fetch method (one of methods), the site's origin and
-// live-fetch gate, and the crawler contact, before any network access.
-func (f *Fetcher) checkSite(site sites.Site, rawURL string, methods ...sites.FetchMethod) (string, error) {
+// checkSite checks the fetch method (one of methods), the URL with check
+// (origin, live-fetch gate and, for pages, the site's page scope, D-76), and
+// the crawler contact, before any network access.
+func (f *Fetcher) checkSite(site sites.Site, rawURL string, check func(string) (string, error), methods ...sites.FetchMethod) (string, error) {
 	if !slices.Contains(methods, site.Method) {
 		return "", &Error{Kind: KindRefused, URL: rawURL,
 			Err: fmt.Errorf("site %q uses fetch method %q, not %q", site.Name, site.Method, methods[0])}
 	}
-	norm, err := site.CheckFetch(rawURL)
+	norm, err := check(rawURL)
 	if err != nil {
 		return "", &Error{Kind: KindRefused, URL: rawURL, Err: err}
 	}
@@ -624,9 +625,16 @@ func (f *Fetcher) send(ctx context.Context, site sites.Site, target string, gate
 			if len(via) > f.maxRedirects {
 				return fmt.Errorf("%w (more than %d)", ErrTooManyRedirects, f.maxRedirects)
 			}
-			norm, err := site.CheckFetch(next.URL.String())
+			// A page's redirect must stay in the page scope; robots.txt's
+			// (gated is false only for robots.txt) may only reach robots.txt
+			// on a scoped site (D-76). Checked before the target is requested.
+			check := site.CheckPage
+			if !gated {
+				check = site.CheckRobots
+			}
+			norm, err := check(next.URL.String())
 			if err != nil {
-				return fmt.Errorf("%w: %v", ErrRedirectNotAllowed, err)
+				return fmt.Errorf("%w: %w", ErrRedirectNotAllowed, err)
 			}
 			t, err := f.policies(next.Context(), site, norm, gated)
 			if err != nil {

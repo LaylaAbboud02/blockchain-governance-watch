@@ -130,6 +130,17 @@ func TestBipsDevRobotsTxt(t *testing.T) {
 	check(t, body, map[string]bool{"/": true, "/9/": true, "/authors": true})
 }
 
+func TestBitcointalkRobotsTxt(t *testing.T) {
+	// bitcointalk.org's robots.txt as retrieved manually by the user on
+	// 2026-11-30 (docs/compliance.md): a Sitemap line and no group, so no
+	// rule applies and every path is allowed (RFC 9309). The crawler fetches
+	// and enforces the live file before every request anyway.
+	body := "Sitemap: https://bitcointalk.org/sitemap.php\n"
+	check(t, body, map[string]bool{
+		"/index.php?board=6.0": true, "/index.php?board=6.40": true, "/index.php?topic=5000.0": true,
+	})
+}
+
 func TestOnlyTheFirst500KiBIsParsed(t *testing.T) {
 	filler := "# " + strings.Repeat("x", 1000) + "\n"
 	body := "User-agent: *\nDisallow: /early/\n" + strings.Repeat(filler, MaxSize/len(filler)+1) + "Disallow: /late/\n"

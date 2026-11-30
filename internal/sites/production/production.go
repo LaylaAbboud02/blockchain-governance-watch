@@ -99,18 +99,24 @@ func SiteA() sites.Site {
 	return s
 }
 
-// SiteC returns bitcointalk.org board 6 (D-61) with fetching DISABLED. It
-// is registered so the services and crawlctl know the site (status,
-// stop-site), but the fetcher refuses it before any network access and
-// crawlctl submit refuses it. Enabling it is its own reviewed change, after
-// the compliance checklist and explicit approval (docs/compliance.md); it
-// does not authorize a crawl.
+// SiteC returns bitcointalk.org board 6 (D-61) with fetching enabled
+// (D-75, enablement authorized by the user on 2026-11-30 after the senior
+// compliance review; docs/compliance.md). Only this production registry
+// enables it: bitcointalk.Site() stays disabled, so tests built on it can
+// never reach bitcointalk.org. Scope, limits and politeness are unchanged:
+// board 6 listing pages and the first page of each topic, 600 pages, depth
+// 1, one request every 2 s shared by all workers, robots.txt before every
+// request, CRAWLER_CONTACT required, and the site-wide stop. Enabling is not
+// a crawl authorization: every live crawl, the pilot included, needs its
+// own explicit authorization.
 func SiteC() sites.Site {
-	return bitcointalk.Site()
+	s := bitcointalk.Site()
+	s.FetchEnabled = true
+	return s
 }
 
 // Registry returns the production site registry: bips.dev (SiteA),
-// bitcointalk.org board 6 (SiteC, disabled), the local demo fixture site
+// bitcointalk.org board 6 (SiteC), the local demo fixture site
 // and the local benchmark site. Site B is added with its adapter.
 func Registry() (*sites.Registry, error) {
 	return sites.NewRegistry(SiteA(), SiteC(), DemoFixtureSite(), BenchSite())

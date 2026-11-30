@@ -55,15 +55,15 @@ const (
 	DefaultMaxDepth = 1
 )
 
-// RateInterval is a PROVISIONAL, conservative rate (one request every two
-// seconds, shared by all workers). It must be set from the forum's current
-// guidance before any live crawl (docs/compliance.md).
+// RateInterval is one request every two seconds, shared by all workers:
+// half the administrator's guidance of at most one request per second on
+// average (senior compliance review 2026-11-30, docs/compliance.md).
 const RateInterval = 2 * time.Second
 
-// Site returns the bitcointalk.org definition with fetching disabled. The
-// production registry registers it unchanged (production.SiteC); enabling it
-// needs the compliance review, an explicitly approved change, and a separate
-// live-crawl authorization (D-32, D-49, D-61).
+// Site returns the bitcointalk.org definition with fetching disabled, so
+// tests built on it can never reach the forum. Only the production registry
+// enables it (production.SiteC, D-75); every live crawl still needs its own
+// authorization (D-32, D-49, D-61).
 func Site() sites.Site {
 	return sites.Site{
 		Name:         Name,
@@ -74,9 +74,24 @@ func Site() sites.Site {
 		Extract:      Extract,
 		IsListing:    IsListing,
 		Links:        Links,
+		InScope:      InScope,
 		Limits:       sites.Limits{MaxPages: DefaultMaxPages, MaxDepth: DefaultMaxDepth},
 		RateInterval: RateInterval,
 	}
+}
+
+// InScope is the site's page scope (D-76): exactly the canonical URLs of
+// board 6 listing pages and topic first pages, as Classify defines them, on
+// the URL's own origin (bitcointalk.org, or a local test server). Seeds,
+// discovered pages and redirect targets outside it are refused before any
+// request.
+func InScope(pageURL string) bool {
+	u, err := url.Parse(pageURL)
+	if err != nil {
+		return false
+	}
+	kind, canonical := Classify(u.Scheme+"://"+u.Host, u)
+	return kind != Other && canonical == pageURL
 }
 
 // Kind classifies a URL of the forum.

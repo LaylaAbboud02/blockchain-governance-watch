@@ -289,20 +289,37 @@ Role: paginated site with 500+ content pages found by following pagination (SITE
 
 **Open questions (Site C):** (1) What rate and identification does the current guidance ask for? (2) Which boards are in scope, and do they hold 500+ topics? (3) Is a challenge page in front of the forum today? (4) Are list pages and topic pages distinct URLs with stable pagination parameters?
 
+### Site C senior compliance review (2026-11-30) — enablement authorized, no crawl authorized
+
+Evidence gathered **manually by the user in a normal browser** and reviewed by the senior reviewer on 2026-11-30. The crawler and the project tools sent **no request** to bitcointalk.org.
+
+| Topic | Evidence (2026-11-30) | Limitations |
+|---|---|---|
+| robots.txt | Retrieved manually by the user. Its entire content: `Sitemap: https://bitcointalk.org/sitemap.php`. No `User-agent` group and no `Disallow`, so under RFC 9309 no rule applies and every path is allowed (our parser agrees: `robots.TestBitcointalkRobotsTxt`). The crawler does not read sitemaps. | Retrieved by hand, once. The crawler fetches the live file and enforces it before every request; a later `Disallow` fails the URL, a 401/403 stops the site (D-45, D-53). |
+| Administrator guidance on bots | Bots are permitted, subject to the forum's posting rules, with an average of **at most one HTTP request per second**: https://bitcointalk.org/index.php?topic=2100657.0. More recent forum discussions still refer to that limit. | Guidance in a forum post, not a formal terms document. Our crawler only reads; it never posts, logs in or registers. |
+| Forum rules | Consolidated rules, last edited 7 May 2026, reviewed: no conflicting restriction on polite, read-only crawling found: https://bitcointalk.org/index.php?topic=703657.0 | The rules address members' conduct; they neither grant nor forbid crawling explicitly. |
+| Terms of service | **No separate current terms of service governing guest crawling were located.** | Absence of terms is not permission; the decision rests on the administrator guidance, robots.txt and the forum rules above. Re-check if terms appear. |
+| Privacy policy | https://bitcointalk.org/privacy.php | The crawler stores poster **display names** and post dates as they appear publicly (D-61), no profiles, signatures, avatars, e-mail addresses or private data; no profile pages are fetched. |
+| Guest accessibility | Supported by indexed public pages and by the user's real saved snapshots of board 6 and a topic (29 November 2026, guest, no login). | **Current live accessibility for the crawler's User-Agent and rate is unverified** until the pilot: a login wall or bot challenge stops the site (D-51) and is never bypassed. |
+| Rate | **One request every 2 s** shared by all workers (half the guidance), robots.txt included (D-61). | Enforced at send time by the shared limiter (D-47, D-62); residual: connection set-up after the claim (R-10). |
+| Contact | `CRAWLER_CONTACT` is set in the user's `.env` and reaches the worker, dispatcher and crawlctl (verified 2026-11-30 without printing it: non-empty, e-mail-shaped, not a placeholder). | The address must be monitored during any crawl. |
+
+**Senior recommendation (2026-11-30):** retain Site C with the conservative shared rate of one request every two seconds. **Authorized: the enablement code change only** (D-75, `production.SiteC()` with `FetchEnabled: true`). **Not authorized:** any live crawl, the pilot included; each needs its own explicit authorization with date and scope.
+
 ### Site C adapter status (M5 Checkpoint B, 2026-11-29)
 
-Scope decided by the user: **board 6 (Development & Technical Discussion)** only, prioritized before Site B. The adapter (`internal/sites/bitcointalk`) is built and tested on **local fixtures only**: synthetic pages, a generated synthetic forum, and sanitized copies of three pages the user saved manually in a browser. **No live crawl has taken place**, and every result (including the 535 topics found through pagination) comes from local tests. `FetchEnabled` is false. Since the readiness checkpoint the site is registered in the production registry, **still disabled** (`production.SiteC`), so it can be neither submitted nor fetched (D-61, `production.TestSiteCRegisteredButDisabled`). No request was sent to bitcointalk.org by the crawler or any project tool. The provisional 2 s rate is **not** an authorization to crawl.
+Scope decided by the user: **board 6 (Development & Technical Discussion)** only, prioritized before Site B. The adapter (`internal/sites/bitcointalk`) is built and tested on **local fixtures only**: synthetic pages, a generated synthetic forum, and sanitized copies of three pages the user saved manually in a browser. **No live crawl has taken place**, and every result (including the 535 topics found through pagination) comes from local tests. Registered disabled in the readiness checkpoint (PR #18, merged 2026-11-29); **enabled in the production registry on 2026-11-30** (D-75, `production.TestSiteCReadiness`) after the review above. `bitcointalk.Site()` stays disabled, so tests built on it can never reach the forum. No request was sent to bitcointalk.org by the crawler or any project tool. The provisional 2 s rate is **not** an authorization to crawl.
 
-**Remaining compliance blockers before any live Site C crawl:**
+**Compliance blockers before any live Site C crawl — status 2026-11-30:**
 
-1. Current **terms of service** and the administrator's crawling guidance read and recorded here.
-2. The live **robots.txt** reviewed (the synthetic forum's robots.txt is invented); the crawler enforces the real one at crawl time.
-3. A **rate** chosen at or below the guidance (provisional: 1 request per 2 s, shared by all workers) and a crawler contact set.
-4. **Accessibility** checked by hand: no login wall or bot challenge in front of board 6 (a challenge stops the site, D-51; it is never bypassed).
+1. ~~Current terms and the administrator's crawling guidance read and recorded~~ **Done** (review above). No separate terms of service for guest crawling were located: recorded as a limitation.
+2. ~~The live robots.txt reviewed~~ **Done** (manually, 2026-11-30: a Sitemap line only); the crawler enforces the live file at crawl time.
+3. ~~A rate at or below the guidance and a crawler contact~~ **Done**: 1 request / 2 s shared; `CRAWLER_CONTACT` set.
+4. **Accessibility:** supported by indexed pages and the 29 November snapshots; **live accessibility for the crawler is verified only by Pilot A** (a challenge stops the site, D-51; it is never bypassed).
 5. ~~Selectors verified against manually saved browser snapshots~~ **Done 2026-11-29** on two listing pages and one topic page saved by the user as a guest (sanitized copies in `internal/sites/bitcointalk/testdata/`; architecture.md §5, M5-B). The snapshots were not fetched by the crawler, and say nothing about how the forum treats the crawler's User-Agent or request rate.
-6. A reviewed change that registers and enables the site, then a **separate explicit live-crawl authorization** with date and scope.
+6. ~~A reviewed change that registers and enables the site~~ registration merged in PR #18; **enabling in the D-75 PR** (pending senior review). Then a **separate explicit live-crawl authorization** with date and scope, for the pilot first.
 
-### Site C live-crawl readiness plan (prepared 2026-11-29; nothing run, nothing enabled)
+### Site C live-crawl readiness plan (prepared 2026-11-29, updated 2026-11-30; nothing run)
 
 A plan only. **No step below is authorized by this document**: each numbered gate needs the user's explicit approval at that moment, recorded here with its date.
 
@@ -314,24 +331,27 @@ A plan only. **No step below is authorized by this document**: each numbered gat
 | Selectors, page index, 40 topics per listing page, windows-1252 decoding | **Verified on saved pages** (browser, guest, 2026-11-29) | sanitized `testdata/snapshot-*.html` |
 | Saved pages are not mistaken for bot challenges by the stop rules | **Verified locally** (2026-11-29, `sitestop.Classify` on the three snapshots: success) | `bitcointalk.TestSnapshotsAreNotBotChallenges` |
 | robots.txt fetched and enforced before every request; Disallow fails the URL; 401/403 stops the site | **Implemented** (D-45, D-46, D-53) | robots and e2e politeness tests |
-| Shared rate limit, provisional 1 request / 2 s, robots.txt included | **Implemented**; value **provisional**. **Exact send spacing not yet proven:** `TestRateLimitIsSharedByAllWorkers` (R-10) failed intermittently, locally and in a CI push run on 2026-11-29 (first gap 127.9 ms against a 150 ms interval). Root cause established (a delay between the slot and the send); fix proposed (D-62, send-time claim), pending review, merge and CI confirmation before any live crawl | D-47, D-61, R-10 |
+| Shared rate limit, 1 request / 2 s (half the guidance), robots.txt included | **Implemented and verified.** R-10's root cause (a delay between the slot and the send) is fixed by the send-time claim (D-62, **merged in PR #19**, CI green since); on 2026-11-30 `TestRateLimitIsSharedByAllWorkers` and `TestRateLimitHoldsWhenARequestIsDelayedAfterItsSlot` passed **10/10 each under `-race` on the development Mac** (they failed there before PR #19), and in every M8 CI and local integration run. Residual: connection set-up happens after the claim (R-10) | D-47, D-61, D-62, R-10 |
 | Site-wide stop on 403, 401/407/511, 451, challenge/CAPTCHA, `Retry-After` > 6 h, 2 consecutive 429/5xx; manual resume only | **Implemented** (D-51 to D-53) | sitestop and e2e tests |
 | `CRAWLER_CONTACT` required for every real-site request and submission | **Implemented** (D-50, D-54) | `fetch.TestContactRequiredForRealSites` |
-| Current **terms of service** allow automated, rate-limited reading and storing for a course project | **Manual** | user reads and records them here |
-| Current **administrator guidance** on crawling and the rate it asks for (2 s is at most that) | **Manual** | user |
-| Live **robots.txt** allows `index.php?board=6.*` and `index.php?topic=*` for our User-Agent | **Manual** (in a browser) | user; the crawler re-checks it |
-| Board 6 reachable as a guest: no login wall, no challenge page | **Manual** (in a browser) | user |
-| A monitored contact address set in `.env` | **Manual** | user |
+| Current **terms of service** | **Reviewed 2026-11-30:** no separate terms for guest crawling located; forum rules (edited 7 May 2026) show no conflict | user + senior review (above) |
+| Current **administrator guidance** and its rate | **Reviewed 2026-11-30:** bots permitted under the posting rules, at most 1 request/s on average; we use 1 per 2 s | user + senior review |
+| Live **robots.txt** allows board and topic URLs for our User-Agent | **Reviewed 2026-11-30:** only a Sitemap line, everything allowed (`robots.TestBitcointalkRobotsTxt`) | user; the crawler re-checks it |
+| Board 6 reachable as a guest: no login wall, no challenge page | **Supported** (indexed pages, 29 Nov snapshots); live check = Pilot A | user; pilot |
+| A monitored contact address set in `.env` | **Set** (verified 2026-11-30, value not recorded) | user monitors it |
 | Behavior under the crawler's User-Agent and rate (the snapshots come from a browser) | **Unknown until the pilot** | pilot, step 5 |
 | Relative dates ("Today at …"), guest time zone, moved topics | **Unverified**; documented limitation | pilot results |
 
-#### 2. Register Site C with fetching disabled (code change, its own PR) — **implemented, approved by the user 2026-11-29; not yet merged**
+#### 2. Register Site C with fetching disabled — **merged in PR #18 (2026-11-29)**; enabling: **D-75 PR (2026-11-30), pending senior review**
 
 - Add `production.SiteC()` = `bitcointalk.Site()` unchanged (`FetchEnabled: false`) to `production.Registry()`. The worker then knows the site, but the fetcher refuses it before any network access and `crawlctl submit` refuses it (fetching disabled, D-41); `RequireContact` is unaffected (it only lists enabled real sites).
 - Guard tests (implemented): `TestOnlyApprovedSitesCanBeFetched` requires bitcointalk.org to be disabled and on exactly `https://bitcointalk.org`; `TestSiteCRegisteredButDisabled` checks the scope (seed `index.php?board=6.0`, 600 pages, depth 1, 2 s, not local, plain HTTP) and that `submit.Validate` and the fetcher (pages and robots.txt, with a contact and a permissive stop, behind a closed proxy) refuse it before any network access; `bitcointalk.TestSnapshotsAreNotBotChallenges` checks the real pages against the stop rules. Admin retry refuses it as a real site (D-58).
-- **Enabling** stays a separate, explicitly approved PR that changes only `production.SiteC()` (`FetchEnabled: true`) and its guard test, like Site A's Checkpoint E2 (D-49, D-54). Enabling is not a crawl authorization.
+- **Page scope enforced before any request (D-76, senior review of PR #24):** origin checks alone would let a manually submitted seed or a same-site redirect leave board 6. `bitcointalk.InScope` (built on the adapter's `Classify`) now accepts exactly the canonical board 6 listing pages and topic first pages; `Site.CheckPage` applies it to every seed (`submit.Validate`), every discovered page and every page request and redirect target in the fetcher, and robots.txt is fetched separately with `Site.CheckRobots`, which on a scoped site accepts only `/robots.txt` itself (its redirects cannot reach a page). Out-of-scope URLs fail with `ErrOutOfScope` before any network access. Tests on local servers only: `production.TestSiteCScopeAcceptsThePilotAndRefusesTheRest` (the pilot's seed shapes accepted; profiles, search, other boards, later topic pages, non-canonical forms, the sitemap and robots.txt as a page refused), `TestSiteCOutOfScopeRequestsNeverReachTheServer` (out-of-scope seeds and a page redirect to a profile never reach the server; in-scope pages, in-scope redirects and robots.txt still work), `TestSiteCRobotsRedirectCannotReachAPage`; the full board 6 discovery stays in scope (`e2e.TestSiteCPracticeRun`). Site A and the local fixture sites have no page scope (unchanged).
+- **Enabling** (authorized 2026-11-30, D-75): only `production.SiteC()` sets `FetchEnabled: true`; `TestSiteCRegisteredButDisabled` became `TestSiteCReadiness` (scope, limits, 2 s rate, and refusal without contact, without the site-wide stop and while stopped, pages and robots.txt, behind a closed proxy); `TestOnlyApprovedSitesCanBeFetched` allows exactly bips.dev and bitcointalk.org among real sites and keeps Site B unregistered. The API and the web UI still refuse every real site (D-68), and admin retry refuses real sites (D-58), so Site C crawls can only be started with `crawlctl` and an explicit authorization. Enabling is not a crawl authorization.
 
-#### 3. Pilot crawl (about 15 requests; needs gates 2, the manual checklist, enabling, and pilot authorization)
+#### 3. Pilot crawl (about 15 requests, two stages; needs the D-75 PR merged and an explicit pilot authorization)
+
+**Entry gates (all, on the day of the pilot):** D-75 merged and CI green; the user re-reads robots.txt and the guidance post; a fresh database backup taken (§6; the development database is at schema 7 since 2026-11-30); no active site stop (`crawlctl status`); exactly **one** worker and the dispatcher started for the pilot (`docker compose up -d --scale worker=1 worker dispatcher`; they are stopped now); the monitoring commands (§5) running in two terminals; the contact mailbox watched.
 
 Children are added in page order, and the real listing page lists its 51 pagination links **before** its topic table, so a seed crawl with `-max-pages 15` would fetch 14 listing pages and **no topic**. The pilot therefore uses seed URLs only (`-max-depth 0`), in two submissions:
 
@@ -340,7 +360,11 @@ Children are added in page order, and the real listing page lists its 51 paginat
   Check: listing page `done`, stored as a listing (no version), its stored links include about 51 same-depth pagination links and exactly 40 followed topic links (query below).
 - **Pilot B** (about 12 requests): the second listing page and 11 topic URLs taken from Pilot A's stored followed links (the newest topics, including at least one with several pages).
   `docker compose run --rm crawlctl submit -max-depth 0 'https://bitcointalk.org/index.php?board=6.40' '<topic URL 1>' … '<topic URL 11>'`
-- **Success:** every URL `done`; 11 valid documents with title, author, `posted`, `posts` ≥ 1, `topic_pages`, readable non-ASCII text; robots.txt fetched once; no stop; average spacing about 2 s or more; no request outside these URLs. **Worker log timestamps do not prove the spacing of individual requests:** they are written when a task logs (the logged `fetch_ms` includes the rate-limit wait) and `fetched_at` is when a response completed, not when the request was sent. An exact measurement of request send times is still required before any live crawl (R-10). Then review the stored HTML of one listing and one topic against the snapshots before asking for the full crawl.
+- **Stage gate:** Pilot B is submitted only after Pilot A succeeded and its stored listing HTML was compared with the 29 November snapshot (same structure, 40 topic links, no challenge markup). Stop after Pilot B and report before any full crawl.
+- **Success:** every URL `done`; 11 valid documents with title, author, `posted`, `posts` ≥ 1, `topic_pages`, readable non-ASCII text; robots.txt fetched once; no stop; no request outside these URLs. **Spacing evidence — what is and is not measured:**
+  - **Request release (send) spacing** is enforced, not logged: every request is released by the shared limiter's send-time claim at least 2 s after the previous one to the host (D-47, D-62), proven on local servers by `TestRateLimitIsSharedByAllWorkers` and `TestRateLimitHoldsWhenARequestIsDelayedAfterItsSlot` (R-10; residual: connection set-up after the claim). The pilot does **not** record per-request release timestamps (Redis keeps only the latest release, `bgw:rate-sent:bitcointalk.org`, which expires), so no exact send timing is claimed for the live pilot.
+  - **Release count:** the **increase** of the limiter's release counter over each stage (`docker compose exec redis redis-cli GET bgw:rate-seq:bitcointalk.org` before and after; it counts every released request, robots.txt included, and never resets) must equal the number of requests the stage sent: every request went through the limiter.
+  - **Response-completion spacing:** `fetches.fetched_at` is when a **response completed**, not when the request was sent. Gaps between completions are only a plausibility check: a slow response followed by a fast one can make a completion gap shorter than the send gap. Completion gaps well below 2 s are a reason to stop and investigate, not proof of a violation; gaps ≥ 2 s are consistent with, but not proof of, correct spacing. Then review the stored HTML of one listing and one topic against the snapshots before asking for the full crawl.
 
 #### 4. Full crawl (needs a separate authorization after the pilot review)
 
@@ -351,13 +375,16 @@ Children are added in page order, and the real listing page lists its 51 paginat
 Watch (two terminals): `docker compose run --rm crawlctl status <crawl ID>` (repeat) and
 `docker compose logs -f worker | grep -E '"status":(40[0-9]|429|5[0-9][0-9])|"level":"(WARN|ERROR)"|site stopped'`
 
-**Abort at once** (`crawlctl stop-site -reason "<why>" bitcointalk`, then `docker compose stop worker dispatcher` if needed; never `down -v`) on: any site stop (403, challenge, auth/legal block, long `Retry-After`, repeated 429/5xx); any request or crawl URL outside board 6 listing pages and topic first pages; more than 5 `invalid document` failures, or any document whose text is garbled or contains signatures or poster details; a robots.txt `Disallow` for board or topic URLs; requests clearly faster than one per 2 s on average (logs show only an approximation, not exact send times); any complaint or request from the site.
+Response-completion gaps during and after a crawl (read-only; `fetched_at` = response completed, **not** the request send time):
+`docker compose exec -T postgres psql -U bgw -d bgw -c "SELECT count(*) AS fetches, min(gap) AS min_gap, avg(gap) AS avg_gap FROM (SELECT f.fetched_at - lag(f.fetched_at) OVER (ORDER BY f.fetched_at) AS gap FROM fetches f JOIN crawl_urls c ON c.id = f.crawl_url_id WHERE c.crawl_id = <ID>) g;"`
+
+**Abort at once** (`crawlctl stop-site -reason "<why>" bitcointalk`, then `docker compose stop worker dispatcher`; never `down -v`) on: any site stop (403, challenge, auth/legal block, long `Retry-After`, repeated 429/5xx); any request or crawl URL outside board 6 listing pages and topic first pages; more than 5 `invalid document` failures, or any document whose text is garbled or contains signatures or poster details; a robots.txt `Disallow` for board or topic URLs; response-completion gaps repeatedly well below 2 s (precautionary: investigate before continuing) or the limiter counter rising by more than the requests sent; any HTTP 401/403/429/5xx or redirect off board 6; any complaint or message to the contact address or from the site. After an abort: no automatic resume; report and wait for review.
 
 **Success (full crawl):** no stop and no challenge; every crawl URL in scope; ≥ 500 distinct topic URLs reached through pagination (depth 1); ≥ 100 cleaned topic documents (expected ~535), each valid; failures, if any, explained.
 
 #### 6. Safe inspection commands (read-only) and data preservation
 
-Before any pilot, back up the development database to a file **outside the repository** (read-only for the database):
+Before any pilot, back up the development database to a file **outside the repository**, private to the user (read-only for the database). The pre-migration backup of 30 November is schema 4 and predates the migration, so take a new one:
 `mkdir -p ~/bgw-backups && docker compose exec -T postgres pg_dump -U bgw -d bgw -Fc > ~/bgw-backups/bgw-$(date +%Y%m%d-%H%M).dump`
 
 Record Site A's counts before and after (they must not change):
@@ -378,5 +405,7 @@ Documents of the crawl:
 Volumes stay as they are: `docker volume ls --filter name=blockchain-governance-watch` before and after shows the same `pgdata` and `redisdata`. Never run `docker compose down -v`, delete volumes, or reset the database; a stopped site is resumed only with `crawlctl resume-site -note …` after review.
 
 ### Not done in this checkpoint
+
+**Update 2026-11-30 (D-75):** bitcointalk.org is enabled in the production registry; no request was sent to it, and no pilot or crawl is authorized. Site B stays unregistered and blocked (D-60). The paragraph below is the 29 November state.
 
 No site was enabled, probed or crawled. Site B has no adapter (gov.tools unresolved, D-60). Site C has an adapter (`internal/sites/bitcointalk`, M5 Checkpoint B, D-61), tested on local fixtures only and registered with fetching disabled; both sites stay provisional (senior review 2026-11-29). The browser fetcher refuses every non-local site (D-60). Each site's section must be completed, and live crawling explicitly authorized, before any request (see "Before any live crawling" above).

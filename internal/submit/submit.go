@@ -98,7 +98,7 @@ func Validate(registry *sites.Registry, raw []string) (sites.Site, []string, err
 		} else if s.Name != site.Name {
 			return sites.Site{}, nil, fmt.Errorf("%q belongs to site %q, but this crawl is for %q: submit one site per crawl", r, s.Name, site.Name)
 		}
-		if _, err := s.CheckFetch(norm); err != nil {
+		if _, err := s.CheckPage(norm); err != nil {
 			return sites.Site{}, nil, err
 		}
 		if seen[norm] {

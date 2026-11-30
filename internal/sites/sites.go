@@ -70,6 +70,9 @@ type Limits struct {
 var (
 	ErrURLNotAllowed = errors.New("URL does not belong to the site")
 	ErrFetchDisabled = errors.New("fetching is disabled for this site")
+	// ErrOutOfScope: the URL is on the site's origin but outside the pages
+	// the site may request (Site.InScope, D-76).
+	ErrOutOfScope = errors.New("URL is outside the site's crawl scope")
 )
 
 // Site is one crawlable website.
@@ -111,6 +114,13 @@ type Site struct {
 	// index or a pagination page. They are stored with their raw response
 	// and links but no document version (D-44). nil means no listing pages.
 	IsListing func(pageURL string) bool
+	// InScope, when set, is the site's page scope (D-76): only URLs it
+	// accepts (normalized, on the site's origin) may be requested, checked
+	// before any network access for seeds, discovered pages and every
+	// redirect target. robots.txt is fetched separately and only at the
+	// site's own /robots.txt (CheckRobots). nil means every page of the
+	// origin, as for Site A and the local fixture sites.
+	InScope func(pageURL string) bool
 	// Links extracts a page's links. nil means links are neither stored nor followed.
 	Links LinkExtractor
 	// Limits apply when a submission gives none. Zero values fall back to
@@ -231,6 +241,42 @@ func (s Site) CheckFetch(raw string) (string, error) {
 	}
 	if !s.FetchEnabled {
 		return "", fmt.Errorf("%w: %q (site %q)", ErrFetchDisabled, norm, s.Name)
+	}
+	return norm, nil
+}
+
+// CheckPage is CheckFetch plus the site's page scope (InScope, D-76): the
+// check for every page request, seed and page redirect. It fails with
+// ErrOutOfScope for a URL on the origin that the site may not request.
+func (s Site) CheckPage(raw string) (string, error) {
+	norm, err := s.CheckFetch(raw)
+	if err != nil {
+		return "", err
+	}
+	if !s.PageInScope(norm) {
+		return "", fmt.Errorf("%w: %q (site %q)", ErrOutOfScope, norm, s.Name)
+	}
+	return norm, nil
+}
+
+// PageInScope reports whether the normalized URL norm, already on the
+// site's origin, is inside the site's page scope.
+func (s Site) PageInScope(norm string) bool { return s.InScope == nil || s.InScope(norm) }
+
+// RobotsURL is the site's robots.txt URL.
+func (s Site) RobotsURL() string { return s.Scheme + "://" + s.Host + "/robots.txt" }
+
+// CheckRobots is CheckFetch for the robots.txt request and its redirects. A
+// site with a page scope may fetch exactly its own /robots.txt, so the
+// robots.txt path can never be used to request another page; for other
+// sites any URL on the origin is accepted, as before.
+func (s Site) CheckRobots(raw string) (string, error) {
+	norm, err := s.CheckFetch(raw)
+	if err != nil {
+		return "", err
+	}
+	if s.InScope != nil && norm != s.RobotsURL() {
+		return "", fmt.Errorf("%w: robots.txt request for %q (site %q)", ErrOutOfScope, norm, s.Name)
 	}
 	return norm, nil
 }

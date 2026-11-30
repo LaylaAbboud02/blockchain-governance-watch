@@ -4,8 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"os/exec"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -43,13 +47,14 @@ func TestRegistry(t *testing.T) {
 	}
 }
 
-// TestOnlyApprovedSitesCanBeFetched guards D-27, D-38, D-49, D-54, D-61 and
-// D-72. Exactly three sites can be fetched: bips.dev (enabled in Checkpoint
-// E2, a real site that needs CRAWLER_CONTACT), the demo fixture site at
-// exactly http://fixture-server:8080 and the benchmark site at exactly
-// http://bench-server:8080, the only two sites marked Local.
-// bitcointalk.org (Site C) is registered with fetching DISABLED. Enabling
-// it, or any other site, must be a deliberate, reviewed change to this test.
+// TestOnlyApprovedSitesCanBeFetched guards D-27, D-38, D-49, D-54, D-61,
+// D-72 and D-75. Exactly four sites can be fetched: bips.dev (enabled in
+// Checkpoint E2) and bitcointalk.org (enabled on 2026-11-30, D-75), real
+// sites that need CRAWLER_CONTACT, and the demo fixture site at exactly
+// http://fixture-server:8080 and the benchmark site at exactly
+// http://bench-server:8080, the only two sites marked Local. Site B
+// (gov.tools) is not registered (D-60). Enabling any other site must be a
+// deliberate, reviewed change to this test.
 func TestOnlyApprovedSitesCanBeFetched(t *testing.T) {
 	r, err := Registry()
 	if err != nil {
@@ -72,13 +77,10 @@ func TestOnlyApprovedSitesCanBeFetched(t *testing.T) {
 		if s.Name == bitcointalk.Name && !isSiteC {
 			t.Errorf("site C has origin %s://%s, want exactly https://bitcointalk.org", s.Scheme, s.Host)
 		}
-		if isSiteC && s.FetchEnabled {
-			t.Errorf("bitcointalk.org has fetching enabled; it stays disabled until explicitly approved (D-61)")
+		if s.FetchEnabled && !isDemo && !isSiteA && !isSiteC {
+			t.Errorf("site %q (%s://%s) has fetching enabled; only bips.dev, bitcointalk.org, the demo and the benchmark site may (D-49, D-75)", s.Name, s.Scheme, s.Host)
 		}
-		if s.FetchEnabled && !isDemo && !isSiteA {
-			t.Errorf("site %q (%s://%s) has fetching enabled; only bips.dev, the demo and the benchmark site may (D-49)", s.Name, s.Scheme, s.Host)
-		}
-		if (isDemo || isSiteA) && !s.FetchEnabled {
+		if (isDemo || isSiteA || isSiteC) && !s.FetchEnabled {
 			t.Errorf("site %q has fetching disabled", s.Name)
 		}
 		if s.Name == DemoFixtureName && !isDemo {
@@ -99,10 +101,17 @@ func TestOnlyApprovedSitesCanBeFetched(t *testing.T) {
 	if err := r.RequireContact("crawler@example.org"); err != nil {
 		t.Errorf("RequireContact(contact) = %v", err)
 	}
-	// The shared definition in package bips stays disabled: tests built on
-	// it can never reach bips.dev.
+	// The shared definitions in packages bips and bitcointalk stay
+	// disabled: tests built on them can never reach the real sites.
 	if _, err := bips.Site().CheckFetch("https://bips.dev/9/"); !errors.Is(err, sites.ErrFetchDisabled) {
 		t.Errorf("bips.Site() CheckFetch() error = %v, want ErrFetchDisabled", err)
+	}
+	if _, err := bitcointalk.Site().CheckFetch(bitcointalk.SeedURL); !errors.Is(err, sites.ErrFetchDisabled) {
+		t.Errorf("bitcointalk.Site() CheckFetch() error = %v, want ErrFetchDisabled", err)
+	}
+	// Site B stays unregistered and disabled (D-60).
+	if _, ok := r.Lookup("govtool"); ok {
+		t.Error("gov.tools (Site B) is registered; it stays out of the production registry (D-60)")
 	}
 }
 
@@ -261,13 +270,14 @@ func TestOnlyTheWorkerLinksTheBrowserFetcher(t *testing.T) {
 	}
 }
 
-// TestSiteCRegisteredButDisabled checks the bitcointalk.org definition the
-// services know (D-61): board 6 scope, limits, the provisional 2 s rate, and
-// the closed live-fetch gate. Nothing can reach the site: submission and
-// the fetcher (pages and robots.txt) refuse it before any network access,
-// even with a contact and a site-wide stop; a closed local proxy catches any
-// regression.
-func TestSiteCRegisteredButDisabled(t *testing.T) {
+// TestSiteCReadiness checks the bitcointalk.org definition a live crawl
+// would use (D-61, D-75): origin, board 6 scope, limits, the 2 s shared rate,
+// and that enabling it removed none of the gates. Without CRAWLER_CONTACT,
+// without the site-wide stop or while the site is stopped, the fetcher
+// refuses it (pages and robots.txt) before any network access, and
+// crawlctl refuses to submit it without a contact. A closed local proxy
+// catches any request that would get through. No request is sent.
+func TestSiteCReadiness(t *testing.T) {
 	t.Setenv("HTTPS_PROXY", "http://127.0.0.1:1")
 	t.Setenv("HTTP_PROXY", "http://127.0.0.1:1")
 	r, err := Registry()
@@ -282,35 +292,199 @@ func TestSiteCRegisteredButDisabled(t *testing.T) {
 		t.Errorf("origin %s://%s, local %v, method %s", c.Scheme, c.Host, c.Local, c.Method)
 	}
 	if c.Limits != (sites.Limits{MaxPages: 600, MaxDepth: 1}) || c.RateInterval != 2*time.Second {
-		t.Errorf("limits %+v, rate %v; want 600 pages, depth 1, 1 request / 2 s (D-61)", c.Limits, c.RateInterval)
+		t.Errorf("limits %+v, rate %v; want 600 pages, depth 1, 1 request / 2 s (D-61, D-75)", c.Limits, c.RateInterval)
 	}
 	if bitcointalk.SeedURL != "https://bitcointalk.org/index.php?board=6.0" || !c.IsListing(bitcointalk.SeedURL) {
 		t.Errorf("seed %q is not the board 6 listing page", bitcointalk.SeedURL)
 	}
-	if norm, err := c.CheckURL(bitcointalk.SeedURL); err != nil || norm != bitcointalk.SeedURL {
-		t.Errorf("CheckURL(seed) = %q, %v", norm, err)
+	if norm, err := c.CheckFetch(bitcointalk.SeedURL); err != nil || norm != bitcointalk.SeedURL {
+		t.Errorf("CheckFetch(seed) = %q, %v", norm, err)
 	}
-	if c.NeedsContact() {
-		t.Error("a disabled site needs no contact; RequireContact must not list it")
+	if !c.NeedsContact() {
+		t.Error("an enabled real site must need CRAWLER_CONTACT")
+	}
+	// Scope (D-61): board 6 listing pages and topic first pages only.
+	for raw, want := range map[string]bitcointalk.Kind{
+		"https://bitcointalk.org/index.php?board=6.40":     bitcointalk.BoardPage,
+		"https://bitcointalk.org/index.php?topic=5000.0":   bitcointalk.TopicPage,
+		"https://bitcointalk.org/index.php?topic=5000.20":  bitcointalk.Other, // later topic pages
+		"https://bitcointalk.org/index.php?board=1.0":      bitcointalk.Other, // another board
+		"https://bitcointalk.org/index.php?action=profile": bitcointalk.Other,
+		"https://bitcointalk.org/index.php?action=search":  bitcointalk.Other,
+	} {
+		u, _ := url.Parse(raw)
+		if kind, _ := bitcointalk.Classify("https://bitcointalk.org", u); kind != want {
+			t.Errorf("Classify(%s) = %v, want %v", raw, kind, want)
+		}
 	}
 
-	// Refused everywhere while disabled.
-	if _, err := c.CheckFetch(bitcointalk.SeedURL); !errors.Is(err, sites.ErrFetchDisabled) {
-		t.Errorf("CheckFetch(seed) = %v, want ErrFetchDisabled", err)
+	tests := map[string]struct {
+		opts fetch.Options
+		want error
+	}{
+		"no contact":          {fetch.Options{Stopper: openStop{}}, sites.ErrContactRequired},
+		"no site-wide stop":   {fetch.Options{Contact: "crawler@example.org"}, fetch.ErrNoStopper},
+		"site stopped":        {fetch.Options{Contact: "crawler@example.org", Stopper: stoppedSite{}}, fetch.ErrSiteStopped},
+		"no contact, no stop": {fetch.Options{}, sites.ErrContactRequired},
 	}
-	if _, _, err := submit.Validate(r, []string{bitcointalk.SeedURL}); !errors.Is(err, sites.ErrFetchDisabled) {
-		t.Errorf("submit.Validate(seed) = %v, want ErrFetchDisabled", err)
+	for name, tt := range tests {
+		tt.opts.Timeout, tt.opts.MaxBytes = time.Second, 1<<20
+		f, err := fetch.New(tt.opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.Fetch(context.Background(), c, bitcointalk.SeedURL); !errors.Is(err, tt.want) {
+			t.Errorf("%s: Fetch() = %v, want %v", name, err, tt.want)
+		}
+		if _, err := f.FetchRobots(context.Background(), c); !errors.Is(err, tt.want) {
+			t.Errorf("%s: FetchRobots() = %v, want %v", name, err, tt.want)
+		}
 	}
-	f, err := fetch.New(fetch.Options{Timeout: time.Second, MaxBytes: 1 << 20,
-		Contact: "crawler@example.org", Stopper: openStop{}})
+	// The worker's startup check lists it among the sites that need a contact.
+	if err := r.RequireContact(""); !errors.Is(err, sites.ErrContactRequired) || !strings.Contains(err.Error(), bitcointalk.Name) {
+		t.Errorf("RequireContact(\"\") = %v, want ErrContactRequired naming %s", err, bitcointalk.Name)
+	}
+}
+
+// TestSiteCScopeAcceptsThePilotAndRefusesTheRest (D-76): the production
+// definition accepts exactly the pilot's seed shapes (board 6 listing pages
+// and topic first pages, canonical) and refuses every other page of the
+// origin at submission, before anything is written or sent.
+func TestSiteCScopeAcceptsThePilotAndRefusesTheRest(t *testing.T) {
+	r, err := Registry()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.Fetch(context.Background(), c, bitcointalk.SeedURL); !errors.Is(err, sites.ErrFetchDisabled) {
-		t.Errorf("Fetch(seed) = %v, want ErrFetchDisabled", err)
+	pilot := []string{
+		"https://bitcointalk.org/index.php?board=6.0",    // Pilot A
+		"https://bitcointalk.org/index.php?board=6.40",   // Pilot B: second listing page
+		"https://bitcointalk.org/index.php?topic=5000.0", // Pilot B: topic first pages
+		"https://bitcointalk.org/index.php?topic=123456.0",
 	}
-	if _, err := f.FetchRobots(context.Background(), c); !errors.Is(err, sites.ErrFetchDisabled) {
-		t.Errorf("FetchRobots() = %v, want ErrFetchDisabled", err)
+	if _, _, err := submit.Validate(r, pilot); err != nil {
+		t.Errorf("pilot seeds refused: %v", err)
+	}
+	for _, raw := range []string{
+		"https://bitcointalk.org/",
+		"https://bitcointalk.org/index.php",
+		"https://bitcointalk.org/index.php?board=1.0",           // another board
+		"https://bitcointalk.org/index.php?board=6.0;sort=last", // sorting variant
+		"https://bitcointalk.org/index.php?topic=5000.20",       // later topic page
+		"https://bitcointalk.org/index.php?topic=5000.msg1",     // single message
+		"https://bitcointalk.org/index.php?topic=5000",          // non-canonical first page
+		"https://bitcointalk.org/index.php?action=profile;u=1",
+		"https://bitcointalk.org/index.php?action=search",
+		"https://bitcointalk.org/robots.txt", // only through the robots.txt path
+		"https://bitcointalk.org/sitemap.php",
+	} {
+		if _, _, err := submit.Validate(r, []string{raw}); !errors.Is(err, sites.ErrOutOfScope) {
+			t.Errorf("submit.Validate(%s) = %v, want ErrOutOfScope", raw, err)
+		}
+	}
+	// Site A and the local fixture sites have no page scope (unchanged).
+	for _, raw := range []string{"https://bips.dev/authors/", "http://fixture-server:8080/anything"} {
+		if s, norm, err := r.ForURL(raw); err != nil || !s.PageInScope(norm) {
+			t.Errorf("%s: %v / in scope %v", raw, err, s.PageInScope(norm))
+		}
+	}
+}
+
+// TestSiteCOutOfScopeRequestsNeverReachTheServer (D-76) uses the production
+// Site C definition on a local test server: out-of-scope seeds, page
+// redirects to out-of-scope URLs and robots.txt redirects to any page are
+// refused before the target receives a request; in-scope pages, in-scope
+// redirects and robots.txt still work. Local fixtures only.
+func TestSiteCOutOfScopeRequestsNeverReachTheServer(t *testing.T) {
+	var mu sync.Mutex
+	hits := map[string]int{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		hits[r.URL.RequestURI()]++
+		mu.Unlock()
+		switch r.URL.RequestURI() {
+		case "/robots.txt":
+			w.Header().Set("Content-Type", "text/plain")
+			_, _ = w.Write([]byte("Sitemap: /sitemap.php\n"))
+		case "/index.php?topic=5000.0": // redirects out of scope
+			http.Redirect(w, r, "/index.php?action=profile;u=1", http.StatusFound)
+		case "/index.php?topic=5001.0": // redirects within scope
+			http.Redirect(w, r, "/index.php?topic=5002.0", http.StatusMovedPermanently)
+		default:
+			w.Header().Set("Content-Type", "text/html")
+			_, _ = w.Write([]byte("<html><body>page</body></html>"))
+		}
+	}))
+	defer srv.Close()
+	got := func(uri string) int { mu.Lock(); defer mu.Unlock(); return hits[uri] }
+
+	u, _ := url.Parse(srv.URL)
+	c := SiteC() // production definition: adapter, scope, limits
+	c.Scheme, c.Host, c.Local = u.Scheme, u.Host, true
+	f, err := fetch.New(fetch.Options{Timeout: 5 * time.Second, MaxBytes: 1 << 20})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+
+	for _, uri := range []string{"/", "/index.php?board=1.0", "/index.php?topic=5000.20",
+		"/index.php?action=profile;u=1", "/index.php?action=search", "/robots.txt", "/sitemap.php"} {
+		if _, err := f.Fetch(ctx, c, srv.URL+uri); !errors.Is(err, sites.ErrOutOfScope) {
+			t.Errorf("Fetch(%s) = %v, want ErrOutOfScope", uri, err)
+		}
+		if n := got(uri); n != 0 {
+			t.Errorf("%s received %d request(s) for an out-of-scope seed", uri, n)
+		}
+	}
+
+	if _, err := f.Fetch(ctx, c, srv.URL+"/index.php?topic=5000.0"); !errors.Is(err, fetch.ErrRedirectNotAllowed) || !errors.Is(err, sites.ErrOutOfScope) {
+		t.Errorf("out-of-scope redirect: %v, want ErrRedirectNotAllowed and ErrOutOfScope", err)
+	}
+	if got("/index.php?topic=5000.0") != 1 || got("/index.php?action=profile;u=1") != 0 {
+		t.Errorf("redirect: page %d request(s), target %d; want 1 and 0", got("/index.php?topic=5000.0"), got("/index.php?action=profile;u=1"))
+	}
+
+	if res, err := f.Fetch(ctx, c, srv.URL+"/index.php?topic=5001.0"); err != nil || res.FinalURL != srv.URL+"/index.php?topic=5002.0" {
+		t.Errorf("in-scope redirect: %+v, %v", res, err)
+	}
+	if res, err := f.Fetch(ctx, c, srv.URL+"/index.php?board=6.40"); err != nil || res.StatusCode != 200 {
+		t.Errorf("in-scope page: %+v, %v", res, err)
+	}
+	if res, err := f.FetchRobots(ctx, c); err != nil || res.StatusCode != 200 || got("/robots.txt") != 1 {
+		t.Errorf("robots.txt: %+v, %v, %d request(s)", res, err, got("/robots.txt"))
+	}
+}
+
+// TestSiteCRobotsRedirectCannotReachAPage (D-76): the robots.txt path may
+// only fetch robots.txt on a scoped site; a redirect to any page, even an
+// in-scope one, is refused before the target is requested.
+func TestSiteCRobotsRedirectCannotReachAPage(t *testing.T) {
+	var mu sync.Mutex
+	hits := map[string]int{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		hits[r.URL.RequestURI()]++
+		mu.Unlock()
+		if r.URL.Path == "/robots.txt" {
+			http.Redirect(w, r, "/index.php?board=6.0", http.StatusFound)
+			return
+		}
+		_, _ = w.Write([]byte("page"))
+	}))
+	defer srv.Close()
+	u, _ := url.Parse(srv.URL)
+	c := SiteC()
+	c.Scheme, c.Host, c.Local = u.Scheme, u.Host, true
+	f, err := fetch.New(fetch.Options{Timeout: 5 * time.Second, MaxBytes: 1 << 20})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.FetchRobots(context.Background(), c); !errors.Is(err, sites.ErrOutOfScope) {
+		t.Errorf("robots.txt redirect to a page: %v, want ErrOutOfScope", err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if hits["/index.php?board=6.0"] != 0 {
+		t.Error("the robots.txt redirect reached a page")
 	}
 }
 

@@ -85,7 +85,7 @@ func TestCreateCrawlAcceptsLocalSites(t *testing.T) {
 }
 
 // TestCreateCrawlRefusesRealSites: an admin cannot start a crawl of a real
-// site, enabled (bips.dev) or not (bitcointalk.org), alone or mixed with a
+// site (bips.dev and bitcointalk.org, both enabled for crawlctl), alone or mixed with a
 // local URL. Nothing is written and nothing else is called.
 // TestCreateCrawlRecheckKnownIsExplicit (D-73): a crawl re-checks the
 // site's known documents only when recheck_known is true, and only in
@@ -370,8 +370,10 @@ func TestSitesListsRegistryWithStops(t *testing.T) {
 			t.Errorf("%s %+v", name, s)
 		}
 	}
-	if byName["bitcointalk"].FetchEnabled {
-		t.Error("bitcointalk must stay disabled")
+	// Site C is enabled for crawlctl since D-75, and still not offered for
+	// API crawls (checked above).
+	if !byName["bitcointalk"].FetchEnabled || !byName["bips"].FetchEnabled {
+		t.Errorf("bips %+v, bitcointalk %+v: both real sites are enabled (D-54, D-75)", byName["bips"], byName["bitcointalk"])
 	}
 	if l.MaxPages < 1 || l.MaxDepth < 1 || l.MaxURLs < 1 {
 		t.Errorf("limits %+v", l)

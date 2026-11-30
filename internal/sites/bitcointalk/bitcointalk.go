@@ -55,15 +55,15 @@ const (
 	DefaultMaxDepth = 1
 )
 
-// RateInterval is a PROVISIONAL, conservative rate (one request every two
-// seconds, shared by all workers). It must be set from the forum's current
-// guidance before any live crawl (docs/compliance.md).
+// RateInterval is one request every two seconds, shared by all workers:
+// half the administrator's guidance of at most one request per second on
+// average (senior compliance review 2026-11-30, docs/compliance.md).
 const RateInterval = 2 * time.Second
 
-// Site returns the bitcointalk.org definition with fetching disabled. The
-// production registry registers it unchanged (production.SiteC); enabling it
-// needs the compliance review, an explicitly approved change, and a separate
-// live-crawl authorization (D-32, D-49, D-61).
+// Site returns the bitcointalk.org definition with fetching disabled, so
+// tests built on it can never reach the forum. Only the production registry
+// enables it (production.SiteC, D-75); every live crawl still needs its own
+// authorization (D-32, D-49, D-61).
 func Site() sites.Site {
 	return sites.Site{
 		Name:         Name,

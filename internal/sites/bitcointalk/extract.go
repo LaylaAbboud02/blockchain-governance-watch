@@ -180,7 +180,7 @@ func topicPosts(page *goquery.Document) ([]post, string) {
 		info := cell.Closest("tr").ChildrenFiltered("td.poster_info").First()
 		p := post{
 			author: collapse(info.Find("b").First().Text()),
-			date:   collapse(cell.Find("div.subject + div.smalltext").First().Text()),
+			date:   postDate(cell.Find("div.subject + div.smalltext").First()),
 			body:   body,
 		}
 		if len(posts) == 0 {
@@ -189,6 +189,17 @@ func topicPosts(page *goquery.Document) ([]post, string) {
 		posts = append(posts, p)
 	})
 	return posts, subject
+}
+
+// postDate returns a post's original posting date from its date line. For
+// an edited post the forum adds the edit note in the same line
+// (<span class="edited" title="Last edit: …">DATE</span><span
+// class="editplain"><br />Last edit: … by …</span>); the note is removed so
+// only the original date remains.
+func postDate(line *goquery.Selection) string {
+	c := line.Clone()
+	c.Find(".editplain").Remove()
+	return collapse(c.Text())
 }
 
 // postContent returns a cleaned copy of a post body for clean.Blocks: forum

@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"fmt"
 	"net/http"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -219,6 +220,40 @@ func TestSnapshotsAreNotBotChallenges(t *testing.T) {
 		v := sitestop.Classify(fetch.Response{StatusCode: http.StatusOK, Header: header, Body: fixture(t, f)})
 		if v.Signal != sitestop.Success {
 			t.Errorf("%s: classified %v (%s: %s), want success", f, v.Signal, v.Kind, v.Reason)
+		}
+	}
+}
+
+// TestEditedPostKeepsItsOriginalDate: an edited first post carries the edit
+// note in its date line, as the live forum serves it (observed in the
+// 2026-11-30 pilot's stored pages): <span class="edited" title="Last edit:
+// …">DATE</span><span class="editplain"><br />Last edit: … by …</span>.
+// posted and post_dates keep only the original date.
+func TestEditedPostKeepsItsOriginalDate(t *testing.T) {
+	body, err := os.ReadFile("testdata/snapshot-topic-5595857.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const plain = `<div class="smalltext">October 04, 2026, 02:01:01 PM</div>`
+	const edited = `<div class="smalltext"><span title="Last edit: October 05, 2026, 09:30:00 AM by member1" class="edited">October 04, 2026, 02:01:01 PM</span><span class="editplain"><br />Last edit: October 05, 2026, 09:30:00 AM by member1</span></div>`
+	if bytes.Count(body, []byte(plain)) != 1 {
+		t.Fatal("fixture date line not found")
+	}
+	body = bytes.Replace(body, []byte(plain), []byte(edited), 1)
+	d, err := Extract(forum+"/index.php?topic=5595857.0", body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.Fields["posted"] != "October 04, 2026, 02:01:01 PM" {
+		t.Errorf("posted = %q, want the original date only", d.Fields["posted"])
+	}
+	dates, _ := d.Fields["post_dates"].([]string)
+	if len(dates) == 0 || dates[0] != "October 04, 2026, 02:01:01 PM" {
+		t.Errorf("post_dates[0] = %v", dates)
+	}
+	for _, s := range dates {
+		if strings.Contains(s, "Last edit") {
+			t.Errorf("post date %q contains the edit note", s)
 		}
 	}
 }

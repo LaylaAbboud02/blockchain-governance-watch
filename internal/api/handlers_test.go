@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/url"
@@ -300,5 +301,57 @@ func TestDLQRetryRefusesRealSites(t *testing.T) {
 	if l.Total != 1 || len(l.Items) != 1 || l.Items[0].Attempts != 4 || l.Items[0].Status != "consistent" ||
 		l.Items[0].Row == nil || l.Items[0].Row.Site != "bips" {
 		t.Errorf("DLQ %+v", l)
+	}
+}
+
+func TestMeReturnsTheCallersRole(t *testing.T) {
+	a := newTestAPI(t, &testCreds)
+	for _, c := range []struct {
+		rec  interface{ Result() *http.Response }
+		user string
+		role string
+	}{
+		{a.asAdmin(t, "GET", "/me", ""), testCreds.AdminUser, "admin"},
+		{a.asViewer(t, "GET", "/me", ""), testCreds.ViewerUser, "viewer"},
+	} {
+		res := c.rec.Result()
+		var me meResponse
+		if err := json.NewDecoder(res.Body).Decode(&me); err != nil || res.StatusCode != http.StatusOK || me.User != c.user || me.Role != c.role {
+			t.Errorf("GET /me: %d %+v %v, want %s/%s", res.StatusCode, me, err, c.user, c.role)
+		}
+	}
+	if rec := a.do(t, "GET", "/me", testCreds.AdminUser, "wrong-password-123", ""); rec.Code != http.StatusUnauthorized {
+		t.Errorf("wrong password: %d", rec.Code)
+	}
+}
+
+func TestSitesListsRegistryWithStops(t *testing.T) {
+	a := newTestAPI(t, &testCreds)
+	l := decode[sitesResponse](t, a.asViewer(t, "GET", "/sites", ""))
+	byName := map[string]siteInfo{}
+	for _, s := range l.Items {
+		byName[s.Name] = s
+	}
+	if f := byName["bips-fixtures"]; !f.Local || !f.FetchEnabled || !f.APICrawls || f.SiteStop != nil || f.DefaultMaxPages < 1 {
+		t.Errorf("bips-fixtures %+v", f)
+	}
+	// Real sites are never offered for API crawls, enabled or not (D-68).
+	for _, name := range []string{"bips", "bitcointalk"} {
+		if s, ok := byName[name]; !ok || s.Local || s.APICrawls {
+			t.Errorf("%s %+v", name, s)
+		}
+	}
+	if byName["bitcointalk"].FetchEnabled {
+		t.Error("bitcointalk must stay disabled")
+	}
+	if l.MaxPages < 1 || l.MaxDepth < 1 || l.MaxURLs < 1 {
+		t.Errorf("limits %+v", l)
+	}
+	a.store.stopped = true
+	l = decode[sitesResponse](t, a.asViewer(t, "GET", "/sites", ""))
+	for _, s := range l.Items {
+		if s.SiteStop == nil || s.SiteStop.Reason != "test stop" {
+			t.Errorf("%s: stop %+v", s.Name, s.SiteStop)
+		}
 	}
 }

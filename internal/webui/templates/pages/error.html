@@ -1,0 +1,14 @@
+{{define "content"}}
+<section class="card error-card">
+  <h1>{{.Data.Heading}}</h1>
+  {{if .Data.Setup}}
+  <p>The REST API has no accounts configured, so every page except the API's health check is unavailable.</p>
+  <p>Set <code>API_ADMIN_USER</code>, <code>API_ADMIN_PASSWORD</code>, <code>API_VIEWER_USER</code> and
+    <code>API_VIEWER_PASSWORD</code> in <code>.env</code> (passwords of 12 to 256 characters), then restart the API with
+    <code>docker compose up -d api</code>.</p>
+  {{else}}
+  <p>{{.Data.Message}}</p>
+  {{end}}
+  <p><a href="/">Back to the dashboard</a></p>
+</section>
+{{end}}

@@ -1,0 +1,153 @@
+{{define "content"}}
+<div class="page-head">
+  <h1>Dashboard</h1>
+  <p class="live-status" data-live-status aria-live="polite">Live · refreshes every {{.Data.PollSeconds}} s</p>
+</div>
+<div id="live" class="live" data-live-src="{{.Data.LiveSrc}}" data-live-interval="{{.Data.PollMillis}}">
+{{template "dashboard-live" .Data.Live}}
+</div>
+
+{{if .Session.IsAdmin}}
+<section class="card" id="start-crawl" aria-labelledby="start-crawl-title">
+  <h2 id="start-crawl-title">Start a crawl</h2>
+  <p class="note"><b>Local fixture sites only.</b> The web UI and the API start crawls of local test and demo servers
+    only. Crawling a real website needs separate authorization and is not available here; real sites are refused.</p>
+  {{if not .Data.SitesAreKnown}}
+  <p class="banner banner-error">The site list is unavailable, so crawls cannot be started right now.</p>
+  {{else if not .Data.CrawlSites}}
+  <p class="empty">No local fixture site is registered, so there is nothing to crawl from here.</p>
+  {{else}}
+  <form method="post" action="/crawls" class="form form-grid">
+    <input type="hidden" name="csrf" value="{{.Data.CSRF}}">
+    <div class="field field-wide">
+      <label for="urls">Seed URLs <span class="muted">(one per line, at most {{.Data.MaxURLs}})</span></label>
+      <textarea id="urls" name="urls" rows="3" required aria-describedby="urls-hint">{{.Data.DefaultURLs}}</textarea>
+      <p class="hint" id="urls-hint">Accepted:
+        {{range $i, $s := .Data.CrawlSites}}{{if $i}}, {{end}}<code>{{$s.BaseURL}}</code> ({{$s.Name}}){{end}}.</p>
+    </div>
+    <fieldset class="field">
+      <legend>Mode</legend>
+      <label class="choice"><input type="radio" name="mode" value="full" checked> Full: fetch every page again</label>
+      <label class="choice"><input type="radio" name="mode" value="incremental"> Incremental: conditional requests, new versions only for changed pages</label>
+    </fieldset>
+    {{with index .Data.CrawlSites 0}}
+    <div class="field">
+      <label for="max_pages">Max pages</label>
+      <input id="max_pages" name="max_pages" type="number" min="1" max="{{$.Data.MaxPages}}" placeholder="site default ({{.DefaultMaxPages}})">
+    </div>
+    <div class="field">
+      <label for="max_depth">Max depth</label>
+      <input id="max_depth" name="max_depth" type="number" min="0" max="{{$.Data.MaxDepth}}" placeholder="site default ({{.DefaultMaxDepth}})">
+    </div>
+    {{end}}
+    <div class="field field-wide"><button type="submit" class="btn btn-primary">Start crawl</button></div>
+  </form>
+  {{end}}
+</section>
+{{end}}
+{{end}}
+
+{{define "dashboard-live"}}
+<section aria-labelledby="health-title">
+  <h2 id="health-title" class="section-title">System health</h2>
+  {{with .HealthErr}}<p class="banner banner-error" role="alert">{{.}} Values below are unavailable, not zero.</p>{{end}}
+  <div class="cards">
+    <div class="card stat">
+      <span class="stat-label">REST API</span>
+      {{if .Health}}{{template "status" .Health.API}}{{else}}{{template "status" "unavailable"}}{{end}}
+    </div>
+    <div class="card stat">
+      <span class="stat-label">PostgreSQL</span>
+      {{if .Health}}{{template "status" .Health.Postgres.Status}}{{else}}{{template "status" "unknown"}}{{end}}
+    </div>
+    <div class="card stat">
+      <span class="stat-label">Redis</span>
+      {{if .Health}}{{template "status" .Health.Redis.Status}}{{else}}{{template "status" "unknown"}}{{end}}
+    </div>
+    <div class="card stat">
+      <span class="stat-label">Queue length</span>
+      <span class="stat-value" data-metric="queue-length">{{if .Health}}{{intOrNA .Health.QueueLength}}{{else}}unavailable{{end}}</span>
+      <span class="stat-sub">tasks waiting in Redis</span>
+    </div>
+    <div class="card stat">
+      <span class="stat-label">Active workers</span>
+      <span class="stat-value" data-metric="active-workers">{{if .Health}}{{intOrNA .Health.ActiveWorkers}}{{else}}unavailable{{end}}</span>
+      <span class="stat-sub">{{if and .Health .Health.Workers}}worker processes · {{.Health.Workers.ConcurrencySlots}} concurrency slots · {{.Health.Workers.ActiveTasks}} running tasks{{else}}worker processes{{end}}</span>
+    </div>
+    <div class="card stat">
+      <span class="stat-label">Crawl backlog</span>
+      <span class="stat-value">{{if and .Health .Health.CrawlBacklog}}{{add .Health.CrawlBacklog.Pending .Health.CrawlBacklog.Queued}}{{else}}unavailable{{end}}</span>
+      <span class="stat-sub">{{if and .Health .Health.CrawlBacklog}}{{.Health.CrawlBacklog.Pending}} pending · {{.Health.CrawlBacklog.Queued}} queued URLs{{else}}pending and queued URLs{{end}}</span>
+    </div>
+    {{if .IsAdmin}}
+    <a class="card stat stat-link" href="/dlq">
+      <span class="stat-label">Failed jobs (DLQ)</span>
+      <span class="stat-value">{{if .DLQTotal}}{{.DLQTotal}}{{else}}unavailable{{end}}</span>
+      <span class="stat-sub">{{if .DLQErr}}{{.DLQErr}}{{else}}view and retry →{{end}}</span>
+    </a>
+    {{end}}
+  </div>
+
+  {{if and .Health .Health.Queues}}
+  <div class="two-col">
+    <div class="card">
+      <h3>Queues</h3>
+      <div class="table-wrap"><table>
+        <thead><tr><th scope="col">Queue</th><th scope="col" class="num">Waiting</th><th scope="col" class="num">Scheduled</th><th scope="col" class="num">Retry</th><th scope="col" class="num">Active</th><th scope="col" class="num">Archived</th></tr></thead>
+        <tbody>
+        {{range $name := .QueueNames}}{{with index $.Health.Queues $name}}
+          <tr><th scope="row"><code>{{$name}}</code></th><td class="num">{{.Waiting}}</td><td class="num">{{.Scheduled}}</td><td class="num">{{.Retry}}</td><td class="num">{{.Active}}</td><td class="num">{{.Archived}}</td></tr>
+        {{end}}{{end}}
+        </tbody>
+      </table></div>
+    </div>
+    <div class="card">
+      <h3>Workers by queue</h3>
+      {{if and .Health.Workers .WorkerQs}}
+      <div class="table-wrap"><table>
+        <thead><tr><th scope="col">Queue</th><th scope="col" class="num">Processes</th><th scope="col" class="num">Slots</th><th scope="col" class="num">Running tasks</th></tr></thead>
+        <tbody>
+        {{range $name := .WorkerQs}}{{with index $.Health.Workers.ByQueue $name}}
+          <tr><th scope="row"><code>{{$name}}</code></th><td class="num">{{.Processes}}</td><td class="num">{{.ConcurrencySlots}}</td><td class="num">{{.ActiveTasks}}</td></tr>
+        {{end}}{{end}}
+        </tbody>
+      </table></div>
+      {{else}}<p class="empty">No worker process is running.</p>{{end}}
+    </div>
+  </div>
+  {{end}}
+</section>
+
+<section aria-labelledby="stops-title">
+  <h2 id="stops-title" class="section-title">Site stops</h2>
+  {{if .SitesErr}}<p class="banner banner-error">Site stops are unavailable: {{.SitesErr}}</p>
+  {{else if .Stops}}{{range .Stops}}{{template "stop" .}}{{end}}
+  {{else}}<p class="empty">No site is stopped.</p>{{end}}
+</section>
+
+<section aria-labelledby="crawls-title">
+  <h2 id="crawls-title" class="section-title">Crawls</h2>
+  {{if .CrawlsErr}}<p class="banner banner-error">Crawls are unavailable: {{.CrawlsErr}}</p>
+  {{else if not .Crawls.Items}}<p class="empty">No crawl yet.{{if .IsAdmin}} Start one below.{{end}}</p>
+  {{else}}
+  <div class="card table-card"><div class="table-wrap"><table class="crawls">
+    <thead><tr><th scope="col">Crawl</th><th scope="col">Site</th><th scope="col">Mode</th><th scope="col">Status</th><th scope="col" class="progress-col">Progress</th><th scope="col">Started</th><th scope="col">Last activity</th></tr></thead>
+    <tbody>
+    {{range .Crawls.Items}}
+      <tr>
+        <th scope="row"><a href="/crawls/{{.ID}}">#{{.ID}}</a></th>
+        <td>{{.Site}}</td>
+        <td>{{.Mode}}</td>
+        <td>{{template "status" .Status}}</td>
+        <td>{{template "progress" .Progress}}</td>
+        <td class="nowrap">{{fmtTime .CreatedAt}}</td>
+        <td class="nowrap">{{fmtTimeP .LastActivityAt}}</td>
+      </tr>
+    {{end}}
+    </tbody>
+  </table></div></div>
+  {{template "pager" .CrawlPager}}
+  {{end}}
+</section>
+<p class="updated muted">Data as of {{fmtTime .UpdatedAt}}</p>
+{{end}}

@@ -2,14 +2,14 @@
 
 A distributed, fault-tolerant web crawler for blockchain governance proposals, improvement proposals and technical discussions, with an authenticated REST API and a server-rendered web UI. Built in Go.
 
-> **Status: Milestone 6 (REST API, authentication and full-text search).** Crawl runs flow from the API (`POST /crawls`, local fixture sites only) or `crawlctl` through the dispatcher, the Asynq queues and scalable workers (HTTP fetcher, site adapters, cleaning, validation, versioning) into PostgreSQL, with link discovery and crawl limits, robots.txt enforcement, a per-domain rate limit shared by all workers, conditional (incremental) re-crawls, and a site-wide stop on 403s, bot challenges or repeated throttling. The authenticated REST API (admin and viewer roles, HTTP Basic) serves crawl progress, raw pages, documents and their versions, PostgreSQL full-text search with highlighted snippets, and the dead-letter queue with admin retry; `GET /health` is public. Site A (bips.dev) is enabled, and one explicitly authorized live crawl was run on 2026-11-27 (217 cleaned BIP documents); every further live crawl needs its own authorization ([docs/compliance.md](docs/compliance.md)). Sites B and C have adapters on local fixtures with fetching disabled. The web UI views are not implemented yet. See [docs/requirements.md](docs/requirements.md) for progress and [docs/architecture.md](docs/architecture.md) for the design.
+> **Status: Milestone 7 (web UI).** Crawl runs flow from the API (`POST /crawls`, local fixture sites only) or `crawlctl` through the dispatcher, the Asynq queues and scalable workers (HTTP fetcher, site adapters, cleaning, validation, versioning) into PostgreSQL, with link discovery and crawl limits, robots.txt enforcement, a per-domain rate limit shared by all workers, conditional (incremental) re-crawls, and a site-wide stop on 403s, bot challenges or repeated throttling. The authenticated REST API (admin and viewer roles, HTTP Basic) serves crawl progress, raw pages, documents and their versions, PostgreSQL full-text search with highlighted snippets, and the dead-letter queue with admin retry; `GET /health` is public. Site A (bips.dev) is enabled, and one explicitly authorized live crawl was run on 2026-11-27 (217 cleaned BIP documents); every further live crawl needs its own authorization ([docs/compliance.md](docs/compliance.md)). Sites B and C have adapters on local fixtures with fetching disabled. The web UI (login with admin and viewer roles, a live dashboard, admin crawl and dead-letter actions, search, and a document viewer with version history) runs on top of the API. See [docs/requirements.md](docs/requirements.md) for progress and [docs/architecture.md](docs/architecture.md) for the design.
 
 ## Services
 
 | Service | What it does | Address |
 |---|---|---|
 | `api` | REST API (Go + chi): crawls, raw pages, documents, versions, full-text search, dead-letter queue; HTTP Basic with admin and viewer roles; public `GET /health`. See [REST API](#rest-api). | http://localhost:8080 |
-| `web` | Web UI (Go `html/template`). Gets its data from the API. | http://localhost:8081 |
+| `web` | Web UI (Go `html/template`, a little vanilla JavaScript). Gets all its data from the API. See [Web UI](#web-ui). | http://localhost:8081 |
 | `worker` | Crawl worker (Asynq server): fetches, extracts and stores pages. Stateless; scale it horizontally. | — |
 | `dispatcher` | Moves pending crawl URLs from PostgreSQL into the queue and recovers missing or archived tasks. | — |
 | `crawlctl` | Command-line tool to submit crawls, show their status, and stop or resume a site (`tools` profile, run on demand). | — |
@@ -32,7 +32,7 @@ From a clean checkout:
 docker compose up --build
 ```
 
-Then open http://localhost:8081. The page shows whether the web UI can reach the REST API. Check the API directly with:
+Then open http://localhost:8081 and log in with an account from your `.env` (see [REST API](#rest-api); without accounts the login page explains the setup). Check the API directly with:
 
 ```bash
 curl http://localhost:8080/health
@@ -153,7 +153,7 @@ Other things to try:
 ### Not implemented yet
 
 - **One authorized live crawl of bips.dev has been run** (2026-11-27, crawl 32: 217 cleaned BIP documents; results in [docs/compliance.md](docs/compliance.md)). Every further live crawl needs its own explicit authorization and the preflight checklist there.
-- The web UI views (login, dashboard, search, document page), the 500+ page scaling benchmark, removed-page tracking and the sample data export.
+- The 500+ page scaling benchmark, removed-page tracking and the sample data export.
 
 ## REST API
 
@@ -175,6 +175,7 @@ Then set `API_ADMIN_USER`, `API_ADMIN_PASSWORD`, `API_VIEWER_USER` and `API_VIEW
 | `GET /documents/{id}/versions`, `GET /documents/{id}/versions/{n}` | viewer | Version history (oldest first) and any stored version's content. |
 | `GET /search?q=...[&site=][&all_versions=true]` | viewer | PostgreSQL full-text search over titles and content, best first, with plain-text snippets split into matching and non-matching segments. `q` supports words, `"phrases"`, `OR` and `-excluded`. |
 | `GET /dlq`, `POST /dlq/{crawl_url_id}/retry` | admin | The dead-letter queue of both crawl queues; admin retry with the same rules as `crawlctl dlq retry` (local sites only, real sites always refused). |
+| `GET /me`, `GET /sites` | viewer | The caller's user name and role; the registered sites with their fetching state, whether `POST /crawls` accepts them, default limits and active site stop (used by the web UI). |
 | `GET /openapi.json` | viewer | The OpenAPI 3.1 document, also in the repository at [internal/api/openapi.json](internal/api/openapi.json). |
 
 Listings take `page` (from 1) and `page_size` (1-100, default 20). Errors have the body `{"error": {"code": "...", "message": "..."}}`. For example, with your own values from `.env`:
@@ -188,6 +189,23 @@ curl -u "$API_ADMIN_USER:$API_ADMIN_PASSWORD" -H 'Content-Type: application/json
 ```
 
 Full-text search uses a GIN-indexed `tsvector` column (migration `00006_document_search.sql`) that PostgreSQL computes for every stored and every new document version, so existing documents become searchable when the migration runs.
+
+## Web UI
+
+http://localhost:8081 (published on 127.0.0.1 only). Log in with the API accounts from your `.env`: the web UI checks them with the API and keeps them in its own memory; the browser only gets an opaque session cookie (HttpOnly). Sessions end after 30 minutes without activity, after 8 hours in any case, on logout, and whenever the web service restarts.
+
+| Page | Who | What it shows or does |
+|---|---|---|
+| Dashboard `/` | both roles | API, PostgreSQL and Redis health; queue length per queue; worker processes, their concurrency slots and running tasks; crawl backlog; active site stops; crawls with progress and pending, queued, completed and failed counts. Refreshes every 4 seconds; a value that is unavailable is shown as unavailable, never as 0. |
+| Crawl `/crawls/{id}` | both roles | One crawl's progress, site stop and errors, refreshed live. |
+| Start a crawl (on the dashboard) | admin | Full or incremental crawl of a **local fixture site**, with optional max pages and depth. Real websites are refused: crawling one needs separate authorization and is not available from the UI. |
+| Failed jobs `/dlq` | admin | Jobs that failed every attempt, with their last error and attempts; **Retry** for local fixture sites (the same rules as the API). |
+| Search `/search` | both roles | Full-text search with a site filter, highlighted titles and snippets, older versions on request, and pages that keep the query. |
+| Document `/documents/{id}` | both roles | Title, site, source URL, version and crawl times, site-specific fields, the cleaned content with its headings, lists, tables, quotes and code, the version history (any older version opens without fetching the site again) and the raw HTML of each fetch, shown as text only. |
+
+Documents from a local fixture site are labelled as such. Viewers never see the admin controls, and the web UI and the API both refuse them on admin routes. Every form is protected against CSRF.
+
+Settings: `API_BASE_URL` (Compose: `http://api:8080`) and `WEB_COOKIE_SECURE`. Logins over plain HTTP are accepted only on localhost; to serve the UI to other machines, put it behind HTTPS and set `WEB_COOKIE_SECURE=true` (the session cookie then also gets the `Secure` flag).
 
 ## Run tests and linters
 

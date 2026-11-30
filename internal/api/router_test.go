@@ -271,6 +271,8 @@ type route struct {
 // sync with the router.
 var routes = []route{
 	{"GET", "/openapi.json", "/openapi.json", "", RoleViewer},
+	{"GET", "/me", "/me", "", RoleViewer},
+	{"GET", "/sites", "/sites", "", RoleViewer},
 	{"POST", "/crawls", "/crawls", `{"urls":["http://fixture-server:8080/"]}`, RoleAdmin},
 	{"GET", "/crawls", "/crawls", "", RoleViewer},
 	{"GET", "/crawls/{id}", "/crawls/7", "", RoleViewer},

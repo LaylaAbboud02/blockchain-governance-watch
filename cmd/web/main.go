@@ -30,7 +30,8 @@ func run() error {
 	}
 	logger := server.NewLogger(os.Stdout, "web", cfg.LogLevel)
 
-	ui, err := webui.New(logger, cfg.APIBaseURL, &http.Client{Timeout: 10 * time.Second})
+	ui, err := webui.New(webui.Options{Logger: logger, APIBaseURL: cfg.APIBaseURL,
+		Client: &http.Client{Timeout: 10 * time.Second}, CookieSecure: cfg.WebCookieSecure})
 	if err != nil {
 		return fmt.Errorf("initializing web UI: %w", err)
 	}
@@ -38,6 +39,6 @@ func run() error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	logger.Info("using REST API", "api_base_url", cfg.APIBaseURL)
+	logger.Info("using REST API", "api_base_url", cfg.APIBaseURL, "cookie_secure", cfg.WebCookieSecure)
 	return server.RunHTTP(ctx, logger, cfg.HTTPAddr, ui.Routes())
 }

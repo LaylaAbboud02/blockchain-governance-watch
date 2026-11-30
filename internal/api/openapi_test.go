@@ -381,9 +381,12 @@ func TestHandlerResponsesMatchTheSpec(t *testing.T) {
 		}
 		check(key, code, rec, rec.Body.Bytes())
 	}
-	a.store.stopped = true // GET /crawls/{id} then includes site_stop
+	a.store.stopped = true // GET /crawls/{id} and GET /sites then include site_stop
 	if rec := a.asViewer(t, "GET", "/crawls/7", ""); rec.Code == http.StatusOK {
 		check("GET /crawls/{id}", "200", rec, rec.Body.Bytes())
+	}
+	if rec := a.asViewer(t, "GET", "/sites", ""); rec.Code == http.StatusOK {
+		check("GET /sites", "200", rec, rec.Body.Bytes())
 	}
 	health := a.do(t, "GET", "/health", "", "", "")
 	check("GET /health", "200", health, health.Body.Bytes())

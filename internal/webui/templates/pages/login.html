@@ -1,0 +1,32 @@
+{{define "content"}}
+<section class="login-card card" aria-labelledby="login-title">
+  <h1 id="login-title">Log in</h1>
+  <p class="muted">Blockchain governance proposals, improvement proposals and discussions collected by the Phase 1 crawler.</p>
+  {{with .Data.Notice}}<div class="banner banner-info" role="status">{{.}}</div>{{end}}
+  {{if .Data.Setup}}
+  <div class="banner banner-error" role="alert">
+    <b>Setup needed: the API accounts are not configured.</b>
+    Set <code>API_ADMIN_USER</code>, <code>API_ADMIN_PASSWORD</code>, <code>API_VIEWER_USER</code> and
+    <code>API_VIEWER_PASSWORD</code> (passwords of 12 to 256 characters) in <code>.env</code>, then restart the API
+    with <code>docker compose up -d api</code>. See the README, section “REST API”.
+  </div>
+  {{end}}
+  {{if .Data.Insecure}}
+  <div class="banner banner-error" role="alert">
+    This page is not served over HTTPS and not on localhost, so logins are refused. Serve the web UI over HTTPS and set
+    <code>WEB_COOKIE_SECURE=true</code>.
+  </div>
+  {{end}}
+  {{with .Data.Error}}<div class="banner banner-error" role="alert">{{.}}</div>{{end}}
+  <form method="post" action="/login" class="form">
+    <input type="hidden" name="csrf" value="{{.Data.Token}}">
+    <input type="hidden" name="next" value="{{.Data.Next}}">
+    <label for="username">User name</label>
+    <input id="username" name="username" type="text" autocomplete="username" required maxlength="256" value="{{.Data.User}}" autofocus>
+    <label for="password">Password</label>
+    <input id="password" name="password" type="password" autocomplete="current-password" required maxlength="256">
+    <button type="submit" class="btn btn-primary">Log in</button>
+  </form>
+  <p class="hint">Two roles: <b>admin</b> (starts crawls, retries failed jobs) and <b>viewer</b> (read only). Accounts are configured on the API.</p>
+</section>
+{{end}}

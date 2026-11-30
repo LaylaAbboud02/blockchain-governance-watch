@@ -69,6 +69,12 @@ type Config struct {
 	// API_ADMIN_PASSWORD, API_VIEWER_USER, API_VIEWER_PASSWORD).
 	APIAdminUser, APIAdminPassword   string
 	APIViewerUser, APIViewerPassword string
+
+	// WebCookieSecure declares that the web UI is served over HTTPS (for
+	// example behind a TLS proxy): its session cookie gets the Secure flag
+	// and logins are accepted from any host. Without it, logins are
+	// accepted only on localhost (WEB_COOKIE_SECURE=true, D-69).
+	WebCookieSecure bool
 }
 
 // Defaults for optional settings.
@@ -177,6 +183,13 @@ func Load(getenv func(string) string) (Config, error) {
 		cfg.BrowserWorker = true
 	default:
 		return Config{}, fmt.Errorf("BROWSER_WORKER: %q must be true or false", v)
+	}
+	switch v := getenv("WEB_COOKIE_SECURE"); v {
+	case "", "false":
+	case "true":
+		cfg.WebCookieSecure = true
+	default:
+		return Config{}, fmt.Errorf("WEB_COOKIE_SECURE: %q must be true or false", v)
 	}
 
 	if err := validateContact(cfg.CrawlerContact); err != nil {

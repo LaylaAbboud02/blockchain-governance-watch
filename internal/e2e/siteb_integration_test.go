@@ -81,8 +81,9 @@ func archiveSite(t *testing.T, serverURL string) sites.Site {
 	return s
 }
 
-// chromePath finds a local Chrome; without one the browser e2e tests are
-// skipped (the CI integration job has no browser yet).
+// chromePath finds a local Chrome. Without one the browser e2e tests
+// (Site B, web UI) are skipped locally, but fail in CI, so they can never
+// be skipped there silently (the runner has Chrome preinstalled).
 func chromePath(t *testing.T) string {
 	t.Helper()
 	var candidates []string
@@ -96,8 +97,12 @@ func chromePath(t *testing.T) string {
 	}
 	for _, p := range candidates {
 		if _, err := os.Stat(p); err == nil {
+			t.Logf("browser: %s", p)
 			return p
 		}
+	}
+	if os.Getenv("CI") != "" {
+		t.Fatal("no Chrome or Chromium found; the browser end-to-end tests must run in CI")
 	}
 	t.Skip("no Chrome or Chromium found; skipping the browser end-to-end tests")
 	return ""

@@ -1,0 +1,34 @@
+{{define "content"}}
+{{with .Data.Raw}}
+<p class="breadcrumb"><a href="/documents/{{.PageID}}">Document #{{.PageID}}</a> › Raw fetch #{{.FetchID}}</p>
+<h1>Raw fetch #{{.FetchID}}</h1>
+{{if $.Data.Local}}<div class="banner banner-fixture">Local fixture: served by the local test server, not the live website.</div>{{end}}
+<dl class="meta card">
+  <div><dt>URL</dt><dd class="url"><code>{{.URL}}</code></dd></div>
+  <div><dt>Site</dt><dd>{{.Site}}</dd></div>
+  <div><dt>Status</dt><dd>HTTP {{.StatusCode}}{{if .NotModified}} (not modified){{end}}</dd></div>
+  <div><dt>Fetched</dt><dd>{{fmtTime .FetchedAt}}</dd></div>
+  <div><dt>Content type</dt><dd>{{if .ContentType}}{{.ContentType}}{{else}}—{{end}}</dd></div>
+  <div><dt>ETag</dt><dd>{{if .ETag}}<code>{{.ETag}}</code>{{else}}—{{end}}</dd></div>
+  <div><dt>Last-Modified</dt><dd>{{if .LastModified}}{{.LastModified}}{{else}}—{{end}}</dd></div>
+  <div><dt>Crawl</dt><dd><a href="/crawls/{{.CrawlID}}">#{{.CrawlID}}</a> · {{.FetchCount}} fetches of this page stored</dd></div>
+</dl>
+{{if .NotModified}}
+<div class="banner banner-info">This was an HTTP 304 answer: the server confirmed the stored copy, so no body was stored.
+  {{with .BodyFetchID}}The confirmed HTML is <a href="/pages/{{$.Data.Raw.PageID}}/raw?fetch_id={{.}}">fetch #{{.}}</a>.{{end}}</div>
+{{end}}
+<p class="note">The HTML below is untrusted scraped data, shown only as escaped text: it is never rendered and none of its scripts, styles or images are loaded.</p>
+{{with .Body}}
+<section class="card">
+  <h2 class="card-title">Response body <span class="muted">({{kb .Size}}{{if .Encoding}}, {{.Encoding}}{{end}})</span></h2>
+  {{if eq .Encoding "utf-8"}}<pre class="raw"><code>{{.Content}}</code></pre>{{else}}<p class="empty">The body is not UTF-8 text, so it is not shown.</p>{{end}}
+</section>
+{{end}}
+{{with .InitialBody}}
+<section class="card">
+  <h2 class="card-title">Initial HTML before rendering <span class="muted">({{kb .Size}})</span></h2>
+  {{if eq .Encoding "utf-8"}}<pre class="raw"><code>{{.Content}}</code></pre>{{else}}<p class="empty">Not UTF-8 text, not shown.</p>{{end}}
+</section>
+{{end}}
+{{end}}
+{{end}}

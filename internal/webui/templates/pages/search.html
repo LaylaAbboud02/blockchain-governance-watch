@@ -1,0 +1,48 @@
+{{define "content"}}
+<div class="page-head"><h1>Search</h1></div>
+<form method="get" action="/search" class="card search-form" role="search">
+  <div class="field field-grow">
+    <label for="q">Keywords</label>
+    <input id="q" name="q" type="search" value="{{.Data.Query}}" maxlength="500" required placeholder="e.g. segregated witness, &quot;soft fork&quot;, taproot -schnorr" {{if not .Data.Searched}}autofocus{{end}}>
+  </div>
+  <div class="field">
+    <label for="site">Site</label>
+    <select id="site" name="site">
+      <option value="">All sites</option>
+      {{range .Data.Sites}}<option value="{{.Name}}" {{if eq .Name $.Data.Site}}selected{{end}}>{{.Name}}{{if .Local}} (local fixture){{end}}</option>{{end}}
+    </select>
+  </div>
+  <label class="choice"><input type="checkbox" name="all_versions" value="1" {{if .Data.AllVersions}}checked{{end}}> Include older versions</label>
+  <button type="submit" class="btn btn-primary">Search</button>
+</form>
+<p class="hint">Full-text search with stemming: quote a phrase for exact words, <code>OR</code> for alternatives, <code>-word</code> to exclude.</p>
+
+{{with .Data.Error}}<div class="banner banner-error" role="alert">{{.}}</div>{{end}}
+{{with .Data.Result}}
+  {{if not .Items}}
+  <div class="empty card">
+    <p><b>No documents match “{{.Query}}”{{if .Site}} on {{.Site}}{{end}}.</b></p>
+    <p>Try fewer or different words{{if .Site}}, search all sites{{end}}{{if not .AllVersions}}, or include older versions{{end}}.</p>
+  </div>
+  {{else}}
+  <p class="result-count" role="status">{{.Total}} result{{if ne .Total 1}}s{{end}} for “{{.Query}}”{{if .Site}} on {{.Site}}{{end}}</p>
+  <ol class="results">
+    {{range .Items}}
+    <li class="card result">
+      <h2 class="result-title"><a href="{{if eq .Version .LatestVersion}}/documents/{{.DocumentID}}{{else}}/documents/{{.DocumentID}}/versions/{{.Version}}{{end}}">{{template "segments" .TitleSegments}}</a></h2>
+      <p class="result-meta">
+        <span class="site">{{.Site}}</span>{{if index $.Data.Local .Site}} <span class="badge badge-fixture">local fixture</span>{{end}}
+        · version {{.Version}}{{if ne .Version .LatestVersion}} (older; <a href="/documents/{{.DocumentID}}">latest is {{.LatestVersion}}</a>){{end}}
+        · crawled {{fmtTime .CrawledAt}}
+      </p>
+      {{if .SnippetSegments}}<p class="snippet">{{template "segments" .SnippetSegments}}</p>{{end}}
+      <p class="result-url muted"><code>{{.URL}}</code></p>
+    </li>
+    {{end}}
+  </ol>
+  {{template "pager" $.Data.Pager}}
+  {{end}}
+{{else}}{{if not .Data.Searched}}
+  <p class="empty">Enter keywords to search the latest version of every stored document.</p>
+{{end}}{{end}}
+{{end}}

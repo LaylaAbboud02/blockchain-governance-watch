@@ -11,8 +11,10 @@
 #
 #   - limiter releases since start >= BUDGET   -> stop the site (budget used up)
 #   - crawl URLs > SEEDS, or more than one new crawl -> stop the site
-#   - any stored response other than HTTP 200  -> stop the site
-#   - any failed crawl URL                     -> stop the site
+#   - stored responses other than HTTP 200 > ALLOW_FAILED -> stop the site
+#   - failed crawl URLs > ALLOW_FAILED                     -> stop the site
+#     (ALLOW_FAILED defaults to 0, as for the pilot stages; the full crawl
+#     tolerates a few explained failures, docs/compliance.md)
 #   - a site stop recorded by the crawler      -> report it
 #
 # It stops the site through a crawlctl container started in advance, so the
@@ -37,6 +39,8 @@ REPO=$(cd "$HERE/../.." && pwd)
 cd "$REPO"
 SITE=${SITE:-bitcointalk}
 HOST=${HOST:-bitcointalk.org}
+ALLOW_FAILED=${ALLOW_FAILED:-0}
+case $ALLOW_FAILED in *[!0-9]* | "") echo "ALLOW_FAILED must be a number" >&2; exit 2 ;; esac
 PG=blockchain-governance-watch-postgres-1
 RD=blockchain-governance-watch-redis-1
 CTL=bgw-pilot-ctl
@@ -69,7 +73,7 @@ fi
 
 BASE=${BASE:-$(seq_now)}
 AFTER=${AFTER_CRAWL:-$(sql "SELECT coalesce(max(id), 0) FROM crawls")}
-log "watchdog start: budget $BUDGET request(s), $SEEDS seed(s), limiter counter base $BASE, crawls after $AFTER"
+log "watchdog start: budget $BUDGET request(s), $SEEDS crawl URL(s) at most, $ALLOW_FAILED failure(s) allowed, limiter counter base $BASE, crawls after $AFTER"
 
 while :; do
 	t=$(now)
@@ -93,8 +97,8 @@ while :; do
 	[ "$delta" -ge "$BUDGET" ] && reason="$reason; request budget reached ($delta of $BUDGET releases)"
 	[ "$crawls" -gt 1 ] && reason="$reason; more than one new crawl ($crawls)"
 	[ "$urls" -gt "$SEEDS" ] && reason="$reason; crawl URLs beyond the seeds ($urls > $SEEDS)"
-	[ "$non200" -gt 0 ] && reason="$reason; non-200 response stored ($non200)"
-	[ "$failed" -gt 0 ] && reason="$reason; failed crawl URL ($failed)"
+	[ "$non200" -gt "$ALLOW_FAILED" ] && reason="$reason; non-200 responses stored ($non200 > $ALLOW_FAILED)"
+	[ "$failed" -gt "$ALLOW_FAILED" ] && reason="$reason; failed crawl URLs ($failed > $ALLOW_FAILED)"
 	reason=${reason#; }
 	if [ -n "$reason" ]; then
 		stop_site "$reason"

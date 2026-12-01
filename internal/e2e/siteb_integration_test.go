@@ -26,7 +26,8 @@ import (
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/worker"
 )
 
-// archiveSiteName is Site B's practice copy (archiveSite).
+// archiveSiteName is GovTool's practice copy (archiveSite). GovTool was the
+// provisional Site B until D-79; its adapter stays tested on local data.
 const archiveSiteName = "govtool-practice"
 
 // archiveServer serves the synthetic budget-proposal archive and counts
@@ -40,8 +41,13 @@ type archiveServer struct {
 
 func newArchiveServer(t *testing.T, proposals int) *archiveServer {
 	t.Helper()
+	return newCountingArchive(t, govtool.SyntheticArchive{Proposals: proposals}.Handler())
+}
+
+// newCountingArchive serves h and counts requests per URI and User-Agent.
+func newCountingArchive(t *testing.T, h http.Handler) *archiveServer {
+	t.Helper()
 	s := &archiveServer{hits: map[string]int{}, uas: map[string]bool{}}
-	h := govtool.SyntheticArchive{Proposals: proposals}.Handler()
 	s.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		s.mu.Lock()
 		s.hits[r.URL.RequestURI()]++
@@ -66,9 +72,12 @@ func (s *archiveServer) snapshot() (map[string]int, map[string]bool) {
 	return hits, uas
 }
 
-// archiveSite is the production Site B definition, unchanged except for its
-// origin (a local server), the Local flag, enabled fetching and a fast rate:
-// same adapter, render selectors, "Read more" click, link rules and limits.
+// archiveSite is the GovTool definition, unchanged except for its origin (a
+// local server), the Local flag, enabled fetching, a fast rate and its
+// robots.txt requirement: the synthetic archive reproduces GovTool's HTML
+// robots.txt, which the requirement refuses (TestGovToolStaysBlocked); the
+// practice run exercises the browser path only. Same adapter, render
+// selectors, "Read more" click, link rules and limits.
 func archiveSite(t *testing.T, serverURL string) sites.Site {
 	t.Helper()
 	u, err := url.Parse(serverURL)
@@ -78,6 +87,7 @@ func archiveSite(t *testing.T, serverURL string) sites.Site {
 	s := govtool.Site()
 	s.Name, s.Scheme, s.Host = archiveSiteName, u.Scheme, u.Host
 	s.FetchEnabled, s.Local, s.RateInterval = true, true, time.Millisecond
+	s.RequireRobotsTxt = false
 	return s
 }
 
@@ -129,8 +139,8 @@ func newBrowserHandler(t *testing.T, st *store.Store, rdb *redis.Client, registr
 	return worker.NewHandler(st, registry, fetch.Methods{sites.FetchBrowser: bf}, logger)
 }
 
-// TestSiteBPracticeRun crawls a synthetic budget-proposal archive with the
-// production Site B definition (local origin) through the dispatcher, the
+// TestGovToolPracticeRun crawls a synthetic budget-proposal archive with the
+// GovTool definition (local origin) through the dispatcher, the
 // browser queue and two browser workers, with the robots.txt checker, the
 // shared limiter and the site-wide stop: 150 proposals, found through the
 // rendered list page, each rendered, expanded and stored as a valid
@@ -138,7 +148,7 @@ func newBrowserHandler(t *testing.T, st *store.Store, rdb *redis.Client, registr
 // initial_body) and present in the rendered DOM (body). The plain-HTTP
 // worker receives no task. SYNTHETIC documents only: this says nothing
 // about the real site.
-func TestSiteBPracticeRun(t *testing.T) {
+func TestGovToolPracticeRun(t *testing.T) {
 	const proposals = 150
 	p := newPipeline(t, options{workers: 1, dispatch: true, archive: proposals, browserWorkers: 2})
 	seed := p.archive.URL + "/budget_discussion"

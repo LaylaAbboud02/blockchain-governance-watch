@@ -106,6 +106,13 @@ func extractCall(series string, number int, page *goquery.Document) (document.Do
 		case strings.Contains(label, "summary"):
 			summary = true
 		}
+		// On the real ACD pages the decisions are a subsection of the
+		// expanded summary, not a card of their own.
+		if s.content.Find("h2, h3, h4").FilterFunction(func(_ int, h *goquery.Selection) bool {
+			return strings.Contains(strings.ToLower(h.Text()), "decision")
+		}).Length() > 0 {
+			decisions = true
+		}
 	}
 	fields["summary"] = summary
 	fields["key_decisions"] = decisions
@@ -154,7 +161,10 @@ type section struct {
 // editorialSections returns the call's editorial cards in page order: each
 // collapsible card (a button with aria-controls="call-...", expanded by the
 // browser) with its controlled content, and any card headed "... decisions"
-// that is not collapsible. The transcript and the chat log are not editorial.
+// that is not collapsible. A "Decisions" heading inside a card already
+// taken (the real pages' summary has one) is part of that card, not a card
+// of its own, so its content is not taken twice. The transcript and the
+// chat log are not editorial.
 func editorialSections(page *goquery.Document) []section {
 	var out []section
 	seen := map[string]bool{}
@@ -177,7 +187,7 @@ func editorialSections(page *goquery.Document) []section {
 			return
 		}
 		for _, s := range out {
-			if s.label == label {
+			if s.label == label || s.content.Contains(h.Get(0)) {
 				return
 			}
 		}

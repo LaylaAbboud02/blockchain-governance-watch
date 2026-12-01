@@ -33,6 +33,9 @@ func forkcastSite(t *testing.T, serverURL string) sites.Site {
 	s := production.SiteB()
 	s.Name, s.Scheme, s.Host = forkcastSiteName, u.Scheme, u.Host
 	s.Local, s.RateInterval, s.RenderTimeout = true, time.Millisecond, 10*time.Second
+	// Scaled down like the rate; still not the default, so the site's own
+	// transport (D-82) is the one used.
+	s.TLSHandshakeTimeout = 2 * time.Second
 	if !s.PilotOnly || !s.RequireRobotsTxt || !s.FetchEnabled {
 		t.Fatal("the practice copy must keep Site B's safeguards")
 	}

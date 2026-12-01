@@ -116,6 +116,11 @@ type Site struct {
 	// a shorter RENDER_TIMEOUT refuses the site before any network access.
 	// 0 means no requirement.
 	RenderTimeout time.Duration
+	// TLSHandshakeTimeout bounds the TLS handshake of each connection to the
+	// site; the whole fetch's bound grows by the time it adds over the
+	// fetcher's default (D-82). 0 means the default (10 s). A browser
+	// site's RenderTimeout must leave room for one handshake this slow.
+	TLSHandshakeTimeout time.Duration
 	// FetchEnabled allows network requests to this site. It is false for every
 	// real site until live crawling is explicitly authorized (D-27, D-32,
 	// D-49). Tests enable it for local servers.
@@ -212,8 +217,9 @@ func (s Site) Validate() error {
 		if s.RenderSettle < 0 || s.RenderMaxRequests < 0 || s.RenderTimeout < 0 {
 			errs = append(errs, errors.New("negative render settle, request limit or timeout"))
 		}
-		if s.RenderTimeout > 0 && s.RenderTimeout < time.Duration(s.renderMaxRequests())*s.RateInterval {
-			errs = append(errs, fmt.Errorf("render timeout %v is shorter than %d requests at %v", s.RenderTimeout, s.renderMaxRequests(), s.RateInterval))
+		if need := time.Duration(s.renderMaxRequests())*s.RateInterval + s.TLSHandshakeTimeout; s.RenderTimeout > 0 && s.RenderTimeout < need {
+			errs = append(errs, fmt.Errorf("render timeout %v is shorter than %d requests at %v plus one TLS handshake of %v",
+				s.RenderTimeout, s.renderMaxRequests(), s.RateInterval, s.TLSHandshakeTimeout))
 		}
 		if (strings.TrimSpace(s.RenderClick) == "") != (strings.TrimSpace(s.RenderClickWait) == "") {
 			errs = append(errs, errors.New("render click and render click wait selectors go together"))
@@ -232,6 +238,9 @@ func (s Site) Validate() error {
 	}
 	if s.RateInterval < 0 {
 		errs = append(errs, fmt.Errorf("negative rate interval %v", s.RateInterval))
+	}
+	if s.TLSHandshakeTimeout < 0 {
+		errs = append(errs, fmt.Errorf("negative TLS handshake timeout %v", s.TLSHandshakeTimeout))
 	}
 	if err := errors.Join(errs...); err != nil {
 		return fmt.Errorf("site %q: %w", s.Name, err)

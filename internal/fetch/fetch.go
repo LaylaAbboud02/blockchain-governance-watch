@@ -29,6 +29,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -200,11 +201,17 @@ type Fetcher struct {
 	transport http.RoundTripper
 	// pilotTransport serves pilot-only sites (D-77): see newPilotTransport.
 	pilotTransport *http.Transport
-	timeout        time.Duration
-	maxBytes       int64
-	contact        string
-	userAgent      string
-	maxRedirects   int
+	// tlsSessions lets pilot connections resume a TLS session (D-82).
+	tlsSessions tls.ClientSessionCache
+	// slowTLS holds the transports of sites with their own TLS handshake
+	// timeout (Site.TLSHandshakeTimeout, D-82), created on first use.
+	slowTLSMu    sync.Mutex
+	slowTLS      map[transportKey]*http.Transport
+	timeout      time.Duration
+	maxBytes     int64
+	contact      string
+	userAgent    string
+	maxRedirects int
 	// seq numbers requests when there is no limiter (tests only).
 	seq atomic.Int64
 }
@@ -214,8 +221,15 @@ type Fetcher struct {
 // disabled. Go's transport retries an idempotent request by itself only on
 // a reused connection; with no connection reuse that never happens, so each
 // request released by the pilot budget is sent at most once.
-func newPilotTransport() *http.Transport {
+//
+// Each fresh connection may resume an earlier TLS session from sessions
+// (D-82): a shorter handshake, no certificate exchange. Resumption is a TLS
+// feature of the new connection, not connection reuse, so it does not
+// enable the transport's retry; Go's client never sends TLS 1.3 early
+// data, so no request is replayed either.
+func newPilotTransport(sessions tls.ClientSessionCache) *http.Transport {
 	return &http.Transport{
+		TLSClientConfig:       &tls.Config{ClientSessionCache: sessions},
 		Proxy:                 http.ProxyFromEnvironment,
 		DialContext:           (&net.Dialer{Timeout: dialTimeout}).DialContext,
 		TLSHandshakeTimeout:   tlsHandshakeTimeout,
@@ -227,13 +241,54 @@ func newPilotTransport() *http.Transport {
 	}
 }
 
+// pilotTLSSessions is how many TLS sessions the pilot transports keep.
+const pilotTLSSessions = 64
+
+// transportKey names a transport with its own TLS handshake timeout.
+type transportKey struct {
+	pilot     bool
+	handshake time.Duration
+}
+
 // transportFor returns the transport for a site's requests: the pilot
-// transport for pilot-only sites, the shared one for every other site.
+// transport for pilot-only sites, the shared one for every other site. A
+// site with its own TLS handshake timeout gets a copy of that transport
+// with the timeout changed and nothing else (D-82).
 func (f *Fetcher) transportFor(site sites.Site) http.RoundTripper {
-	if site.PilotOnly {
-		return f.pilotTransport
+	d := site.TLSHandshakeTimeout
+	if d == 0 || d == tlsHandshakeTimeout {
+		if site.PilotOnly {
+			return f.pilotTransport
+		}
+		return f.transport
 	}
-	return f.transport
+	key := transportKey{pilot: site.PilotOnly, handshake: d}
+	f.slowTLSMu.Lock()
+	defer f.slowTLSMu.Unlock()
+	if t, ok := f.slowTLS[key]; ok {
+		return t
+	}
+	var t *http.Transport
+	if site.PilotOnly {
+		t = newPilotTransport(f.tlsSessions)
+	} else if shared, ok := f.transport.(*http.Transport); ok {
+		t = shared.Clone()
+	} else {
+		return f.transport // a test transport: it has no handshake timeout to change
+	}
+	t.TLSHandshakeTimeout = d
+	if f.slowTLS == nil {
+		f.slowTLS = map[transportKey]*http.Transport{}
+	}
+	f.slowTLS[key] = t
+	return t
+}
+
+// fetchTimeout bounds one whole fetch of the site: Options.Timeout, plus the
+// extra handshake time the site allows over the default (D-82), so a slow
+// handshake does not use up the time for the response.
+func (f *Fetcher) fetchTimeout(site sites.Site) time.Duration {
+	return f.timeout + max(0, site.TLSHandshakeTimeout-tlsHandshakeTimeout)
 }
 
 // New returns a Fetcher with its own HTTP transport.
@@ -260,12 +315,14 @@ func New(opts Options) (*Fetcher, error) {
 		MaxIdleConnsPerHost:   2,
 		IdleConnTimeout:       90 * time.Second,
 	}
+	sessions := tls.NewLRUClientSessionCache(pilotTLSSessions)
 	return &Fetcher{
 		gate:           opts.Gate,
 		limiter:        opts.Limiter,
 		stopper:        opts.Stopper,
 		transport:      transport,
-		pilotTransport: newPilotTransport(),
+		pilotTransport: newPilotTransport(sessions),
+		tlsSessions:    sessions,
 		timeout:        opts.Timeout,
 		maxBytes:       opts.MaxBytes,
 		contact:        strings.TrimSpace(opts.Contact),
@@ -442,7 +499,7 @@ func (f *Fetcher) fetch(ctx context.Context, site sites.Site, rawURL string, o F
 	}
 
 	parent := ctx
-	ctx, cancel := context.WithTimeout(ctx, f.timeout)
+	ctx, cancel := context.WithTimeout(ctx, f.fetchTimeout(site))
 	defer cancel()
 	extra := http.Header{}
 	if o.Conditional.ETag != "" {
@@ -552,7 +609,7 @@ func (f *Fetcher) FetchRobots(ctx context.Context, site sites.Site) (*RobotsResu
 	}
 
 	parent := ctx
-	ctx, cancel := context.WithTimeout(ctx, f.timeout)
+	ctx, cancel := context.WithTimeout(ctx, f.fetchTimeout(site))
 	defer cancel()
 	resp, ticket, err := f.send(ctx, site, requested, false, site.CheckRobots, ticket, "text/plain, */*;q=0.5", nil)
 	if err != nil {

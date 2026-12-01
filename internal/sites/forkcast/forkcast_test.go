@@ -161,6 +161,9 @@ func localSite(t *testing.T, serverURL string) sites.Site {
 	s := Site()
 	s.Name, s.Scheme, s.Host = "forkcast-practice", u.Scheme, u.Host
 	s.FetchEnabled, s.Local, s.RateInterval, s.RenderTimeout = true, true, time.Millisecond, 10*time.Second
+	// Scaled down like the rate; still not the default, so the site's own
+	// transport (D-82) is the one used.
+	s.TLSHandshakeTimeout = 2 * time.Second
 	if err := s.Validate(); err != nil {
 		t.Fatal(err)
 	}

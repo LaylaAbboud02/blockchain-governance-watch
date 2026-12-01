@@ -82,6 +82,11 @@ const (
 	// RenderSettle waits for the call's data files after the first
 	// transcript line appears, so a summary loaded later is not missed.
 	RenderSettle = time.Second
+	// TLSHandshakeTimeout (D-82): two live pilot attempts on 2026-12-01
+	// stopped on a script whose TLS handshake exceeded the default 10 s
+	// (cause not established). 30 s tolerates a slow handshake; a render
+	// still fits in RenderTimeout (40 requests at 2 s plus one 30 s handshake).
+	TLSHandshakeTimeout = 30 * time.Second
 )
 
 // Render selectors, from the pages rendered on 2026-12-01.
@@ -101,18 +106,19 @@ const (
 // it, pilot-only (production.SiteB).
 func Site() sites.Site {
 	return sites.Site{
-		Name:              Name,
-		Scheme:            "https",
-		Host:              Host,
-		Method:            sites.FetchBrowser,
-		RenderWait:        RenderWait,
-		RenderClick:       renderClick,
-		RenderClickWait:   renderClickWait,
-		RenderSettle:      RenderSettle,
-		RenderMaxRequests: RenderMaxRequests,
-		RenderTimeout:     RenderTimeout,
-		FetchEnabled:      false,
-		RequireRobotsTxt:  true,
+		Name:                Name,
+		Scheme:              "https",
+		Host:                Host,
+		Method:              sites.FetchBrowser,
+		RenderWait:          RenderWait,
+		RenderClick:         renderClick,
+		RenderClickWait:     renderClickWait,
+		RenderSettle:        RenderSettle,
+		RenderMaxRequests:   RenderMaxRequests,
+		RenderTimeout:       RenderTimeout,
+		TLSHandshakeTimeout: TLSHandshakeTimeout,
+		FetchEnabled:        false,
+		RequireRobotsTxt:    true,
 		// Script and data responses are not stored, so the watchdog cannot
 		// see them: the crawler stops on the first 429 or 5xx itself (D-81).
 		StopOnFirstServerError: true,

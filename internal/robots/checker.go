@@ -7,8 +7,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"mime"
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
 
 	"github.com/redis/go-redis/v9"
@@ -88,6 +90,9 @@ const (
 	stateRules       state = "rules"       // 2xx: parse and apply the body
 	stateAllowAll    state = "allow_all"   // 4xx except 401, 403 and 429: no restrictions (RFC 9309 §2.3.1.3)
 	stateUnavailable state = "unavailable" // 429, 5xx, network error: fetch nothing (§2.3.1.4); also 401 and 403 (D-53)
+	// stateInvalid: the site requires a valid robots.txt (RequireRobotsTxt)
+	// and the response is not one: fetch nothing (D-60, D-79).
+	stateInvalid state = "invalid"
 )
 
 type entry struct {
@@ -128,6 +133,8 @@ func (c *Checker) Allow(ctx context.Context, site sites.Site, rawURL string) err
 			return nil
 		}
 		return fmt.Errorf("%w: %s", fetch.ErrDisallowed, target)
+	case stateInvalid:
+		return fmt.Errorf("%w: %s", fetch.ErrRobotsInvalid, e.Reason)
 	default:
 		return &fetch.UnavailableError{Err: errors.New(e.Reason), After: ttl}
 	}
@@ -231,6 +238,13 @@ func (c *Checker) fetchAndStore(ctx context.Context, site sites.Site, key string
 		}
 		// Network error, timeout, TLS, or a redirect off the site: unreachable.
 		e.State, e.Reason, ttl = stateUnavailable, err.Error(), c.opts.UnavailableTTL
+	case site.RequireRobotsTxt && !validRobotsTxt(res):
+		// Not permission to crawl (D-60): only a real robots.txt is. Kept
+		// briefly, so a corrected file is seen soon; 429/5xx stay temporary.
+		e.State, e.Status = stateInvalid, res.StatusCode
+		e.Reason = fmt.Sprintf("HTTP %d (%s) for %s is not a plain-text robots.txt, which this site requires",
+			res.StatusCode, res.ContentType, res.URL)
+		ttl = c.opts.UnavailableTTL
 	case res.StatusCode >= 200 && res.StatusCode < 300:
 		e.State, e.Status, e.Body = stateRules, res.StatusCode, string(res.Body)
 	case res.StatusCode == http.StatusTooManyRequests || res.StatusCode >= 500:
@@ -261,6 +275,25 @@ func (c *Checker) fetchAndStore(ctx context.Context, site sites.Site, key string
 		return entry{}, 0, fmt.Errorf("robots: writing the cache: %w", err)
 	}
 	return e, ttl, nil
+}
+
+// validRobotsTxt reports whether a response is a real robots.txt for a site
+// that requires one (D-79): HTTP 2xx, media type text/plain, and a body
+// that does not start like an HTML document. A 429 or 5xx is not judged
+// here: it stays "unavailable" (temporary), and 401/403 stop the site.
+func validRobotsTxt(res *fetch.RobotsResult) bool {
+	if res.StatusCode == http.StatusTooManyRequests || res.StatusCode >= 500 {
+		return true
+	}
+	if res.StatusCode < 200 || res.StatusCode >= 300 {
+		return res.StatusCode == http.StatusUnauthorized || res.StatusCode == http.StatusForbidden
+	}
+	mediaType, _, err := mime.ParseMediaType(res.ContentType)
+	if err != nil || mediaType != "text/plain" {
+		return false
+	}
+	// robots.txt lines never start with "<"; an HTML page always does.
+	return !strings.HasPrefix(strings.TrimSpace(string(res.Body)), "<")
 }
 
 // releaseLock deletes the lock only if this worker still holds it.

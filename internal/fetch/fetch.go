@@ -366,6 +366,10 @@ type FetchOptions struct {
 	// Accept replaces the default Accept header (HTML). The browser fetcher
 	// sets it for the scripts and data requests of a page.
 	Accept string
+	// CrawlID is the crawl the request belongs to. The browser fetcher
+	// keeps its script cache for one crawl at a time (D-84); 0 means no
+	// cache. The HTTP fetcher ignores it.
+	CrawlID int64
 }
 
 // Result is a completed HTTP exchange: a response arrived and its body was
@@ -377,9 +381,16 @@ type Result struct {
 	RequestedURL string
 	// FinalURL is the normalized URL of the last response, after same-site
 	// redirects. It equals RequestedURL when there was no redirect.
-	FinalURL     string
-	StatusCode   int
-	FetchedAt    time.Time
+	FinalURL   string
+	StatusCode int
+	FetchedAt  time.Time
+	// RequestedAt is when the request that produced the final response was
+	// sent; with FetchedAt (when its body had been read) it bounds the
+	// response's age (RFC 9111 4.2.3, D-84).
+	RequestedAt time.Time
+	// Header is the final response's header, for decisions that need more
+	// than the fields above (Cache-Control, Date, Age, Vary, Set-Cookie).
+	Header       http.Header
 	ContentType  string
 	ETag         string
 	LastModified string
@@ -397,6 +408,50 @@ type Result struct {
 	// RetryAfter is the server's Retry-After delay, when it sent a valid one.
 	// Honoring it is the retry policy's job (Milestone 4; required before live crawling, D-36).
 	RetryAfter time.Duration
+	// Browser is set for a page rendered by the browser fetcher: how its
+	// requests were answered (D-84).
+	Browser *BrowserStats
+}
+
+// BrowserStats accounts for one rendered page (D-84). Releases counts the
+// network requests released by the limiter while the page was fetched and
+// rendered: the page, its live scripts and data files, a robots.txt
+// refresh and same-site redirects, including releases whose connection then
+// failed. Cache hits send nothing and release nothing. Live and CacheHits
+// together are the page's resource requests, bounded by Limit.
+type BrowserStats struct {
+	Releases  int64
+	Live      int
+	CacheHits int
+	Limit     int
+	// Stored and NotStorable count the page's live responses to cacheable
+	// scripts that were and were not stored; ScriptCacheControl is the
+	// Cache-Control of the first of them, as evidence of what the site
+	// sends.
+	Stored             int
+	NotStorable        int
+	ScriptCacheControl string
+}
+
+// Releases counts the requests a fetcher releases under one context
+// (WithReleases). It is safe for concurrent use.
+type Releases struct{ n atomic.Int64 }
+
+// Count returns the number of releases counted so far.
+func (r *Releases) Count() int64 { return r.n.Load() }
+
+type releasesKey struct{}
+
+// WithReleases returns a context under which every request released by a
+// Fetcher (robots.txt and redirects included) is counted in r.
+func WithReleases(ctx context.Context, r *Releases) context.Context {
+	return context.WithValue(ctx, releasesKey{}, r)
+}
+
+func countRelease(ctx context.Context) {
+	if r, ok := ctx.Value(releasesKey{}).(*Releases); ok {
+		r.n.Add(1)
+	}
 }
 
 // Kind classifies a fetch that did not produce a Result.
@@ -516,6 +571,7 @@ func (f *Fetcher) fetch(ctx context.Context, site sites.Site, rawURL string, o F
 	if o.Accept != "" {
 		accept = o.Accept
 	}
+	requestedAt := time.Now().UTC()
 	resp, ticket, err := f.send(ctx, site, requested, true, check, ticket, accept, extra)
 	if err != nil {
 		return nil, err
@@ -550,6 +606,8 @@ func (f *Fetcher) fetch(ctx context.Context, site sites.Site, rawURL string, o F
 		FinalURL:     final,
 		StatusCode:   resp.StatusCode,
 		FetchedAt:    time.Now().UTC(),
+		RequestedAt:  requestedAt,
+		Header:       resp.Header.Clone(),
 		ContentType:  resp.Header.Get("Content-Type"),
 		ETag:         resp.Header.Get("ETag"),
 		LastModified: resp.Header.Get("Last-Modified"),
@@ -695,16 +753,52 @@ func (f *Fetcher) policies(ctx context.Context, site sites.Site, target string, 
 		if err != nil {
 			return Ticket{}, err
 		}
+		countRelease(ctx)
 		return Ticket{Seq: seq}, nil
 	}
 	if f.limiter == nil {
+		countRelease(ctx)
 		return Ticket{Seq: f.seq.Add(1)}, nil
 	}
 	seq, err := f.limiter.Claim(ctx, site.Host, site.RateInterval, recheck)
 	if err != nil {
 		return Ticket{}, err
 	}
+	countRelease(ctx)
 	return Ticket{Seq: seq}, nil
+}
+
+// AuthorizeCached runs the checks of a resource request of a browser page
+// (FetchResourceForBrowser) that do not send anything: the fetch method,
+// the origin and live-fetch gate, the site's resource scope, the crawler
+// contact, robots.txt and the site-wide stop. The browser fetcher calls it
+// before answering a request from its script cache (D-84): a cached answer
+// is refused exactly where a live request would be, with the same error
+// kinds. It returns the normalized URL. Nothing is released or claimed (a
+// cached answer sends nothing), but robots.txt may be fetched, as for a
+// live request, if its cached result has expired. Fails closed when the
+// gate or the stop cannot be checked.
+func (f *Fetcher) AuthorizeCached(ctx context.Context, site sites.Site, rawURL string) (string, error) {
+	requested, err := f.checkSite(site, rawURL, site.CheckResource, sites.FetchBrowser)
+	if err != nil {
+		return "", err
+	}
+	if f.gate != nil {
+		if err := f.gate.Allow(ctx, site, requested); err != nil {
+			return "", policyError(requested, err)
+		}
+	}
+	if f.stopper != nil {
+		if err := f.stopper.Authorize(ctx, site); err != nil {
+			return "", policyError(requested, err)
+		}
+	}
+	if site.PilotOnly {
+		if _, ok := f.limiter.(PilotLimiter); !ok {
+			return "", policyError(requested, fmt.Errorf("%w: site %q is pilot-only and this fetcher has no pilot-capable limiter", sites.ErrPilotRefused, site.Name))
+		}
+	}
+	return requested, nil
 }
 
 // observe reports a response to the Stopper. A stop becomes a KindStopped

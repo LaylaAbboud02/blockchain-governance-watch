@@ -145,6 +145,9 @@ type policies struct {
 	observed   []string
 	disallow   func(url string) bool
 	stopOn     func(url string) bool
+	// stopFrom, when positive, makes the site stopped from this Authorize
+	// call on (counting from 1).
+	stopFrom int
 }
 
 func (p *policies) Allow(_ context.Context, _ sites.Site, rawURL string) error {
@@ -175,6 +178,9 @@ func (p *policies) Authorize(context.Context, sites.Site) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.authorized++
+	if p.stopFrom > 0 && p.authorized >= p.stopFrom {
+		return pagefetch.ErrSiteStopped
+	}
 	return nil
 }
 

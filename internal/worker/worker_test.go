@@ -645,6 +645,19 @@ func TestBrowserSitesAreNeverFetchedConditionally(t *testing.T) {
 	}
 }
 
+// Every fetch carries its crawl's ID, which scopes the browser's script
+// cache to one crawl (D-84).
+func TestFetchCarriesTheCrawlID(t *testing.T) {
+	st := &fakeStore{row: pendingRow()}
+	f := &fakeFetcher{res: result(200, fetch.OK, "body")}
+	if err := runWith(t, testRegistry(t), st, f); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.opts) != 1 || f.opts[0].CrawlID != pendingRow().CrawlID {
+		t.Errorf("request options = %+v, want crawl ID %d", f.opts, pendingRow().CrawlID)
+	}
+}
+
 func TestNotModifiedCompletesFromTheLatestLinkSet(t *testing.T) {
 	st := &fakeStore{row: incrementalRow(), rep: storedRep}
 	if err := run(t, st, &fakeFetcher{res: notModified()}, firstOfThree); err != nil {

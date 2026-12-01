@@ -2,6 +2,7 @@ package sites
 
 import (
 	"errors"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -51,6 +52,10 @@ func TestSiteValidate(t *testing.T) {
 			IsListing: func(string) bool { return true }},
 		"negative limits": {Name: "x", Scheme: "https", Host: "bips.dev", Method: FetchHTTP, Extract: noopExtract,
 			Limits: Limits{MaxPages: -1}},
+		"cacheable scripts on HTTP site": {Name: "x", Scheme: "https", Host: "bips.dev", Method: FetchHTTP,
+			CacheableScript: regexp.MustCompile(`^/a\.js$`), Extract: noopExtract},
+		"unanchored cacheable scripts": {Name: "x", Scheme: "https", Host: "gov.example", Method: FetchBrowser,
+			RenderWait: "#content", CacheableScript: regexp.MustCompile(`/_astro/.*\.js`), Extract: noopExtract},
 		"host with userinfo":   testSite("x", "https", "user@bips.dev", false),
 		"trailing dot in host": testSite("x", "https", "bips.dev.", false),
 	}

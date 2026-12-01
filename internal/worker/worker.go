@@ -173,6 +173,7 @@ func (h *Handler) ProcessTask(ctx context.Context, t *asynq.Task) error {
 func (h *Handler) fetchAndRecord(ctx context.Context, log *slog.Logger, site sites.Site, cu store.CrawlURL, a Attempt,
 	listing bool, rep *store.Representation, opts fetch.FetchOptions, recovering bool) error {
 	start := time.Now()
+	opts.CrawlID = cu.CrawlID // scopes the browser's script cache (D-84)
 	res, err := h.fetcher.FetchWith(ctx, site, cu.URL, opts)
 	if err != nil {
 		var fe *fetch.Error
@@ -193,6 +194,12 @@ func (h *Handler) fetchAndRecord(ctx context.Context, log *slog.Logger, site sit
 	}
 	log = log.With("status", res.StatusCode, "final_url", res.FinalURL, "fetch_ms", time.Since(start).Milliseconds(),
 		"conditional", res.Conditional)
+	if b := res.Browser; b != nil {
+		// Accounting for a rendered page (D-84): network releases, and its
+		// resource requests answered live or from the script cache.
+		log = log.With("releases", b.Releases, "live_resources", b.Live, "cache_hits", b.CacheHits, "resource_limit", b.Limit,
+			"scripts_stored", b.Stored, "scripts_not_storable", b.NotStorable, "script_cache_control", b.ScriptCacheControl)
+	}
 
 	switch res.Outcome {
 	case fetch.OK:

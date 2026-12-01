@@ -22,7 +22,16 @@
 #       stopped and the services are stopped before exiting
 #   scripts/siteb/crawl.sh submit EVIDENCE_DIR
 #       submits the one crawl (the calls listing; pilot: 3 pages, full: 121;
-#       depth 1) after re-checking the gates; one submission per setup
+#       depth 1) after re-checking the gates; one submission per setup. If
+#       any check or the submission fails, Site B and the services are
+#       stopped (as after a failed setup)
+#
+# Images and binaries are verified as running, not only as built: the
+# dispatcher and the crawlctl helper containers must run the current images
+# and contain this version's Site B markers; the browser worker is built
+# from a clean checkout at HEAD and checked the same way. A stopped helper
+# container left by an earlier run is removed (it holds no data) and a new
+# one is started; a running helper on an older image is refused.
 #   scripts/siteb/crawl.sh finish EVIDENCE_DIR
 #       stops the browser worker and the dispatcher, stops Site B, records
 #       the counters, clears the stage, stops the helper and the watchdog,
@@ -46,6 +55,11 @@ HOST_RD_PORT=${HOST_REDIS_PORT:-56380}
 CHROME=${CHROME_PATH:-/Applications/Google Chrome.app/Contents/MacOS/Google Chrome}
 # Crawl URL errors that stop Site B at once, besides the watchdog's own.
 SERIOUS='no valid robots.txt|outside the site.s crawl scope|render timeout too short'
+WATCHDOG=scripts/sitec/pilot-watchdog.sh
+# Strings only this version's binaries contain (error messages, not comments).
+MARK_DISPATCHER='forkcast.org'
+MARK_CTL='use pilot-set -scope'
+MARK_WORKER='this site stops on its first 429 or 5xx response'
 umask 077
 
 die() {
@@ -97,10 +111,16 @@ check() {
 	grep -qE '^CRAWLER_CONTACT=[^@ ]+@[^@ ]+\.[^@ ]+$' .env || die "CRAWLER_CONTACT is not set in .env"
 	v=$(docker compose --profile tools config 2>/dev/null | grep -cE 'CRAWLER_CONTACT: [^@ ]+@[^@ ]+\.[^@ ]+' || true)
 	[ "$v" -ge 3 ] || die "CRAWLER_CONTACT is not set for the dispatcher and crawlctl"
-	docker run --rm --entrypoint sh "${PROJECT}_dispatcher" -c "grep -q 'forkcast.org' /usr/local/bin/app" ||
+	docker run --rm --entrypoint sh "${PROJECT}_dispatcher" -c "grep -q '$MARK_DISPATCHER' /usr/local/bin/app" ||
 		die "the dispatcher image does not know Site B; rebuild it from this branch"
-	docker run --rm --entrypoint sh "${PROJECT}_crawlctl" -c "grep -q 'use pilot-set -scope' /usr/local/bin/app && grep -q 'forkcast.org' /usr/local/bin/app" ||
+	docker run --rm --entrypoint sh "${PROJECT}_crawlctl" -c "grep -q '$MARK_CTL' /usr/local/bin/app && grep -q '$MARK_DISPATCHER' /usr/local/bin/app" ||
 		die "the crawlctl image lacks Site B's stage rules (D-80); rebuild it from this branch"
+	case $(helper_state) in
+	"") ;;
+	running) running_image_ok "$CTL" "${PROJECT}_crawlctl" || die "the running helper $CTL is not on the current crawlctl image; stop it (docker stop $CTL) after review" ;;
+	*) echo "note: a stopped helper container $CTL exists; setup removes it and starts a new one" >&2 ;;
+	esac
+	[ -z "$(git status --porcelain)" ] || die "the checkout has uncommitted changes; the browser worker is built from a clean HEAD"
 	[ -x "$CHROME" ] || die "Chrome not found at $CHROME (set CHROME_PATH)"
 	command -v go >/dev/null || die "Go is required to build the host browser worker"
 	say "entry gates passed (contact set, value not shown)"
@@ -125,23 +145,93 @@ fingerprint() {
 
 worker_pid() { [ -f "$E/browser-worker.pid" ] && cat "$E/browser-worker.pid"; }
 
+# running_image_ok CONTAINER IMAGE: the container runs the image's current build.
+running_image_ok() {
+	local want got
+	want=$(docker image inspect -f '{{.Id}}' "$2") || return 1
+	got=$(docker inspect -f '{{.Image}}' "$1") || return 1
+	[ "$want" = "$got" ]
+}
+
+# helper_state: the crawlctl helper container's state ("" if there is none).
+helper_state() { docker ps -a --filter "name=^${CTL}\$" --format '{{.State}}'; }
+
+# ensure_helper starts the crawlctl helper on the current image. A stopped
+# helper left by an earlier run (finish stops it; a crash or a reboot can
+# too) is removed first: it holds no data, and its name would block the new
+# one. A running helper must already be on the current image.
+ensure_helper() {
+	local state
+	state=$(helper_state) || die "cannot read the helper container's state"
+	case $state in
+	running) ;;
+	"") ;;
+	*)
+		[ "$(docker inspect -f '{{index .Config.Labels "com.docker.compose.service"}}' "$CTL")" = crawlctl ] ||
+			die "$CTL exists ($state) but is not the crawlctl helper; review it by hand"
+		docker rm "$CTL" >/dev/null || die "removing the stopped helper $CTL failed"
+		say "removed the stopped helper container $CTL ($state)"
+		state=""
+		;;
+	esac
+	if [ -z "$state" ]; then
+		docker compose --profile tools run -d --name "$CTL" --entrypoint sleep crawlctl 14400 >/dev/null || die "starting the helper failed"
+	fi
+	[ "$(docker inspect -f '{{.State.Running}}' "$CTL")" = true ] || die "the helper $CTL is not running"
+	running_image_ok "$CTL" "${PROJECT}_crawlctl" || die "the helper $CTL does not run the current crawlctl image"
+	docker exec "$CTL" sh -c "grep -q '$MARK_CTL' /usr/local/bin/app && grep -q '$MARK_DISPATCHER' /usr/local/bin/app" ||
+		die "the running helper lacks Site B's stage rules"
+}
+
+# dispatcher_ok: exactly one dispatcher, on the current image with this
+# version's markers, without retries and with Site B's render bound.
+dispatcher_ok() {
+	local c=$PROJECT-dispatcher-1 envs
+	[ "$(running dispatcher)" = 1 ] || die "the dispatcher is not running"
+	running_image_ok "$c" "${PROJECT}_dispatcher" || die "the dispatcher does not run the current dispatcher image"
+	docker exec "$c" sh -c "grep -q '$MARK_DISPATCHER' /usr/local/bin/app" || die "the running dispatcher does not know Site B"
+	envs=$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$c") || die "cannot read the dispatcher's environment"
+	echo "$envs" | grep -qx 'CRAWL_MAX_RETRY=0' || die "the dispatcher does not run with CRAWL_MAX_RETRY=0"
+	echo "$envs" | grep -qx "RENDER_TIMEOUT=$RENDER_TIMEOUT" || die "the dispatcher does not run with RENDER_TIMEOUT=$RENDER_TIMEOUT"
+}
+
+# worker_ok: the host browser worker is running the binary built at setup.
+worker_ok() {
+	local pid
+	pid=$(worker_pid) || die "no browser worker was started"
+	kill -0 "$pid" 2>/dev/null || die "the browser worker is not running"
+	grep -q "$MARK_WORKER" "$E/bin/bgw-siteb-browser-worker" || die "the browser worker binary lacks this version's safeguards"
+}
+
+# stop_everything leaves nothing running that could send a request: the
+# dispatcher, the browser worker and the watchdog stop, and Site B gets a
+# stop unless it has one. The stage and the helper stay for the finish step.
 stop_everything() { # reason
-	docker compose stop dispatcher >/dev/null 2>&1 || true
+	docker compose stop dispatcher >/dev/null 2>&1 || echo "COULD NOT STOP THE DISPATCHER: stop it by hand now" >&2
 	local pid
 	pid=$(worker_pid || true)
 	if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
 		kill -TERM "$pid" || true
 		for _ in $(seq 1 30); do kill -0 "$pid" 2>/dev/null || break; sleep 1; done
+		kill -0 "$pid" 2>/dev/null && { kill -KILL "$pid" || true; }
 	fi
-	if [ "$(sql "SELECT count(*) FROM site_stops WHERE site = '$SITE' AND cleared_at IS NULL" 2>/dev/null)" = 0 ]; then
+	if [ -f "$E/watchdog.pid" ] && kill -0 "$(cat "$E/watchdog.pid")" 2>/dev/null; then
+		kill "$(cat "$E/watchdog.pid")" || true
+	fi
+	if [ "$(sql "SELECT count(*) FROM site_stops WHERE site = '$SITE' AND cleared_at IS NULL" 2>/dev/null)" != 1 ]; then
 		docker compose --profile tools run --rm crawlctl stop-site -reason "$1" "$SITE" >&2 ||
 			echo "COULD NOT STOP SITE B: stop it by hand now" >&2
 	fi
 }
 
 failed_setup() {
-	echo "setup failed: stopping Site B, the dispatcher and the browser worker" >&2
+	echo "setup failed: stopping Site B, the dispatcher, the browser worker and the watchdog" >&2
 	stop_everything "Site B setup failed; stopped by the setup script"
+}
+
+failed_submit() {
+	echo "submit failed: stopping Site B, the dispatcher, the browser worker and the watchdog" >&2
+	stop_everything "Site B submission failed; stopped by the submit script"
 }
 
 setup() {
@@ -168,16 +258,15 @@ setup() {
 
 	mkdir -p "$E/bin"
 	go build -o "$E/bin/bgw-siteb-browser-worker" ./cmd/worker || die "building the browser worker failed"
+	grep -q "$MARK_WORKER" "$E/bin/bgw-siteb-browser-worker" || die "the browser worker binary lacks this version's safeguards"
 	git rev-parse HEAD >"$E/worker-commit.txt"
 
 	trap failed_setup EXIT
 	# The helper outlives the longest crawl (about 2.5 h at most), so the
 	# watchdog's stop is always one docker exec.
-	if ! docker ps --format '{{.Names}}' | grep -qx "$CTL"; then
-		docker compose --profile tools run -d --name "$CTL" --entrypoint sleep crawlctl 14400 >/dev/null || die "starting the helper failed"
-	fi
+	ensure_helper
 	SITE=$SITE HOST=$HOST ALLOW_FAILED=$ALLOW_FAILED EXTRA_SERIOUS=$SERIOUS \
-		nohup scripts/sitec/pilot-watchdog.sh "$BUDGET" "$MAX_URLS" "$E/watchdog.log" >/dev/null 2>&1 &
+		nohup "$WATCHDOG" "$BUDGET" "$MAX_URLS" "$E/watchdog.log" >/dev/null 2>&1 &
 	echo $! >"$E/watchdog.pid"
 	local i
 	for i in $(seq 1 60); do
@@ -191,10 +280,8 @@ setup() {
 	ctl pilot-set -scope -budget "$BUDGET" -stage "$AUTHORIZATION" "$SITE" | tee -a "$LOG"
 	ctl pilot-status "$SITE" | tee -a "$LOG" | grep -q "(scope mode): 0 of $BUDGET request(s) released" || die "the stage is not as expected"
 
-	CRAWL_MAX_RETRY=0 RENDER_TIMEOUT=$RENDER_TIMEOUT docker compose up -d dispatcher >/dev/null || die "starting the dispatcher failed"
-	[ "$(running dispatcher)" = 1 ] || die "the dispatcher is not running"
-	docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$PROJECT-dispatcher-1" | grep -qx 'CRAWL_MAX_RETRY=0' || die "the dispatcher does not run with CRAWL_MAX_RETRY=0"
-	docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$PROJECT-dispatcher-1" | grep -qx "RENDER_TIMEOUT=$RENDER_TIMEOUT" || die "the dispatcher does not run with RENDER_TIMEOUT=$RENDER_TIMEOUT"
+	CRAWL_MAX_RETRY=0 RENDER_TIMEOUT=$RENDER_TIMEOUT docker compose up -d --no-build dispatcher >/dev/null || die "starting the dispatcher failed"
+	dispatcher_ok
 
 	# One browser worker, one tab, on the host with the installed Chrome (O-4).
 	local contact
@@ -219,15 +306,18 @@ setup() {
 submit() {
 	evidence "$@"
 	[ -s "$E/mode" ] || die "no setup record in $E: run setup first"
+	trap failed_submit EXIT
 	read -r MODE BUDGET MAX_URLS <"$E/mode"
 	[ ! -e "$E/crawl.id" ] || die "a crawl was already submitted for this setup (crawl $(cat "$E/crawl.id"))"
 	local since
 	since=$(sql "SELECT count(*) FROM crawls WHERE site = '$SITE' AND id > $(cat "$E/crawls-before.txt")") || die "cannot read crawls"
 	[ "$since" = 0 ] || die "$since Site B crawl(s) exist since setup: refusing a second submission"
 	[ ! -e "$E/.submit.lock" ] || die "a submission for this setup was already started"
-	[ "$(running dispatcher)" = 1 ] || die "the dispatcher must be running"
+	dispatcher_ok
 	[ "$(running worker)" = 0 ] || die "a Compose worker is running"
-	kill -0 "$(worker_pid)" 2>/dev/null || die "the browser worker is not running"
+	worker_ok
+	[ "$(helper_state)" = running ] || die "the helper $CTL is not running"
+	running_image_ok "$CTL" "${PROJECT}_crawlctl" || die "the helper $CTL does not run the current crawlctl image"
 	kill -0 "$(cat "$E/watchdog.pid")" 2>/dev/null || die "the watchdog is not running"
 	grep -q "watchdog start: budget $BUDGET request(s), $MAX_URLS crawl URL(s)" "$E/watchdog.log" || die "the watchdog was not started for budget $BUDGET"
 	local before after
@@ -244,6 +334,7 @@ submit() {
 	id=$(echo "$out" | sed -n 's/^crawl \([0-9][0-9]*\) .*/\1/p')
 	[ -n "$id" ] || die "no crawl ID in: $out"
 	echo "$id" >"$E/crawl.id"
+	trap - EXIT
 	say "submitted $MODE crawl $id; monitor with the commands in docs/compliance.md; finish with: scripts/siteb/crawl.sh finish $E"
 }
 
@@ -251,6 +342,7 @@ finish() {
 	evidence "$@"
 	[ -s "$E/mode" ] || die "no setup record in $E"
 	stop_everything "Site B $(cut -d' ' -f1 "$E/mode") crawl finished; stopped by the finish step"
+	ensure_helper
 	[ "$(running dispatcher)" = 0 ] || die "the dispatcher is still running"
 	! kill -0 "$(worker_pid)" 2>/dev/null || die "the browser worker is still running"
 	say "final stage: $(ctl pilot-status "$SITE" | head -1); limiter releases for $HOST: $(rcli GET "bgw:rate-seq:$HOST")"
@@ -261,9 +353,7 @@ finish() {
 	fi
 	ctl pilot-clear -note "Site B crawl finished; services stopped" "$SITE" | tee -a "$LOG"
 	docker stop "$CTL" >/dev/null || die "stopping the helper failed"
-	if [ -f "$E/watchdog.pid" ] && kill -0 "$(cat "$E/watchdog.pid")" 2>/dev/null; then
-		kill "$(cat "$E/watchdog.pid")"
-	fi
+	docker rm "$CTL" >/dev/null || die "removing the stopped helper failed"
 	fingerprint bips >"$E/site-a-after.txt"
 	fingerprint bitcointalk >"$E/site-c-after.txt"
 	cmp -s "$E/site-a-before.txt" "$E/site-a-after.txt" || die "Site A CHANGED: compare site-a-before.txt and site-a-after.txt"

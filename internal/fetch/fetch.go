@@ -167,6 +167,11 @@ const stopperTimeout = 10 * time.Second
 // ErrDisallowed means robots.txt disallows the URL for this crawler.
 var ErrDisallowed = errors.New("disallowed by robots.txt")
 
+// ErrRobotsInvalid means the site requires a valid robots.txt
+// (Site.RequireRobotsTxt) and its /robots.txt is not one: nothing is fetched
+// (D-60, D-79).
+var ErrRobotsInvalid = errors.New("no valid robots.txt")
+
 // UnavailableError means the site's robots.txt could not be obtained (429,
 // 5xx, network error). No page is fetched until it can; After is when to
 // try again (D-45).
@@ -348,11 +353,12 @@ const (
 	KindTLS       Kind = "tls"      // certificate or handshake failure
 	KindCancelled Kind = "canceled" // the caller's context was canceled
 
-	KindDisallowed  Kind = "disallowed"         // robots.txt disallows the URL; nothing was sent
-	KindUnavailable Kind = "robots_unavailable" // robots.txt could not be obtained; retried later
-	KindRateLimited Kind = "rate_limited"       // no request slot within the limiter's max wait; retried later
-	KindPolicy      Kind = "policy_error"       // robots.txt, the rate limit or the site stop could not be checked; retried later
-	KindStopped     Kind = "site_stopped"       // the site is stopped (D-51); nothing more is sent until it is resumed
+	KindDisallowed    Kind = "disallowed"         // robots.txt disallows the URL; nothing was sent
+	KindUnavailable   Kind = "robots_unavailable" // robots.txt could not be obtained; retried later
+	KindRateLimited   Kind = "rate_limited"       // no request slot within the limiter's max wait; retried later
+	KindPolicy        Kind = "policy_error"       // robots.txt, the rate limit or the site stop could not be checked; retried later
+	KindStopped       Kind = "site_stopped"       // the site is stopped (D-51); nothing more is sent until it is resumed
+	KindRobotsInvalid Kind = "robots_invalid"     // the site requires a valid robots.txt and has none; nothing was sent
 )
 
 // Errors that Error wraps, for errors.Is.
@@ -396,7 +402,7 @@ func (f *Fetcher) Fetch(ctx context.Context, site sites.Site, rawURL string) (*R
 // no-cache for a recovery request. robots.txt and the rate limit apply as
 // for every request.
 func (f *Fetcher) FetchWith(ctx context.Context, site sites.Site, rawURL string, o FetchOptions) (*Result, error) {
-	return f.fetch(ctx, site, rawURL, o, sites.FetchHTTP)
+	return f.fetch(ctx, site, rawURL, o, sites.FetchHTTP, site.CheckPage)
 }
 
 // FetchForBrowser is FetchWith for a site fetched with the headless browser
@@ -407,14 +413,24 @@ func (f *Fetcher) FetchWith(ctx context.Context, site sites.Site, rawURL string,
 // and the size limit. A Result is returned for every content type, so the
 // browser can be given scripts and data as well as HTML.
 func (f *Fetcher) FetchForBrowser(ctx context.Context, site sites.Site, rawURL string, o FetchOptions) (*Result, error) {
-	return f.fetch(ctx, site, rawURL, o, sites.FetchBrowser)
+	return f.fetch(ctx, site, rawURL, o, sites.FetchBrowser, site.CheckPage)
+}
+
+// FetchResourceForBrowser is FetchForBrowser for a script or data request
+// of a rendered page: the URL and its redirects are checked against the
+// site's resource scope (Site.CheckResource) instead of its page scope, so
+// the page scope never refuses a resource the page needs, and a resource
+// rule never lets a page be crawled. Every other check is the same.
+func (f *Fetcher) FetchResourceForBrowser(ctx context.Context, site sites.Site, rawURL string, o FetchOptions) (*Result, error) {
+	return f.fetch(ctx, site, rawURL, o, sites.FetchBrowser, site.CheckResource)
 }
 
 // UserAgent is the User-Agent this fetcher sends (D-33).
 func (f *Fetcher) UserAgent() string { return f.userAgent }
 
-func (f *Fetcher) fetch(ctx context.Context, site sites.Site, rawURL string, o FetchOptions, method sites.FetchMethod) (*Result, error) {
-	requested, err := f.checkSite(site, rawURL, site.CheckPage, method)
+func (f *Fetcher) fetch(ctx context.Context, site sites.Site, rawURL string, o FetchOptions, method sites.FetchMethod,
+	check func(string) (string, error)) (*Result, error) {
+	requested, err := f.checkSite(site, rawURL, check, method)
 	if err != nil {
 		return nil, err
 	}
@@ -443,7 +459,7 @@ func (f *Fetcher) fetch(ctx context.Context, site sites.Site, rawURL string, o F
 	if o.Accept != "" {
 		accept = o.Accept
 	}
-	resp, ticket, err := f.send(ctx, site, requested, true, ticket, accept, extra)
+	resp, ticket, err := f.send(ctx, site, requested, true, check, ticket, accept, extra)
 	if err != nil {
 		return nil, err
 	}
@@ -513,10 +529,11 @@ const MaxRobotsBytes = 500 << 10
 
 // RobotsResult is a completed robots.txt request.
 type RobotsResult struct {
-	URL        string // normalized robots.txt URL that was requested
-	StatusCode int
-	Body       []byte // at most MaxRobotsBytes
-	RetryAfter time.Duration
+	URL         string // normalized robots.txt URL that was requested
+	StatusCode  int
+	ContentType string
+	Body        []byte // at most MaxRobotsBytes
+	RetryAfter  time.Duration
 }
 
 // FetchRobots fetches the site's /robots.txt. It returns a result for every
@@ -537,13 +554,13 @@ func (f *Fetcher) FetchRobots(ctx context.Context, site sites.Site) (*RobotsResu
 	parent := ctx
 	ctx, cancel := context.WithTimeout(ctx, f.timeout)
 	defer cancel()
-	resp, ticket, err := f.send(ctx, site, requested, false, ticket, "text/plain, */*;q=0.5", nil)
+	resp, ticket, err := f.send(ctx, site, requested, false, site.CheckRobots, ticket, "text/plain, */*;q=0.5", nil)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = resp.Body.Close() }()
 	body, readErr := io.ReadAll(io.LimitReader(resp.Body, MaxRobotsBytes))
-	r := &RobotsResult{URL: requested, StatusCode: resp.StatusCode, Body: body}
+	r := &RobotsResult{URL: requested, StatusCode: resp.StatusCode, ContentType: resp.Header.Get("Content-Type"), Body: body}
 	if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500 {
 		r.RetryAfter = parseRetryAfter(resp.Header.Get("Retry-After"), time.Now())
 	}
@@ -655,10 +672,11 @@ func (f *Fetcher) observe(parent context.Context, site sites.Site, t Ticket, url
 }
 
 // send performs a GET to an already checked and authorized URL. Every
-// redirect target must stay on the site and pass the same policies as the
-// first request. It returns the ticket of the request that produced the
-// final response.
-func (f *Fetcher) send(ctx context.Context, site sites.Site, target string, gated bool, ticket Ticket, accept string, extra http.Header) (*http.Response, Ticket, error) {
+// redirect target must pass check (the same check as the first request: the
+// page scope, the resource scope or robots.txt only) and the same policies.
+// It returns the ticket of the request that produced the final response.
+func (f *Fetcher) send(ctx context.Context, site sites.Site, target string, gated bool, check func(string) (string, error),
+	ticket Ticket, accept string, extra http.Header) (*http.Response, Ticket, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
 	if err != nil {
 		return nil, ticket, &Error{Kind: KindRefused, URL: target, Err: err}
@@ -680,13 +698,9 @@ func (f *Fetcher) send(ctx context.Context, site sites.Site, target string, gate
 				// stage's explicit URLs may be requested.
 				return fmt.Errorf("%w: redirects are refused for pilot-only site %q (to %s)", ErrRedirectNotAllowed, site.Name, next.URL)
 			}
-			// A page's redirect must stay in the page scope; robots.txt's
-			// (gated is false only for robots.txt) may only reach robots.txt
+			// A page's redirect must stay in the page scope, a resource's in
+			// the resource scope, and robots.txt's may only reach robots.txt
 			// on a scoped site (D-76). Checked before the target is requested.
-			check := site.CheckPage
-			if !gated {
-				check = site.CheckRobots
-			}
 			norm, err := check(next.URL.String())
 			if err != nil {
 				return fmt.Errorf("%w: %w", ErrRedirectNotAllowed, err)
@@ -725,6 +739,9 @@ func policyErrorKind(url string, err error) *Error {
 		return &Error{Kind: KindStopped, Retryable: true, URL: url, Err: err}
 	case errors.Is(err, ErrDisallowed):
 		return &Error{Kind: KindDisallowed, URL: url, Err: err}
+	case errors.Is(err, ErrRobotsInvalid):
+		// Not permission to crawl; not retried (D-60, D-79).
+		return &Error{Kind: KindRobotsInvalid, URL: url, Err: err}
 	case errors.Is(err, sites.ErrPilotRefused):
 		// Nothing was sent; not retried (D-77).
 		return &Error{Kind: KindRefused, URL: url, Err: err}

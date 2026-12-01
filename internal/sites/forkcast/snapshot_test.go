@@ -175,3 +175,35 @@ func TestSnapshotsAreNotBotChallenges(t *testing.T) {
 		}
 	}
 }
+
+// TestSnapshotsHoldNoRealTranscript: the committed call page holds only the
+// sanitizer's placeholders and speaker labels, never a real transcript or
+// chat line or a participant's name (transcripts stay out of Git).
+func TestSnapshotsHoldNoRealTranscript(t *testing.T) {
+	page, err := parseHTML(fixture(t, "snapshot-call.html"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows := page.Find("#call-transcript-content [data-timestamp], #call-chat-content [data-chat-timestamp]")
+	if rows.Length() == 0 {
+		t.Fatal("no transcript or chat rows found")
+	}
+	rows.Each(func(_ int, row *goquery.Selection) {
+		spans := row.Find("span")
+		text := collapse(spans.Last().Text())
+		speaker := ""
+		spans.EachWithBreak(func(_ int, s *goquery.Selection) bool {
+			if v := collapse(s.Text()); strings.HasSuffix(v, ":") {
+				speaker = v
+				return false
+			}
+			return true
+		})
+		if !strings.HasPrefix(speaker, "Speaker ") {
+			t.Errorf("speaker label %q is not a placeholder", speaker)
+		}
+		if !strings.HasPrefix(text, "Sanitized transcript sentence ") && !strings.HasPrefix(text, "Sanitized chat message ") {
+			t.Errorf("row text %q is not a placeholder", text)
+		}
+	})
+}

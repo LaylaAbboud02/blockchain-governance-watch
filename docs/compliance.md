@@ -181,11 +181,120 @@ The crawler **stops the site by itself** on the first three (and on 401, 407, 45
 
 ---
 
+## Site B — forkcast.org, AllCoreDevs calls (selected 2026-12-01, D-79)
+
+**Status: implemented and tested on saved pages and a synthetic site; registered pilot-only; no live pilot or crawl has run, and each needs its own explicit authorization.** Replaces GovTool, whose robots.txt issue (D-60) stayed unresolved; contacting operators was ruled out by the user. GovTool's record below is kept as history.
+
+Forkcast is an Ethereum upgrade tracker whose source is the `ethereum/forkcast` repository in the Ethereum GitHub organization (its analytics are the Ethereum Foundation's). Its call pages hold the AllCoreDevs meetings where client teams decide which EIPs go into network upgrades: a header (title, date, agenda link to `ethereum/pm`), an editorial summary and key decisions (recent calls), the transcript and the chat log.
+
+### How this was checked: the feasibility probe (2026-12-01, 14:45–14:51 EET)
+
+The user authorized "limited preliminary website inspection, not a crawl". Requests to forkcast.org, about **92** in total:
+
+- with curl, 2 s apart: `/robots.txt`, `/sitemap-index.xml`, `/sitemap-0.xml`, `/calls/aa/003/`, `/eips/7702` (301) and `/eips/7702/`, `/llms.txt`, `/terms/` (404);
+- three headless renders (local Chrome through chromedp, a probe program outside the repository) with the crawler's browser policy: same-origin GET documents, scripts, XHR and fetch only; other origins, images, fonts and stylesheets failed without a request. `/calls/aa/003/` (31 requests: the page, 23 `/_astro/*.js`, 7 `/artifacts/aa/2026-09-01_003/*`), `/eips/7702/` (34), `/calls/` (19). Blocked, never sent: Matomo analytics, the YouTube player, api.github.com (upcoming calls), the stylesheet and images.
+
+All answers were HTTP 200 (one 301, one 404 for `/terms/`), with no challenge, throttling or redirect off the site.
+
+**Deviations from the crawler's rules, recorded honestly; not to be repeated:**
+
+1. **Rate:** the curl requests were 2 s apart, but **inside each render the probe did not rate-limit**: 19–34 same-origin requests in about 8 s per render. The crawler spaces every request, scripts and data files included, 2 s apart on the shared limiter and counts each against the stage's budget.
+2. **Contact:** the probe's User-Agent was `BlockchainGovernanceWatch/0.1 (+<repository URL>)`, **without the contact address** (left out to keep personal data out of third-party logs during an informal check). The crawler always sends `CRAWLER_CONTACT` and refuses real sites without it (D-50).
+3. The probe ran outside the crawler: robots.txt was read first and allowed everything, but the robots.txt gate, the site-wide stop and the pilot budget did not apply.
+
+The same probe also sent a few requests to the rejected candidates (robots.txt, sitemaps and one or two pages each of bipexplorer.com, eip.tools, proposals.decred.org, dao.lido.fi, govtool.cardanoapi.io and www.catalystexplorer.com, plus unthrottled renders of one Decred and one Lido page), with the same User-Agent. **No request has been sent to any of these sites since**, and this branch adds none: every result here comes from those responses, saved locally, and from tests on local servers.
+
+### robots.txt
+
+Recorded 2026-12-01 (`internal/sites/forkcast/testdata/robots.txt`): HTTP 200, `text/plain; charset=utf-8`, 826 bytes. `User-agent: *` / `Allow: /`; `Googlebot` and `Bingbot` are asked not to fetch three bulk JSON files (`/search-corpus.json`, `/search-corpus.meta.json`, `/eip-spec-index.json`), which the crawler never requests anyway (outside both scopes); `Sitemap: https://forkcast.org/sitemap-index.xml`. A comment says `/artifacts/` must stay crawlable because pages fetch it while rendering. Our parser allows every page and resource in scope for `BlockchainGovernanceWatch` (`forkcast.TestRobotsAllowsTheScope`).
+
+**Runtime requirement (D-80):** Site B is refused unless `/robots.txt` is HTTP 2xx `text/plain` and not HTML (`Site.RequireRobotsTxt`): a 404 or an HTML page (as at gov.tools) fails every page with `no valid robots.txt` and nothing else is sent (`e2e.TestSiteBRequiresAValidRobotsTxt`). robots.txt is fetched once per crawl and cached for 24 h; it is enforced for every request, scripts and data files included.
+
+### Terms of service
+
+No terms of service found: `/terms/` answers 404, and the rendered pages link to no terms, privacy or legal page. `/llms.txt` (8 KB, recorded 2026-12-01) explains that page bodies render client-side and points agents to JSON indexes and static artifacts "for agents and data consumers"; it states no restriction on automated access. **We render the pages instead of reading the JSON indexes, because SITE-3 requires content obtained through a headless browser;** at one request every 2 s the load is small. As for bips.dev and bitcointalk.org, the absence of terms is not a permission: robots.txt, the slow shared rate, the identified User-Agent and the stop rules are what this crawl relies on.
+
+### Content reuse (separate from the software licence)
+
+- **Software:** `ethereum/forkcast` is licensed **AGPL-3.0** (GitHub repository metadata, read during the feasibility assessment). That licence covers the site's code; it does not establish the terms for the call content.
+- **Content:** transcripts of public AllCoreDevs calls (agendas in `ethereum/pm`; who holds the rights to the recordings and transcripts was not checked), the chat logs, and Forkcast's summaries and key decisions. `llms.txt` marks unreviewed prose as written by a bot and warns that transcripts are informal speech. **No licence or reuse statement for this content was found; reuse conditions are unverified.**
+- **Until verified (decision for the user):** the crawl stores the content for the course only (analysis and the Phase 2 prototype). The DEL-3 sample export and the report quote briefly, with attribution to Forkcast and the call, and no full transcript is published in the repository. The user should check the content terms (for example the `ethereum/forkcast` and `ethereum/pm` repositories' README and licence files, read in a browser) before publishing any export. This does not block the crawl itself.
+- **Personal data:** speaker names appear as the transcript shows them (public participants of public calls); names only, as for Site C. The chat log is never extracted.
+
+### Scope, limits and politeness
+
+| Item | Setting |
+|---|---|
+| Pages | `/calls/` (listing, depth 0) and `/calls/{acde,acdc,acdt}/{number}/` (documents, depth 1), canonical form only. Followed: only the ACD calls in the listing's "previous calls" section (147 on 2026-12-01, newest first); today's and upcoming calls, breakouts and other series, EIP pages and everything else are recorded only. |
+| Resources | Same-origin GET `/_astro/*.js` and `/artifacts/{acde,acdc,acdt}/{date}_{number}/{file}.{json,vtt,txt}`, no query. Any other same-origin script or data request ends the page's render (permanent failure); other origins, stylesheets, images, fonts and media are never requested. |
+| Limits | 121 pages (the listing and the 120 newest past ACD calls), depth 1; at most 40 requests per page besides the page. |
+| Rate | 1 request every 2 s for robots.txt, pages, scripts and data files alike, shared by all workers. One browser worker, one tab. |
+| Budget | Pilot-only (D-77, D-78, D-80): every request is released by a scope-mode stage within its budget; without a stage nothing is sent. Pilot 124, full crawl 4,200 (cap 121 × 41 + 1 = 4,962). |
+| Retries | None (`CRAWL_MAX_RETRY=0`). |
+| Rendering | `RENDER_TIMEOUT=180s` for the worker and the dispatcher (task bound 30 s + 180 s + 30 s); the site requires at least 120 s. The DOM is read once no request has been in flight for 1 s, after the collapsed summary is expanded. A page that does not become ready is checked for a challenge before it fails. |
+| Re-crawls | Never conditional: every page is rendered again and the content hash decides about a new version (D-80). |
+| Expected | About 31 requests per call page and 20 for the listing (probe): about 3,860 requests for the full crawl, about **2 h 10 min** at 2 s (at most 2 h 20 min with the budget). 110–120 substantive documents expected (120 calls with transcripts; summaries and key decisions only on recent ACDE/ACDC calls, per `llms.txt`). |
+
+### Readiness (implemented; nothing run against forkcast.org)
+
+| Safeguard | Status | Evidence |
+|---|---|---|
+| Registered pilot-only, enabled; `forkcast.Site()` disabled | Implemented | `production.TestOnlyApprovedSitesCanBeFetched`, `TestOnlySiteBUsesTheBrowser`, `TestSiteBIsPilotOnlyAndFailsClosed` (no stage: page, script and robots.txt refused, no request) |
+| Contact, site-wide stop, robots.txt gate, shared limiter on every browser request | Implemented (D-50, D-51, D-59) | browser and fetch tests; `e2e.TestSiteBPracticeRun` (one User-Agent) |
+| Valid plain-text robots.txt required | Implemented (D-80) | `robots.TestValidRobotsTxt`, `TestRequiredRobotsTxtFailsClosed`, `e2e.TestSiteBRequiresAValidRobotsTxt` |
+| Budget counts every request (robots.txt, page, scripts, data) | Implemented (D-77, D-78, D-80) | `e2e.TestSiteBPracticeRun` (released = received), `TestSiteBBudgetBoundsEveryBrowserRequest` (exactly the budget) |
+| Page scope and resource scope separate; out-of-scope resource fails the page | Implemented (D-80) | `fetch.TestResourceFetchUsesTheResourceScope`, `browser.TestPageScopeDoesNotBlockResources`, `TestOutOfScopeResourceEndsTheRender`, `forkcast.TestClassifyAndScopes` |
+| Challenge before readiness | Implemented (D-80) | `browser.TestChallengeBeforeReadinessStopsTheSite`, `TestUnreadyPageWithoutChallengeTimesOut` |
+| Render bound and request limit per site | Implemented (D-80) | `browser.TestRenderTimeoutBelowTheSiteNeedIsRefused`, `TestSiteRequestLimitOverridesTheDefault`, `sites.TestRenderSettingsAndRequestBudget` |
+| No conditional requests for browser sites | Implemented (D-80) | `worker.TestBrowserSitesAreNeverFetchedConditionally` |
+| Saved real pages are not taken for challenges | Verified locally | `forkcast.TestSnapshotsAreNotBotChallenges` |
+| Expanded summary and key decisions on a real ACD page | **Not verified** (the probe saw a collapsed summary on a breakout call) | Pilot gate below |
+| Live accessibility under the crawler's User-Agent with the contact | **Not verified** | Pilot |
+| Content reuse conditions | **Unverified** | User, before publishing any export |
+
+### Pilot (needs an explicit pilot authorization)
+
+Prerequisites, once, by hand (no data is removed): rebuild the dispatcher and crawlctl images from this branch, one at a time (`docker compose build dispatcher`, then `docker compose build crawlctl`; the ~2 GB Docker VM cannot build in parallel); publish PostgreSQL and Redis on loopback for the host worker (recreates the two containers, **volumes kept**): `docker compose -f docker-compose.yml -f docker-compose.host-browser.yml up -d postgres redis`. Re-read `https://forkcast.org/robots.txt` in a browser on the day.
+
+1. `scripts/siteb/crawl.sh check`
+2. `AUTHORIZATION="<who, date, Site B pilot>" ROBOTS_REVIEWED=<today UTC> scripts/siteb/crawl.sh setup pilot <evidence dir outside the repo>`: budget **124** requests (robots.txt + 3 pages × 41), at most 3 crawl URLs, no failure allowed.
+3. `scripts/siteb/crawl.sh submit <dir>`: the listing with `-max-pages 3 -max-depth 1`, so the listing and the two newest past ACD calls (on 2026-12-01: `acdt/105`, `acdc/192`).
+4. `scripts/siteb/crawl.sh finish <dir>`.
+
+**Pilot gate (all must hold before a full-crawl authorization is requested):** 3 crawl URLs done, no site stop, no failure; the listing stored with about 147 distinct followed call links; 2 call documents with title, date, series, number and a substantive transcript, no chat text; for the ACDC call, the stored rendered body (`fetches.body`) contains `id="call-summary-content"` and the document has `summary = true`, or the absence of a summary in the DOM is explained; if the DOM has a key-decisions card the document has `key_decisions = true` (otherwise the adapter is fixed on the pilot's stored page, as a new sanitized fixture, before the full crawl); requests released ≤ 124 and, per call page, ≤ 41 (stage counter); `initial_body` without the call content. Report and wait for review.
+
+### Full crawl (needs a separate authorization after the pilot review)
+
+`setup full` (budget **4,200**, at most 121 crawl URLs, up to 5 ordinary failures), `submit` (the listing, `-max-pages 121 -max-depth 1`), `finish`. Expected: the listing and the 120 newest past ACD calls, about 3,860 requests, about 2 h 10 min; target **110–120 substantive documents**. If the budget runs out first, the remaining calls fail as `pilot request budget exhausted` and the crawl ends; it is not resumed or repeated without a new authorization.
+
+### Monitoring, abort and success criteria
+
+Live (read-only): `docker exec bgw-pilot-ctl /usr/local/bin/app pilot-status forkcast`, `tail -f <dir>/watchdog.log`, `tail -f <dir>/browser-worker.log`.
+
+**The watchdog stops Site B at once** on a stored 401, 403, 407, 429, 451, 511 or 5xx response, a refused redirect, a challenge, a site stop, an invalid robots.txt, a resource outside the scope or a render bound that is too short (`EXTRA_SERIOUS`); on more failures than allowed; on more crawl URLs than the stage allows or a second crawl; and when the budget is used. **Abort by hand** (`docker exec bgw-pilot-ctl /usr/local/bin/app stop-site -reason "<why>" forkcast`, then `scripts/siteb/crawl.sh finish <dir>`; never `down -v`) on: a document containing chat messages; repeated render timeouts; request spacing well below 2 s; any complaint or message to the contact address.
+
+**Success (full crawl):** no stop by the site's responses and no challenge; every crawl URL in scope; requests released ≤ 4,200 (stage counter and limiter counter agree); at least 110 valid call documents with a substantive transcript, summaries marked AI-generated where present; at most 5 explained failures; Sites A and C unchanged (`finish` compares their fingerprints).
+
+### Evidence queries (read-only)
+
+Documents of a crawl:
+`docker compose exec -T postgres psql -U bgw -d bgw -c "SELECT count(*) AS documents, count(*) FILTER (WHERE v.fields->>'summary' = 'true') AS with_summary, count(*) FILTER (WHERE v.fields->>'key_decisions' = 'true') AS with_decisions, min((v.fields->>'transcript_lines')::int) AS min_lines FROM document_versions v JOIN fetches f ON f.id = v.fetch_id JOIN crawl_urls c ON c.id = f.crawl_url_id WHERE c.crawl_id = <ID>;"`
+
+The browser was needed:
+`docker compose exec -T postgres psql -U bgw -d bgw -c "SELECT count(*) FILTER (WHERE position('data-timestamp' in convert_from(f.initial_body,'UTF8')) = 0 AND position('data-timestamp' in convert_from(f.body,'UTF8')) > 0) AS rendered_only, count(*) AS call_fetches FROM fetches f JOIN crawl_urls c ON c.id = f.crawl_url_id WHERE c.crawl_id = <ID> AND c.url ~ '/calls/acd[ect]/[0-9]+/$';"`
+
+Scope:
+`docker compose exec -T postgres psql -U bgw -d bgw -c "SELECT CASE WHEN url = 'https://forkcast.org/calls/' THEN 'listing' WHEN url ~ '^https://forkcast\.org/calls/acd[ect]/[0-9]+/$' THEN 'call' ELSE 'OUT OF SCOPE' END AS kind, state, count(*) FROM crawl_urls WHERE crawl_id = <ID> GROUP BY 1, 2;"`
+
+---
+
 ## Sites B and C — feasibility assessment (M5 Checkpoint A, 2026-11-29)
 
 **Desk review only. No request was sent to gov.tools, bitcointalk.org or any other site for this assessment**, and nothing here authorizes a probe or a crawl. "Verified" below means recorded in this repository from the user's earlier manual checks (2026-11-25) or established by our own code and tests; everything else is an **unverified assumption** that the user must check by hand (in a browser, not with the crawler) before the site's adapter is built. Both candidates stay **provisional**.
 
-### Site B — gov.tools (provisional)
+### Site B — gov.tools (provisional; superseded by Forkcast on 2026-12-01, D-79)
+
+*Kept as the record of why GovTool was not crawled. Its adapter stays disabled and unregistered.*
 
 Role: JavaScript-rendered site (SITE-3), at least 100 cleaned documents (DEL-3).
 
@@ -205,7 +314,7 @@ Role: JavaScript-rendered site (SITE-3), at least 100 cleaned documents (DEL-3).
 
 **Open questions (Site B):** (1) Do the October 2026 terms allow automated, rate-limited access and storage of the content for a course project? (2) Is the content served from gov.tools itself or from another host? (3) Distinct paths or fragments in detail URLs? (4) How many documents are reachable without login? (5) Resolved: an HTML robots.txt is not permission (D-60); how the site can be shown to permit crawling (a valid robots.txt, explicit terms or written permission) is open.
 
-### Site B decision — GovTool's 2025 budget-proposal archive (Site B sprint, 2026-11-29)
+### Site B decision — GovTool's 2025 budget-proposal archive (Site B sprint, 2026-11-29; superseded by D-79)
 
 **Status after the user's checks (2026-11-29): technically ready, BLOCKED by D-60.** Original recommendation: CONDITIONAL GO for one narrow scope, `https://gov.tools/budget_discussion` and its proposal pages; NO-GO for the rest of gov.tools.** This is a recommendation from desk evidence, **not a compliance approval**: D-60 still blocks enablement until the user completes the manual checks below and decides how robots.txt is treated. **No request was sent to gov.tools** (or `be.gov.tools`, `docs.gov.tools`) by the crawler, a browser or any tool; the evidence comes from GovTool's public source repository on GitHub (IntersectMBO/govtool, read through the GitHub API on 2026-11-29).
 

@@ -200,8 +200,14 @@ func TestCachedScriptPassesTheStopAndRobotsChecks(t *testing.T) {
 		p.stopFrom = p.authorized + 2 // the page passes, the first cached script does not
 		p.mu.Unlock()
 		_, err := renderPage(t, f, site, srv, "2", 7)
-		if fe := fetchErr(t, err); fe.Kind != pagefetch.KindStopped {
+		fe := fetchErr(t, err)
+		if fe.Kind != pagefetch.KindStopped {
 			t.Fatalf("error = %v, want site stopped", err)
+		}
+		// The failed page is accounted for: the page itself was released,
+		// nothing was answered from the cache.
+		if b := fe.Browser; b == nil || b.Releases != 1 || b.CacheHits != 0 {
+			t.Errorf("failed page stats = %+v, want 1 release and no cache hit", b)
 		}
 		got := srv.paths()
 		if len(got) != 5 || got[0] != "/page/1" || got[3] != "/data/1.json" || got[4] != "/page/2" ||
@@ -220,11 +226,54 @@ func TestCachedScriptPassesTheStopAndRobotsChecks(t *testing.T) {
 		p.disallow = func(u string) bool { return strings.Contains(u, "/_b/") }
 		p.mu.Unlock()
 		_, err := renderPage(t, f, site, srv, "2", 7)
-		if fe := fetchErr(t, err); fe.Kind != pagefetch.KindDisallowed {
+		fe := fetchErr(t, err)
+		if fe.Kind != pagefetch.KindDisallowed {
 			t.Fatalf("error = %v, want a robots.txt refusal", err)
+		}
+		if b := fe.Browser; b == nil || b.Releases != 1 || b.CacheHits != 0 || b.Limit != DefaultMaxRequests {
+			t.Errorf("failed page stats = %+v", b)
 		}
 		if srv.count(libPath) != 1 || srv.count(appPath) != 1 || srv.count("/data/2.json") != 0 {
 			t.Fatalf("requests = %v", srv.paths())
 		}
 	})
+}
+
+// TestScriptExpiringDuringTheChecksIsFetchedLive: a cached script that was
+// fresh when found but expired while its checks ran (here the clock jumps
+// during the stop check) is not served: it is fetched again through every
+// network safeguard, and the page still renders.
+func TestScriptExpiringDuringTheChecksIsFetchedLive(t *testing.T) {
+	srv, site := hashedSite(t, "max-age=600")
+	p := &policies{}
+	f := newFetcher(t, p, Options{})
+	if _, err := renderPage(t, f, site, srv, "1", 7); err != nil {
+		t.Fatal(err)
+	}
+	p.mu.Lock()
+	expireAt := p.authorized + 2 // the page's check passes; the first cached script's check moves the clock
+	p.onAuthorize = func(n int) {
+		if n == expireAt {
+			f.cache.mu.Lock()
+			f.cache.now = func() time.Time { return time.Now().Add(11 * time.Minute) }
+			f.cache.mu.Unlock()
+		}
+	}
+	p.mu.Unlock()
+	res, err := renderPage(t, f, site, srv, "2", 7)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(res.Body), "call 2 and its library") {
+		t.Fatalf("page rendered without its content: %s", res.Body)
+	}
+	if srv.count(libPath) != 2 || srv.count(appPath) != 2 {
+		t.Fatalf("scripts requested %d/%d times, want 2/2 (no expired script served): %v", srv.count(libPath), srv.count(appPath), srv.paths())
+	}
+	if b := res.Browser; b == nil || b.CacheHits != 0 || b.Live != 3 || b.Releases != 4 {
+		t.Errorf("stats = %+v, want no cache hit, 3 live resources, 4 releases", b)
+	}
+	if got, sent := p.claimCount(), len(srv.paths()); got != sent {
+		t.Errorf("%d releases for %d requests received", got, sent)
+	}
 }

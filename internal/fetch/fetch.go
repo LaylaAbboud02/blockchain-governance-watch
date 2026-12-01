@@ -489,6 +489,9 @@ type Error struct {
 	// RetryAfter, when set, is the earliest time to retry (robots.txt
 	// unavailable, rate limit busy).
 	RetryAfter time.Duration
+	// Browser, set by the browser fetcher, accounts for the failed page's
+	// requests up to the failure (D-84).
+	Browser *BrowserStats
 }
 
 func (e *Error) Error() string {

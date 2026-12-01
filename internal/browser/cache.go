@@ -99,6 +99,14 @@ func (c *scriptCache) get(crawl int64, url string) (*cacheEntry, bool) {
 	return e, true
 }
 
+// fresh reports whether e is still fresh now, by the cache's clock.
+func (c *scriptCache) fresh(e *cacheEntry) bool {
+	c.mu.Lock()
+	now := c.now()
+	c.mu.Unlock()
+	return e.fresh(now)
+}
+
 // put stores e for the crawl, evicting the least recently used entries to
 // stay within the bounds. An entry larger than the whole cache is not stored.
 func (c *scriptCache) put(crawl int64, e *cacheEntry) {

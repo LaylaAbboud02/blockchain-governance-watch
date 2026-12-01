@@ -263,25 +263,41 @@ func (f *Fetcher) FetchWith(ctx context.Context, site sites.Site, rawURL string,
 	}
 	// Every request released for this page (the page, robots.txt, its live
 	// scripts and data, redirects) is counted for its BrowserStats.
+	// The stats travel with the result, or with the error when the page
+	// fails, so a failed render is accounted for too (D-84).
 	releases := &pagefetch.Releases{}
 	ctx = pagefetch.WithReleases(ctx, releases)
+	var stats pagefetch.BrowserStats
+	withStats := func(err error) error {
+		stats.Releases = releases.Count()
+		var fe *pagefetch.Error
+		if errors.As(err, &fe) {
+			fe.Browser = &stats
+		}
+		return err
+	}
 	res, err := f.http.FetchForBrowser(ctx, site, rawURL, o)
-	if err != nil || res.Outcome != pagefetch.OK {
-		return res, err
+	if err != nil {
+		return nil, withStats(err)
+	}
+	if res.Outcome != pagefetch.OK {
+		stats.Releases = releases.Count()
+		res.Browser = &stats
+		return res, nil
 	}
 
 	select {
 	case f.tabs <- struct{}{}:
 		defer func() { <-f.tabs }()
 	case <-ctx.Done():
-		return nil, &pagefetch.Error{Kind: pagefetch.KindCancelled, Retryable: true, URL: res.RequestedURL, Err: ctx.Err()}
+		return nil, withStats(&pagefetch.Error{Kind: pagefetch.KindCancelled, Retryable: true, URL: res.RequestedURL, Err: ctx.Err()})
 	}
 	html, stats, err := f.render(ctx, site, res, o.CrawlID)
 	if err != nil {
-		return nil, err
+		return nil, withStats(err)
 	}
 	if err := f.observe(ctx, site, res, html); err != nil {
-		return nil, err
+		return nil, withStats(err)
 	}
 	out := *res
 	out.InitialBody = res.Body
@@ -596,9 +612,14 @@ func (h *handler) answer(ev fetch.EventRequestPaused) {
 				h.block(ev)
 				return
 			}
-			h.hit()
-			h.fulfill(ev, http.StatusOK, e.contentType, e.body)
-			return
+			// The checks may have taken a while (a robots.txt refresh): an
+			// entry that expired meanwhile is fetched live, through every
+			// network safeguard, instead.
+			if h.f.cache.fresh(e) {
+				h.hit()
+				h.fulfill(ev, http.StatusOK, e.contentType, e.body)
+				return
+			}
 		}
 	}
 	accept := "*/*"

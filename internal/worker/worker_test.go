@@ -4,6 +4,7 @@ package worker
 // pipeline (PostgreSQL, Redis, real fetcher) is tested in internal/e2e.
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -642,6 +643,26 @@ func TestBrowserSitesAreNeverFetchedConditionally(t *testing.T) {
 	}
 	if o := st.completed[0]; o.Document == nil || o.NotModified != nil {
 		t.Errorf("outcome = %+v, want a rendered document", o)
+	}
+}
+
+// A failed browser page's accounting is logged like a rendered one's (D-84).
+func TestFailedBrowserPageStatsAreLogged(t *testing.T) {
+	var buf bytes.Buffer
+	st := &fakeStore{row: pendingRow()}
+	f := &fakeFetcher{err: &fetch.Error{Kind: fetch.KindTimeout, Retryable: true, URL: pendingRow().URL, Err: errors.New("dial tcp: i/o timeout"),
+		Browser: &fetch.BrowserStats{Releases: 12, Live: 11, CacheHits: 9, Limit: 40, ScriptCacheControl: "max-age=600"}}}
+	h := NewHandler(st, testRegistry(t), f, slog.New(slog.NewTextHandler(&buf, nil)))
+	h.attempt = func(context.Context) Attempt { return lastOfThree }
+	task, err := queue.NewTask(7)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = h.ProcessTask(context.Background(), task)
+	for _, want := range []string{"releases=12", "live_resources=11", "cache_hits=9", "resource_limit=40", `script_cache_control="max-age=600"`} {
+		if !strings.Contains(buf.String(), want) {
+			t.Errorf("log lacks %q:\n%s", want, buf.String())
+		}
 	}
 }
 

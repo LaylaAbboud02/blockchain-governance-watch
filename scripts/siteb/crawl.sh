@@ -17,7 +17,8 @@
 #       gates, private backup, Sites A and C fingerprints, the crawlctl
 #       helper, the watchdog, the scope-mode stage (pilot: budget 124 for 3
 #       pages; full: budget 4200 for 121 pages), the dispatcher with
-#       CRAWL_MAX_RETRY=0 and RENDER_TIMEOUT=180s, and ONE browser worker on
+#       CRAWL_MAX_RETRY=0, RENDER_TIMEOUT=180s and FETCH_TIMEOUT=110s (its task
+#       bound only; the worker keeps 30 s), and ONE browser worker on
 #       the host (local Chrome, one tab); if any step fails, Site B is
 #       stopped and the services are stopped before exiting
 #   scripts/siteb/crawl.sh submit EVIDENCE_DIR
@@ -46,6 +47,13 @@ HOST=forkcast.org
 SEED='https://forkcast.org/calls/'
 DEPTH=1
 RENDER_TIMEOUT=180s # 40 requests at 2 s, the page, settling and margin
+# The dispatcher bounds a browser task by FETCH_TIMEOUT + RENDER_TIMEOUT +
+# 30 s. A Forkcast task may need robots.txt (50 s: 30 s plus D-82's extra
+# 20 s for a slow TLS handshake), the page (50 s), the render (180 s) and
+# about 4 s of rate-limit waits, about 284 s; 110 s gives 320 s. Only the
+# dispatcher gets it: the host worker keeps FETCH_TIMEOUT=30s (accepted
+# pilot, crawl 39).
+DISPATCHER_FETCH_TIMEOUT=110s
 PG=blockchain-governance-watch-postgres-1
 RD=blockchain-governance-watch-redis-1
 CTL=bgw-pilot-ctl
@@ -193,6 +201,7 @@ dispatcher_ok() {
 	envs=$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$c") || die "cannot read the dispatcher's environment"
 	echo "$envs" | grep -qx 'CRAWL_MAX_RETRY=0' || die "the dispatcher does not run with CRAWL_MAX_RETRY=0"
 	echo "$envs" | grep -qx "RENDER_TIMEOUT=$RENDER_TIMEOUT" || die "the dispatcher does not run with RENDER_TIMEOUT=$RENDER_TIMEOUT"
+	echo "$envs" | grep -qx "FETCH_TIMEOUT=$DISPATCHER_FETCH_TIMEOUT" || die "the dispatcher does not run with FETCH_TIMEOUT=$DISPATCHER_FETCH_TIMEOUT"
 }
 
 # worker_ok: the host browser worker is running the binary built at setup.
@@ -286,7 +295,8 @@ setup() {
 	# image exists (check ran it), so up does not build; its ID must not change.
 	local img
 	img=$(docker image inspect -f '{{.Id}}' "${PROJECT}_dispatcher") || die "no dispatcher image; rebuild it from this branch"
-	CRAWL_MAX_RETRY=0 RENDER_TIMEOUT=$RENDER_TIMEOUT docker compose up -d dispatcher >/dev/null || die "starting the dispatcher failed"
+	CRAWL_MAX_RETRY=0 RENDER_TIMEOUT=$RENDER_TIMEOUT FETCH_TIMEOUT=$DISPATCHER_FETCH_TIMEOUT docker compose up -d dispatcher >/dev/null ||
+		die "starting the dispatcher failed"
 	[ "$(docker image inspect -f '{{.Id}}' "${PROJECT}_dispatcher")" = "$img" ] || die "the dispatcher image changed while starting (Compose rebuilt it)"
 	dispatcher_ok
 
@@ -306,7 +316,7 @@ setup() {
 	grep '"worker started"' "$E/browser-worker.log" | grep -q '"queue":"crawl-browser"' || die "the browser worker did not start on the browser queue"
 	grep '"worker started"' "$E/browser-worker.log" | grep -q '"concurrency":1' || die "the browser worker does not run with one tab"
 	trap - EXIT
-	say "setup complete ($mode): stage set (scope, budget $BUDGET), dispatcher (no retries, render $RENDER_TIMEOUT) and one browser worker running"
+	say "setup complete ($mode): stage set (scope, budget $BUDGET), dispatcher (no retries, render $RENDER_TIMEOUT, task fetch bound $DISPATCHER_FETCH_TIMEOUT) and one browser worker running"
 	say "next: scripts/siteb/crawl.sh submit $E"
 }
 

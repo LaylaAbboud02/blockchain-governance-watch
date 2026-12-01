@@ -7,7 +7,8 @@
 #   scripts/siteb/crawl_test.sh
 #
 # Cases: a stopped helper container is removed and a new one started, and a
-# full setup/finish leaves everything stopped; a dispatcher on an older image,
+# full setup/finish leaves everything stopped; a dispatcher on an older image
+# or without the task fetch bound,
 # a submit check failure and a failed submission each stop the dispatcher,
 # the browser worker and the watchdog and record a Site B stop; a running
 # helper on an older image and a dirty checkout are refused before anything
@@ -44,7 +45,7 @@ inspect)
 		case $4 in "$PG" | "$RD") echo true ;; "$CTL") [ "$helper" = running ] && echo true || echo false ;; esac ;;
 	*.Image*)
 		case $4 in "$CTL") echo "sha:$(cat "$ST/helper_image")" ;; "$DISP") echo "sha:$(cat "$ST/dispatcher_image")" ;; esac ;;
-	*Config.Env*) printf 'CRAWL_MAX_RETRY=0\nRENDER_TIMEOUT=180s\n' ;;
+	*Config.Env*) printf 'CRAWL_MAX_RETRY=0\nRENDER_TIMEOUT=180s\nFETCH_TIMEOUT=%s\n' "$(cat "$ST/dispatcher_fetch")" ;;
 	*Labels*) echo crawlctl ;;
 	esac ;;
 image) echo "sha:current" ;;
@@ -134,6 +135,7 @@ WD
 	echo none >"$ST/helper"
 	echo current >"$ST/helper_image"
 	echo current >"$ST/dispatcher_image"
+	echo 110s >"$ST/dispatcher_fetch"
 	: >"$ST/calls"
 	export ST
 	RUN_PATH=$d/bin:$PATH
@@ -211,7 +213,15 @@ grep -q "not on the current crawlctl image" "$ST/out" || fail "old helper: wrong
 ! grep -q "up -d" "$ST/calls" || fail "old helper: the dispatcher was started"
 [ ! -f "$E/browser-worker.pid" ] || fail "old helper: the browser worker was started"
 
-# 7. A dirty checkout is refused before anything starts.
+# 7. A dispatcher without the task fetch bound (FETCH_TIMEOUT=110s): setup
+# fails and stops everything.
+newcase dispatcher-fetch
+echo 30s >"$ST/dispatcher_fetch"
+if crawl setup pilot "$E"; then fail "dispatcher fetch: setup succeeded"; fi
+grep -q "does not run with FETCH_TIMEOUT=110s" "$ST/out" || fail "dispatcher fetch: wrong reason: $(tail -2 "$ST/out")"
+all_stopped "dispatcher fetch"
+
+# 8. A dirty checkout is refused before anything starts.
 newcase dirty
 echo change >"$R/untracked.txt"
 if crawl setup pilot "$E"; then fail "dirty: setup succeeded"; fi
@@ -222,4 +232,4 @@ if [ "$FAILS" -gt 0 ]; then
 	echo "$FAILS failure(s)" >&2
 	exit 1
 fi
-echo "ok: 7 cases"
+echo "ok: 8 cases"

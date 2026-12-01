@@ -8,6 +8,7 @@ import (
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/sites"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/sites/bips"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/sites/bitcointalk"
+	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/sites/forkcast"
 )
 
 // Demo fixture site (D-38): the Compose "fixture-server" service serves a
@@ -120,9 +121,27 @@ func SiteC() sites.Site {
 	return s
 }
 
+// SiteB returns Forkcast's AllCoreDevs calls (D-79), rendered in the
+// headless browser, with fetching enabled and pilot-only (D-77, D-78):
+// every request, robots.txt, pages, scripts and data files alike, must be
+// released by an explicitly configured scope-mode stage (crawlctl pilot-set
+// -scope) within its budget, so nothing is sent without an authorization.
+// Unchanged from forkcast.Site(): a valid plain-text robots.txt is required
+// at runtime, only the listing and ACD call pages are pages, only /_astro/
+// scripts and ACD call artifacts are resources, one request every 2 s
+// shared by all workers, CRAWLER_CONTACT and the site-wide stop. forkcast.Site()
+// stays disabled, so tests built on it can never reach forkcast.org.
+// GovTool (the former Site B) stays unregistered (D-60).
+func SiteB() sites.Site {
+	s := forkcast.Site()
+	s.FetchEnabled = true
+	s.PilotOnly = true
+	return s
+}
+
 // Registry returns the production site registry: bips.dev (SiteA),
-// bitcointalk.org board 6 (SiteC), the local demo fixture site
-// and the local benchmark site. Site B is added with its adapter.
+// Forkcast (SiteB), bitcointalk.org board 6 (SiteC), the local demo fixture
+// site and the local benchmark site.
 func Registry() (*sites.Registry, error) {
-	return sites.NewRegistry(SiteA(), SiteC(), DemoFixtureSite(), BenchSite())
+	return sites.NewRegistry(SiteA(), SiteB(), SiteC(), DemoFixtureSite(), BenchSite())
 }

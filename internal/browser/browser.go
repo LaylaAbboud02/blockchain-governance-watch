@@ -311,13 +311,13 @@ var (
 )
 
 // unreadyCheckReserve is the part of the render timeout kept for checking a
-// page that never became ready (at most a fifth of the timeout).
+// page that never became ready (at most a quarter of the timeout).
 const unreadyCheckReserve = 10 * time.Second
 
-// readyBudget is how long a page may take to become ready: the render
-// timeout minus the reserve for checking it if it does not.
-func (f *Fetcher) readyBudget() time.Duration {
-	return f.renderTimeout - min(unreadyCheckReserve, f.renderTimeout/5)
+// readyReserve is how long before the render's deadline readiness must end,
+// so a page that is not ready is still open to be checked for a challenge.
+func (f *Fetcher) readyReserve() time.Duration {
+	return min(unreadyCheckReserve, f.renderTimeout/4)
 }
 
 // render opens the page in a new tab of its own browser context (no
@@ -362,9 +362,12 @@ func (f *Fetcher) render(ctx context.Context, site sites.Site, page *pagefetch.R
 	h.wg.Add(1)
 	go h.serve(paused)
 
-	// Readiness has its own deadline, shorter than the render's: a page that
-	// is not ready by then is still open and is checked for a challenge.
-	readyCtx, cancelReady := context.WithTimeoutCause(tab, f.readyBudget(), errNotReady)
+	// Readiness ends readyReserve before the render's own deadline (the render
+	// timeout or an earlier caller deadline), however long opening the tab
+	// took: a page that is not ready by then is still open and is checked for
+	// a challenge before the render deadline closes it.
+	renderDeadline, _ := rctx.Deadline()
+	readyCtx, cancelReady := context.WithDeadlineCause(tab, renderDeadline.Add(-f.readyReserve()), errNotReady)
 	err = h.ready(readyCtx)
 	cancelReady()
 	if err != nil {
@@ -431,7 +434,8 @@ func (h *handler) unready(waitErr error) error {
 		}
 	}
 	return &pagefetch.Error{Kind: pagefetch.KindTimeout, Retryable: true, URL: h.page.RequestedURL,
-		Err: fmt.Errorf("%w (%s; waiting for %q, then settling and expanding): %v", errNotReady, h.f.readyBudget(), h.site.RenderWait, waitErr)}
+		Err: fmt.Errorf("%w (render timeout %s less a %s reserve for the challenge check; waiting for %q, then settling and expanding): %v",
+			errNotReady, h.f.renderTimeout, h.f.readyReserve(), h.site.RenderWait, waitErr)}
 }
 
 // expand clicks every RenderClick button of the rendered page, if it has

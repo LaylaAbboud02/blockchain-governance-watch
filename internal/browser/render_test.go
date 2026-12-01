@@ -180,12 +180,45 @@ func TestChallengeBeforeReadinessStopsTheSite(t *testing.T) {
 func TestUnreadyPageWithoutChallengeTimesOut(t *testing.T) {
 	srv := scriptedSite(t, `document.body.append(document.createElement("p"));`, nil)
 	obs := &challengeObserver{}
-	f := newFetcher(t, &policies{}, Options{Rendered: obs, RenderTimeout: 2 * time.Second})
+	f := newFetcher(t, &policies{}, Options{Rendered: obs, RenderTimeout: 4 * time.Second})
 	_, err := f.FetchWith(context.Background(), browserSite(t, srv.URL), srv.URL+"/page", pagefetch.FetchOptions{})
 	if fe := fetchErr(t, err); fe.Kind != pagefetch.KindTimeout || !fe.Retryable || !errors.Is(err, errNotReady) {
 		t.Fatalf("error = %v, want a retryable not-ready timeout", err)
 	}
 	if len(obs.checked) != 1 {
 		t.Errorf("checked %v, want the unready page once", obs.checked)
+	}
+}
+
+// TestReadinessEndsBeforeAnEarlierDeadline reproduces the CI failure of
+// 2026-12-01: readiness was timed from when the tab was ready, so when the
+// render's own deadline came first (slow tab set-up there; an earlier caller
+// deadline here) the page was closed without the challenge check. Readiness
+// now ends a reserve before the render's real deadline: the unready page is
+// still checked, and a challenge on it still stops the site.
+func TestReadinessEndsBeforeAnEarlierDeadline(t *testing.T) {
+	for name, tt := range map[string]struct {
+		script string
+		kind   pagefetch.Kind
+	}{
+		"no challenge": {`document.body.append(document.createElement("p"));`, pagefetch.KindTimeout},
+		"challenge":    {`const c = document.createElement("div"); c.className = "cf-turnstile"; document.body.append(c);`, pagefetch.KindStopped},
+	} {
+		srv := scriptedSite(t, tt.script, nil)
+		obs := &challengeObserver{}
+		// Render timeout 12 s (reserve 3 s), but the caller's deadline is 5 s away.
+		f := newFetcher(t, &policies{}, Options{Rendered: obs, RenderTimeout: 12 * time.Second})
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		_, err := f.FetchWith(ctx, browserSite(t, srv.URL), srv.URL+"/page", pagefetch.FetchOptions{})
+		cancel()
+		if fe := fetchErr(t, err); fe.Kind != tt.kind {
+			t.Errorf("%s: error = %v, want kind %s", name, err, tt.kind)
+		}
+		if tt.kind == pagefetch.KindTimeout && !errors.Is(err, errNotReady) {
+			t.Errorf("%s: error = %v, want the not-ready timeout", name, err)
+		}
+		if len(obs.checked) != 1 {
+			t.Errorf("%s: checked %v, want the unready page once", name, obs.checked)
+		}
 	}
 }

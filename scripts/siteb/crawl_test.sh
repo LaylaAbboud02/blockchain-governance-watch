@@ -12,7 +12,12 @@
 # a submit check failure and a failed submission each stop the dispatcher,
 # the browser worker and the watchdog and record a Site B stop; a running
 # helper on an older image and a dirty checkout are refused before anything
-# starts.
+# starts. Continuation (D-84): a valid seed list is submitted alone, at depth
+# 0, and the watchdog gets the seeds and the connection-failure limit; a
+# malformed seed, an overlap with another crawl or a document, a budget
+# above the cap, a changed database at submit time and a crawl that does
+# not hold exactly its seeds are each refused, and a refusal after setup
+# stops everything.
 # No "set -e": every check reports a failure instead of ending the run.
 set -uo pipefail
 
@@ -64,6 +69,8 @@ exec)
 	case $2 in
 	"$PG")
 		case "$last" in
+		*seeds_valid*) cat "$ST/seed_check" ;;
+		*submitted_urls*) cat "$ST/submitted" ;;
 		*pg_dump*) echo DUMP ;;
 		*"status = 'running'"*) echo 0 ;;
 		*site_stops*) [ -f "$ST/site_stopped" ] && echo 1 || echo 0 ;;
@@ -125,6 +132,7 @@ newcase() {
 	cat >"$R/scripts/sitec/pilot-watchdog.sh" <<'WD'
 #!/usr/bin/env bash
 echo "[x] watchdog start: budget $1 request(s), $2 crawl URL(s) at most" >>"$3"
+echo "[x] env CONN=${CONN_FAILED_LIMIT:-} SEED=${SEED_FILE:-}" >>"$3"
 while :; do echo "x releases=0/$1" >>"$3"; sleep 0.2; done
 WD
 	chmod +x "$R/scripts/sitec/pilot-watchdog.sh"
@@ -136,6 +144,10 @@ WD
 	echo current >"$ST/helper_image"
 	echo current >"$ST/dispatcher_image"
 	echo 110s >"$ST/dispatcher_fetch"
+	echo "3|0|0" >"$ST/seed_check"
+	echo "3|3" >"$ST/submitted"
+	printf 'https://forkcast.org/calls/acdc/163/\nhttps://forkcast.org/calls/acde/218/\nhttps://forkcast.org/calls/acdt/049/\n' >"$d/seeds.txt"
+	export SEEDS_FILE=$d/seeds.txt CONTINUE_BUDGET=124 CONTINUE_ALLOW_FAILED=0
 	: >"$ST/calls"
 	export ST
 	RUN_PATH=$d/bin:$PATH
@@ -228,8 +240,56 @@ if crawl setup pilot "$E"; then fail "dirty: setup succeeded"; fi
 grep -q "uncommitted changes" "$ST/out" || fail "dirty: wrong reason: $(tail -2 "$ST/out")"
 ! grep -q "up -d" "$ST/calls" || fail "dirty: the dispatcher was started"
 
+# 9. A continuation submits exactly its seeds, at depth 0, with the seed
+# list and the connection-failure limit given to the watchdog.
+newcase continue-ok
+crawl setup continue "$E" || fail "continue: setup failed: $(tail -3 "$ST/out")"
+grep -q "env CONN=2 SEED=.*/continue-ok/evidence/seeds.txt$" "$E/watchdog.log" || fail "continue: watchdog without the seeds or the connection limit"
+grep -q "watchdog start: budget 124 request(s), 3 crawl URL(s)" "$E/watchdog.log" || fail "continue: watchdog limits"
+crawl submit "$E" || fail "continue: submit failed: $(tail -3 "$ST/out")"
+grep -q "app submit -max-pages 3 -max-depth 0 https://forkcast.org/calls/acdc/163/ https://forkcast.org/calls/acde/218/ https://forkcast.org/calls/acdt/049/\$" "$ST/calls" ||
+	fail "continue: not submitted as exactly the seeds at depth 0: $(grep ' submit ' "$ST/calls")"
+! grep -q "submit.*https://forkcast.org/calls/\$" "$ST/calls" || fail "continue: the listing was submitted"
+[ "$(cat "$E/crawl.id" 2>/dev/null)" = 6 ] || fail "continue: crawl ID not recorded"
+crawl finish "$E" || fail "continue: finish failed: $(tail -3 "$ST/out")"
+all_stopped "continue finish"
+
+# 10-12. Refused before anything starts: a seed that is not a call URL, a
+# seed already in another crawl or with a document, a budget over the cap.
+newcase continue-bad-seed
+echo "https://forkcast.org/calls/" >>"$SEEDS_FILE"
+if crawl setup continue "$E"; then fail "bad seed: setup succeeded"; fi
+grep -q "not a Forkcast call URL" "$ST/out" || fail "bad seed: wrong reason: $(tail -2 "$ST/out")"
+! grep -q "up -d" "$ST/calls" || fail "bad seed: the dispatcher was started"
+newcase continue-overlap
+echo "2|1|1" >"$ST/seed_check"
+if crawl setup continue "$E"; then fail "overlap: setup succeeded"; fi
+grep -q "seed check failed" "$ST/out" || fail "overlap: wrong reason: $(tail -2 "$ST/out")"
+! grep -q "up -d" "$ST/calls" || fail "overlap: the dispatcher was started"
+newcase continue-budget
+export CONTINUE_BUDGET=125
+if crawl setup continue "$E"; then fail "budget: setup succeeded"; fi
+grep -q "outside 1..124" "$ST/out" || fail "budget: wrong reason: $(tail -2 "$ST/out")"
+
+# 13. The database changed between setup and submit: nothing is submitted
+# and everything is stopped.
+newcase continue-recheck
+crawl setup continue "$E" || fail "recheck: setup failed: $(tail -3 "$ST/out")"
+echo "3|0|1" >"$ST/seed_check"
+if crawl submit "$E"; then fail "recheck: submit succeeded"; fi
+! grep -q "app submit " "$ST/calls" || fail "recheck: a crawl was submitted"
+all_stopped "recheck"
+
+# 14. The submitted crawl does not hold exactly its seeds: everything stops.
+newcase continue-mismatch
+crawl setup continue "$E" || fail "mismatch: setup failed: $(tail -3 "$ST/out")"
+echo "4|3" >"$ST/submitted"
+if crawl submit "$E"; then fail "mismatch: submit succeeded"; fi
+grep -q "does not hold exactly its 3 seeds" "$ST/out" || fail "mismatch: wrong reason: $(tail -2 "$ST/out")"
+all_stopped "mismatch"
+
 if [ "$FAILS" -gt 0 ]; then
 	echo "$FAILS failure(s)" >&2
 	exit 1
 fi
-echo "ok: 8 cases"
+echo "ok: 14 cases"

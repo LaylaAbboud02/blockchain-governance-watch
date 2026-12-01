@@ -53,7 +53,7 @@ scenario() {
 	done
 	local log=$OUT/$name.log
 	WATCHDOG_PG=$PG WATCHDOG_RD=$RD DRY_RUN=1 BASE=0 AFTER_CRAWL=0 ALLOW_FAILED=5 \
-		"$HERE/pilot-watchdog.sh" 601 600 "$log" >/dev/null 2>&1
+		CONN_FAILED_LIMIT=${CONN:-0} SEED_FILE=${SEEDF:-} "$HERE/pilot-watchdog.sh" 601 600 "$log" >/dev/null 2>&1
 	local got=ok
 	grep -q 'DRY RUN: would stop' "$log" && got=stop
 	if [ "$got" = "$expect" ]; then
@@ -73,5 +73,18 @@ done
 scenario "a refused redirect (no response stored)" stop "200|" "0|fetch https://bitcointalk.org/index.php?topic=2.0: refused: redirect not allowed: redirects are refused for pilot-only site"
 scenario "a challenge" stop "200|" "0|site stopped: bot challenge in the page"
 scenario "a timeout (ordinary, tolerated)" ok "200|" "0|gave up after 1 attempts: timeout"
+
+# Site B continuation rules (D-84): the second connection or render
+# failure stops the site; so does any crawl URL outside the seed list.
+CONN=2 scenario "one connection failure (limit 2)" ok "200|" "0|gave up after 1 attempts: fetch x: timeout: dial tcp 1.2.3.4:443: i/o timeout"
+CONN=2 scenario "second connection or render failure (limit 2)" stop "200|" "0|gave up after 1 attempts: fetch x: timeout: dial tcp 1.2.3.4:443: i/o timeout" \
+	"0|gave up after 1 attempts: page not rendered in time (3m0s; waiting for \"#c\")"
+CONN=2 scenario "connection limit ignores ordinary failures" ok "404|HTTP 404" "200|invalid document: x" "0|gave up after 1 attempts: tls: handshake timeout"
+SEEDF=$OUT/seeds-all.txt
+printf 'https://bitcointalk.org/index.php?topic=%s.0\n' 1 2 >"$OUT/seeds-short.txt"
+printf 'https://bitcointalk.org/index.php?topic=%s.0\n' 1 2 3 >"$SEEDF"
+scenario "only seeded URLs" ok "200|" "200|" "200|"
+SEEDF=$OUT/seeds-short.txt scenario "a URL outside the seed list" stop "200|" "200|" "200|"
+SEEDF=""
 
 [ $failures -eq 0 ] && echo "all watchdog classification checks passed" || { echo "$failures failure(s)"; exit 1; }

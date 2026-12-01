@@ -183,7 +183,7 @@ The crawler **stops the site by itself** on the first three (and on 401, 407, 45
 
 ## Site B — forkcast.org, AllCoreDevs calls (selected 2026-12-01, D-79)
 
-**Status: implemented and tested on saved pages and a synthetic site; registered pilot-only. Three authorized pilot attempts on 2026-12-01 did not pass the pilot gate (see "Pilot attempts"); Site B is stopped. A new pilot and the full crawl each need their own explicit authorization.** Replaces GovTool, whose robots.txt issue (D-60) stayed unresolved; contacting operators was ruled out by the user. GovTool's record below is kept as history.
+**Status: implemented and tested on saved pages and a synthetic site; registered pilot-only. The fourth authorized pilot attempt (crawl 39, 2026-12-01) passed the pilot gate and was accepted; the three before it did not (see "Pilot attempts"). Site B is stopped. The full crawl needs its own explicit authorization.** Replaces GovTool, whose robots.txt issue (D-60) stayed unresolved; contacting operators was ruled out by the user. GovTool's record below is kept as history.
 
 Forkcast is an Ethereum upgrade tracker whose source is the `ethereum/forkcast` repository in the Ethereum GitHub organization (its analytics are the Ethereum Foundation's). Its call pages hold the AllCoreDevs meetings where client teams decide which EIPs go into network upgrades: a header (title, date, agenda link to `ethereum/pm`), an editorial summary and key decisions (recent calls), the transcript and the chat log.
 
@@ -247,11 +247,11 @@ Read on GitHub, without contacting anyone and without any request to forkcast.or
 | Rate | 1 request every 2 s for robots.txt, pages, scripts and data files alike, shared by all workers. One browser worker, one tab. |
 | Budget | Pilot-only (D-77, D-78, D-80): every request is released by a scope-mode stage within its budget; without a stage nothing is sent. Pilot 124, full crawl 4,200 (cap 121 × 41 + 1 = 4,962). |
 | Retries | None (`CRAWL_MAX_RETRY=0`). |
-| Rendering | `RENDER_TIMEOUT=180s` for the worker and the dispatcher (task bound 30 s + 180 s + 30 s); the site requires at least 120 s. The DOM is read once no request has been in flight for 1 s, after the collapsed summary is expanded. A page that does not become ready is checked for a challenge before it fails. |
+| Rendering | `RENDER_TIMEOUT=180s` for the worker and the dispatcher. The worker keeps `FETCH_TIMEOUT=30s` (50 s for Forkcast with D-82's handshake allowance); the dispatcher alone gets `FETCH_TIMEOUT=110s`, so a browser task's bound is 110 s + 180 s + 30 s = 320 s, enough for robots.txt (50 s), the page (50 s), the render (180 s) and the rate-limit waits (`scripts/siteb/crawl.sh` sets and checks it). The site requires at least 120 s. The DOM is read once no request has been in flight for 1 s, after the collapsed summary is expanded. A page that does not become ready is checked for a challenge before it fails. |
 | Re-crawls | Never conditional: every page is rendered again and the content hash decides about a new version (D-80). |
-| Expected | About 31 requests per call page and 20 for the listing (probe): about 3,860 requests for the full crawl, about **2 h 10 min** at 2 s (at most 2 h 20 min with the budget). 110–120 substantive documents expected (120 calls with transcripts; summaries and key decisions only on recent ACDE/ACDC calls, per `llms.txt`). |
+| Expected | Measured in the accepted pilot: 31 requests per call page and 20 for the listing with robots.txt, so about 1 + 19 + 120 × 31 = 3,740 requests for the full crawl; a call page took about 64 s, so about **2 h 10 min** (at most 2 h 20 min with the budget). 110–120 substantive documents expected (120 calls with transcripts; summaries and key decisions only on recent ACDE/ACDC calls, per `llms.txt`). |
 
-### Readiness (implemented; nothing run against forkcast.org)
+### Readiness (implemented; live checks from the accepted pilot, crawl 39)
 
 | Safeguard | Status | Evidence |
 |---|---|---|
@@ -264,12 +264,13 @@ Read on GitHub, without contacting anyone and without any request to forkcast.or
 | Render bound and request limit per site | Implemented (D-80) | `browser.TestRenderTimeoutBelowTheSiteNeedIsRefused`, `TestSiteRequestLimitOverridesTheDefault`, `sites.TestRenderSettingsAndRequestBudget` |
 | No conditional requests for browser sites | Implemented (D-80) | `worker.TestBrowserSitesAreNeverFetchedConditionally` |
 | Saved real pages are not taken for challenges | Verified locally | `forkcast.TestSnapshotsAreNotBotChallenges` |
-| Expanded summary and key decisions on a real ACD page | **Not verified** (the probe saw a collapsed summary on a breakout call) | Pilot gate below |
-| Live accessibility under the crawler's User-Agent with the contact | **Not verified** | Pilot |
+| Expanded summary and key decisions on a real ACD page | Verified in the pilot (crawl 39): both summaries expanded; the decisions are a subsection of the summary, not a separate card | Pilot attempt 4 below |
+| Decisions not duplicated; distinct decisions and the transcript kept | Fixed after the pilot: the stored pilot versions repeated the blocks after the summary's "Decisions" heading as a second section. A heading inside a section already taken is no longer a card of its own; `key_decisions` is set when the editorial content has a decisions heading | `forkcast.TestSnapshotACDCalls` (sanitized pilot pages; fails on the old extractor); the two private pilot pages re-extracted offline: identical to the stored versions minus the 5 duplicated blocks |
+| Live accessibility under the crawler's User-Agent with the contact | Verified (crawl 39): every page response 200, no challenge, no serious response to any request | Pilot attempt 4 below |
 | Content reuse conditions | Checked 2026-12-01 from public documentation: no explicit terms for the transcripts and summaries; kept private and out of Git | Content reuse section above; `forkcast.TestSnapshotsHoldNoRealTranscript` |
 | A serious response to any request (robots.txt, page, script, data file) stops the site at once and ends the render | Implemented (D-51 for 401/403/407/451/511 and challenges; D-81 for the first 429 or 5xx) | `sitestop.TestFirstServerErrorStopsAStrictSite`, `e2e.TestSiteBStopsOnTheFirstSeriousResponse` (robots.txt 503, script 500, data file 429 and 403, call index 502: one stop, nothing more sent, URL parked, no document) |
 | Readiness deadline taken from the render's own deadline, so an unready page is always checked for a challenge | Fixed after the 2026-12-01 CI failure | `browser.TestReadinessEndsBeforeAnEarlierDeadline` |
-| Operations: stopped helper container replaced, running images and binaries verified, every setup or submit failure leaves everything stopped | Implemented | `scripts/siteb/crawl_test.sh` (7 cases, stub docker and go) |
+| Operations: stopped helper container replaced, running images and binaries verified, every setup or submit failure leaves everything stopped | Implemented | `scripts/siteb/crawl_test.sh` (8 cases, stub docker and go, including the dispatcher's `FETCH_TIMEOUT`) |
 
 ### Pilot (needs an explicit pilot authorization)
 
@@ -289,6 +290,7 @@ Prerequisites, once, by hand (no data is removed; `setup` verifies each one agai
 | 1 | Setup stopped: Compose v2.2.1 rejects `up --no-build` (script fixed in PR #29) | 0 | nothing |
 | 2 (crawl 37) | Listing done (200; initial HTML 22 KB without the call list, rendered 433 KB with it). On the call `acdt/105`, the script `/_astro/CallPage.*.js` hit the 10 s TLS handshake timeout; with no retries the URL failed and the watchdog stopped Site B (stop 8). `acdc/192` was never requested; it was later closed by hand, with authorization (marked `failed`, crawl finished, backup first). | 30 of 124 | the listing's fetch only |
 | 3 (crawl 38) | The listing's script `/_astro/searchShortcuts.*.js` hit the same 10 s TLS handshake timeout; the watchdog stopped Site B (stop 9) | 13 of 124 | nothing |
+| 4 (crawl 39) | **Accepted.** With D-82 merged (`19d3960`) and the dispatcher's `FETCH_TIMEOUT=110s`: 3 of 3 crawl URLs done, no failure, no stop by the site, no challenge, no retry, no redirect. `finish` stopped Site B (stop 10) | **82 of 124** (limiter 43 → 125): listing 20 with robots.txt, each call page 31 | the listing and 2 call documents |
 
 There was no 429/5xx response, no challenge and no redirect, and every stop rule worked. Sites A and C were unchanged after each attempt. Transcripts, summaries, key decisions and provenance have **not** been verified live.
 
@@ -308,11 +310,22 @@ There was no 429/5xx response, no challenge and no redirect, and every stop rule
 
 It reduces how many handshakes happen rather than how reliable each one is, and it is a larger change than the two above. **Recommended as the next step** if a pilot with D-82 still stalls, or before the full crawl to cut its budget; it needs the user's decision. Call HTML, transcripts and data files would never be cached.
 
-**Next attempt:** needs a new explicit authorization, a review of stop 9, and `crawlctl resume-site`; same pilot rules and gate as above.
+**Attempt 4 (crawl 39), accepted by the user on 2026-12-01.** Every point of the pilot gate held:
+- **Listing:** 200; initial HTML 22 KB without the call list, rendered 435 KB with it; 368 links, 147 past ACD calls to follow (2 queued, 145 over the pilot's 3-page limit).
+- **`acdt/105`** ("AllCoreDevs - Testing #105", 2026-11-30) and **`acdc/192`** ("AllCoreDevs - Consensus #192", 2026-11-26): title, date, series, number and agenda link; summaries expanded (`id="call-summary-content"` in the stored body; 15 and 11 highlights, 4 decisions and 3 action items each); `summary` and `key_decisions` true; transcripts of 727 and 645 lines (182 and 135 turns, 26 and 27 speakers), matching the page's rows, in time order; none of the 186 and 257 chat messages and no page chrome in the documents; both provenance fields; the AI label on the editorial heading.
+- **Initial HTML:** no transcript container or rows.
+- **One defect, fixed afterwards (D-83):** each stored document repeated its summary's Action Items and Targets as a second "Decisions" section (5 blocks). The stored pilot versions are kept as they are; the next crawl stores corrected versions.
+- **TLS:** no handshake timed out; a call page took 62–64 s. Handshake times and session resumption are not logged, so the earlier stalls' cause is still **not established**, and one success does not prove D-82 fixed them.
+- **Task bound:** the dispatcher alone ran with `FETCH_TIMEOUT=110s` (320 s per browser task); the worker kept 30 s and 180 s. Stale-task recovery stays safe: the dispatcher re-enqueues only a queued row whose task is missing; an active task is left alone, and the task-ID rule blocks duplicates.
+- **After `finish`:** services stopped, stage cleared, Site B stopped, Sites A and C unchanged (same fingerprints before and after).
+
+Evidence (private, mode 700, outside the repository): `bgw-siteb-pilot-20261201d/` holds the pre-pilot backup with its SHA-256, the operations, watchdog and worker logs, the Sites A and C fingerprints, the task-bound calculation, the stored pages and documents, and `acceptance.txt`; attempts 2 and 3 are in `…-20261201b/` and `…-20261201c/`.
 
 ### Full crawl (needs a separate authorization after the pilot review)
 
-`setup full` (budget **4,200**, at most 121 crawl URLs, up to 5 ordinary failures), `submit` (the listing, `-max-pages 121 -max-depth 1`), `finish`. Expected: the listing and the 120 newest past ACD calls, about 3,860 requests, about 2 h 10 min; target **110–120 substantive documents**. If the budget runs out first, the remaining calls fail as `pilot request budget exhausted` and the crawl ends; it is not resumed or repeated without a new authorization.
+Same configuration as the accepted pilot: one host browser worker (one tab, `FETCH_TIMEOUT=30s`, `RENDER_TIMEOUT=180s`, no retries), the dispatcher with `FETCH_TIMEOUT=110s`, `RENDER_TIMEOUT=180s` and no retries (all set and checked by the script), the 2 s shared rate, no redirects. Export `COMPOSE_FILE=docker-compose.yml:docker-compose.host-browser.yml` before running the script, so the dispatcher's start keeps PostgreSQL and Redis on loopback. Before `setup`: rebuild the dispatcher and crawlctl images from the merged branch, one at a time; review stop 10 and resume Site B (`crawlctl resume-site`).
+
+`setup full` (budget **4,200**, at most 121 crawl URLs, up to 5 ordinary failures), `submit` (the listing, `-max-pages 121 -max-depth 1`), `finish`. Expected: the listing and the 120 newest past ACD calls, about 3,740 requests (pilot: 31 per call page), about 2 h 10 min; target **110–120 substantive documents**. If the budget runs out first, the remaining calls fail as `pilot request budget exhausted` and the crawl ends; it is not resumed or repeated without a new authorization.
 
 ### Monitoring, abort and success criteria
 

@@ -30,7 +30,12 @@
 #       never overlaps the 56 collected calls, the 2 failed ones or an
 #       earlier continuation; checked at setup and again at submit. The
 #       budget may not exceed robots.txt plus 41 requests per seed. The
-#       watchdog stops Site B on any crawl URL outside the seeds.
+#       validated seed file is copied read-only into EVIDENCE_DIR, and its
+#       SHA-256 is bound to the setup record and the watchdog, which stops
+#       Site B on any crawl URL outside the seeds. The dispatcher is NOT
+#       started at setup: submit starts it only after the submitted crawl
+#       was verified to hold exactly the seeds, so no task is dispatched
+#       before that check.
 #   scripts/siteb/crawl.sh submit EVIDENCE_DIR
 #       submits the one crawl (pilot: the calls listing, 3 pages; full: 121;
 #       depth 1; continue: the seeds, depth 0) after re-checking the gates;
@@ -323,13 +328,15 @@ setup() {
 	fingerprint bips >"$E/site-a-before.txt" || die "cannot fingerprint Site A"
 	fingerprint bitcointalk >"$E/site-c-before.txt" || die "cannot fingerprint Site C"
 	sql "SELECT coalesce(max(id), 0) FROM crawls" >"$E/crawls-before.txt" || die "cannot read crawls"
-	echo "$mode $BUDGET $MAX_URLS" >"$E/mode"
-	local seedfile=""
+	local seedfile="" sha=""
 	if [ "$mode" = continue ]; then
-		cp "$SEEDS_FILE" "$E/seeds.txt"
+		cp "$SEEDS_FILE" "$E/seeds.txt" && chmod 400 "$E/seeds.txt" || die "cannot copy the seed file"
 		seedfile=$E/seeds.txt
-		say "continuation of crawl $CONTINUE_FROM_CRAWL: $MAX_URLS seed(s), budget $BUDGET, $ALLOW_FAILED ordinary failure(s) allowed"
+		sha=$(seeds_sha "$seedfile") || die "cannot hash the seed file"
+		cmp -s "$SEEDS_FILE" "$seedfile" || die "the seed file changed while it was copied"
+		say "continuation of crawl $CONTINUE_FROM_CRAWL: $MAX_URLS seed(s) (sha256 $sha), budget $BUDGET, $ALLOW_FAILED ordinary failure(s) allowed"
 	fi
+	echo "$mode $BUDGET $MAX_URLS $sha" >"$E/mode"
 	say "backup $(basename "$dump") verified; Site A: $(cat "$E/site-a-before.txt"); Site C: $(cat "$E/site-c-before.txt")"
 
 	mkdir -p "$E/bin"
@@ -353,19 +360,16 @@ setup() {
 		sleep 1
 	done
 	grep -q 'watchdog start' "$E/watchdog.log" || die "the watchdog did not start"
+	if [ -n "$sha" ]; then
+		grep -q "(sha256 $sha)" "$E/watchdog.log" || die "the watchdog is not bound to the validated seed file"
+	fi
 	say "watchdog running (pid $(cat "$E/watchdog.pid"))"
 
 	ctl pilot-set -scope -budget "$BUDGET" -stage "$AUTHORIZATION" "$SITE" | tee -a "$LOG"
 	ctl pilot-status "$SITE" | tee -a "$LOG" | grep -q "(scope mode): 0 of $BUDGET request(s) released" || die "the stage is not as expected"
 
-	# No --no-build: Compose v2.2.1 rejects it for a build-only service. The
-	# image exists (check ran it), so up does not build; its ID must not change.
-	local img
-	img=$(docker image inspect -f '{{.Id}}' "${PROJECT}_dispatcher") || die "no dispatcher image; rebuild it from this branch"
-	CRAWL_MAX_RETRY=0 RENDER_TIMEOUT=$RENDER_TIMEOUT FETCH_TIMEOUT=$DISPATCHER_FETCH_TIMEOUT docker compose up -d dispatcher >/dev/null ||
-		die "starting the dispatcher failed"
-	[ "$(docker image inspect -f '{{.Id}}' "${PROJECT}_dispatcher")" = "$img" ] || die "the dispatcher image changed while starting (Compose rebuilt it)"
-	dispatcher_ok
+	# A continuation's dispatcher starts at submit, after the seed check.
+	[ "$mode" = continue ] || start_dispatcher
 
 	# One browser worker, one tab, on the host with the installed Chrome (O-4).
 	local contact
@@ -383,21 +387,47 @@ setup() {
 	grep '"worker started"' "$E/browser-worker.log" | grep -q '"queue":"crawl-browser"' || die "the browser worker did not start on the browser queue"
 	grep '"worker started"' "$E/browser-worker.log" | grep -q '"concurrency":1' || die "the browser worker does not run with one tab"
 	trap - EXIT
-	say "setup complete ($mode): stage set (scope, budget $BUDGET), dispatcher (no retries, render $RENDER_TIMEOUT, task fetch bound $DISPATCHER_FETCH_TIMEOUT) and one browser worker running"
+	if [ "$mode" = continue ]; then
+		say "setup complete ($mode): stage set (scope, budget $BUDGET), watchdog bound to the seeds, one browser worker running; the dispatcher starts at submit, after the seed check"
+	else
+		say "setup complete ($mode): stage set (scope, budget $BUDGET), dispatcher (no retries, render $RENDER_TIMEOUT, task fetch bound $DISPATCHER_FETCH_TIMEOUT) and one browser worker running"
+	fi
 	say "next: scripts/siteb/crawl.sh submit $E"
 }
+
+# start_dispatcher starts the dispatcher without retries and with Site B's
+# bounds, and checks it.
+start_dispatcher() {
+	# No --no-build: Compose v2.2.1 rejects it for a build-only service. The
+	# image exists (check ran it), so up does not build; its ID must not change.
+	local img
+	img=$(docker image inspect -f '{{.Id}}' "${PROJECT}_dispatcher") || die "no dispatcher image; rebuild it from this branch"
+	CRAWL_MAX_RETRY=0 RENDER_TIMEOUT=$RENDER_TIMEOUT FETCH_TIMEOUT=$DISPATCHER_FETCH_TIMEOUT docker compose up -d dispatcher >/dev/null ||
+		die "starting the dispatcher failed"
+	[ "$(docker image inspect -f '{{.Id}}' "${PROJECT}_dispatcher")" = "$img" ] || die "the dispatcher image changed while starting (Compose rebuilt it)"
+	dispatcher_ok
+}
+
+seeds_sha() { shasum -a 256 <"$1" | cut -d' ' -f1; }
 
 submit() {
 	evidence "$@"
 	[ -s "$E/mode" ] || die "no setup record in $E: run setup first"
 	trap failed_submit EXIT
-	read -r MODE BUDGET MAX_URLS <"$E/mode"
+	read -r MODE BUDGET MAX_URLS SEEDS_SHA <"$E/mode"
 	[ ! -e "$E/crawl.id" ] || die "a crawl was already submitted for this setup (crawl $(cat "$E/crawl.id"))"
 	local since
 	since=$(sql "SELECT count(*) FROM crawls WHERE site = '$SITE' AND id > $(cat "$E/crawls-before.txt")") || die "cannot read crawls"
 	[ "$since" = 0 ] || die "$since Site B crawl(s) exist since setup: refusing a second submission"
 	[ ! -e "$E/.submit.lock" ] || die "a submission for this setup was already started"
-	dispatcher_ok
+	if [ "$MODE" = continue ]; then
+		# Nothing may be dispatched before the submitted crawl is verified.
+		[ "$(running dispatcher)" = 0 ] || die "the dispatcher is running before the seed check"
+		[ -n "${SEEDS_SHA:-}" ] && [ "$(seeds_sha "$E/seeds.txt")" = "$SEEDS_SHA" ] || die "the seed file differs from the one validated at setup"
+		grep -q "(sha256 $SEEDS_SHA)" "$E/watchdog.log" || die "the watchdog is not bound to the validated seed file"
+	else
+		dispatcher_ok
+	fi
 	[ "$(running worker)" = 0 ] || die "a Compose worker is running"
 	worker_ok
 	[ "$(helper_state)" = running ] || die "the helper $CTL is not running"
@@ -433,6 +463,8 @@ submit() {
 		got=$(sql "SELECT /* submitted_urls */ count(*) || '|' || count(*) FILTER (WHERE url = ANY($(seeds_sql "$E/seeds.txt"))) FROM crawl_urls WHERE crawl_id = $id") ||
 			die "cannot read crawl $id's URLs"
 		[ "$got" = "$MAX_URLS|$MAX_URLS" ] || die "crawl $id does not hold exactly its $MAX_URLS seeds ($got)"
+		start_dispatcher # only now can its tasks be dispatched
+		say "crawl $id holds exactly its $MAX_URLS seeds; dispatcher started"
 	fi
 	trap - EXIT
 	say "submitted $MODE crawl $id; monitor with the commands in docs/compliance.md; finish with: scripts/siteb/crawl.sh finish $E"

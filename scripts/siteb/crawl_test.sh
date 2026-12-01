@@ -17,7 +17,9 @@
 # malformed seed, an overlap with another crawl or a document, a budget
 # above the cap, a changed database at submit time and a crawl that does
 # not hold exactly its seeds are each refused, and a refusal after setup
-# stops everything.
+# stops everything. The dispatcher starts only after the submitted crawl was
+# verified to hold exactly the seeds; a seed file changed after setup, or a
+# watchdog not bound to its hash, is refused.
 # No "set -e": every check reports a failure instead of ending the run.
 set -uo pipefail
 
@@ -133,6 +135,9 @@ newcase() {
 #!/usr/bin/env bash
 echo "[x] watchdog start: budget $1 request(s), $2 crawl URL(s) at most" >>"$3"
 echo "[x] env CONN=${CONN_FAILED_LIMIT:-} SEED=${SEED_FILE:-}" >>"$3"
+if [ -n "${SEED_FILE:-}" ] && [ ! -f "$ST/watchdog_unbound" ]; then
+	echo "[x] only the URL(s) of $SEED_FILE may be crawled (sha256 $(shasum -a 256 <"$SEED_FILE" | cut -d' ' -f1))" >>"$3"
+fi
 while :; do echo "x releases=0/$1" >>"$3"; sleep 0.2; done
 WD
 	chmod +x "$R/scripts/sitec/pilot-watchdog.sh"
@@ -244,6 +249,9 @@ grep -q "uncommitted changes" "$ST/out" || fail "dirty: wrong reason: $(tail -2 
 # list and the connection-failure limit given to the watchdog.
 newcase continue-ok
 crawl setup continue "$E" || fail "continue: setup failed: $(tail -3 "$ST/out")"
+[ ! -f "$ST/dispatcher_running" ] || fail "continue: the dispatcher was started before the seed check"
+worker_alive && watchdog_alive || fail "continue: worker or watchdog not running after setup"
+[ "$(cut -d' ' -f4 "$E/mode")" = "$(shasum -a 256 <"$E/seeds.txt" | cut -d' ' -f1)" ] || fail "continue: seed hash not in the setup record"
 grep -q "env CONN=2 SEED=.*/continue-ok/evidence/seeds.txt$" "$E/watchdog.log" || fail "continue: watchdog without the seeds or the connection limit"
 grep -q "watchdog start: budget 124 request(s), 3 crawl URL(s)" "$E/watchdog.log" || fail "continue: watchdog limits"
 crawl submit "$E" || fail "continue: submit failed: $(tail -3 "$ST/out")"
@@ -251,6 +259,12 @@ grep -q "app submit -max-pages 3 -max-depth 0 https://forkcast.org/calls/acdc/16
 	fail "continue: not submitted as exactly the seeds at depth 0: $(grep ' submit ' "$ST/calls")"
 ! grep -q "submit.*https://forkcast.org/calls/\$" "$ST/calls" || fail "continue: the listing was submitted"
 [ "$(cat "$E/crawl.id" 2>/dev/null)" = 6 ] || fail "continue: crawl ID not recorded"
+submit_line=$(grep -n "app submit " "$ST/calls" | head -1 | cut -d: -f1)
+check_line=$(grep -n "submitted_urls" "$ST/calls" | head -1 | cut -d: -f1)
+up_line=$(grep -n "compose up -d dispatcher" "$ST/calls" | head -1 | cut -d: -f1)
+[ -n "$submit_line" ] && [ -n "$check_line" ] && [ -n "$up_line" ] && [ "$submit_line" -lt "$check_line" ] && [ "$check_line" -lt "$up_line" ] ||
+	fail "continue: the dispatcher did not start after the submission and the seed check ($submit_line, $check_line, $up_line)"
+[ -f "$ST/dispatcher_running" ] || fail "continue: the dispatcher was not started after the seed check"
 crawl finish "$E" || fail "continue: finish failed: $(tail -3 "$ST/out")"
 all_stopped "continue finish"
 
@@ -286,10 +300,29 @@ crawl setup continue "$E" || fail "mismatch: setup failed: $(tail -3 "$ST/out")"
 echo "4|3" >"$ST/submitted"
 if crawl submit "$E"; then fail "mismatch: submit succeeded"; fi
 grep -q "does not hold exactly its 3 seeds" "$ST/out" || fail "mismatch: wrong reason: $(tail -2 "$ST/out")"
+! grep -q "up -d dispatcher" "$ST/calls" || fail "mismatch: the dispatcher was started"
 all_stopped "mismatch"
+
+# 15. The seed file changed after setup: nothing is submitted.
+newcase continue-changed-seeds
+crawl setup continue "$E" || fail "changed seeds: setup failed: $(tail -3 "$ST/out")"
+chmod u+w "$E/seeds.txt" && sed -i.bak 's#acdt/049#acdt/048#' "$E/seeds.txt"
+if crawl submit "$E"; then fail "changed seeds: submit succeeded"; fi
+grep -q "differs from the one validated at setup" "$ST/out" || fail "changed seeds: wrong reason: $(tail -2 "$ST/out")"
+! grep -q "app submit " "$ST/calls" || fail "changed seeds: a crawl was submitted"
+all_stopped "changed seeds"
+
+# 16. A watchdog not bound to the validated seed file: setup fails and
+# stops everything, before any dispatcher.
+newcase continue-unbound
+touch "$ST/watchdog_unbound"
+if crawl setup continue "$E"; then fail "unbound: setup succeeded"; fi
+grep -q "not bound to the validated seed file" "$ST/out" || fail "unbound: wrong reason: $(tail -2 "$ST/out")"
+! grep -q "up -d dispatcher" "$ST/calls" || fail "unbound: the dispatcher was started"
+all_stopped "unbound"
 
 if [ "$FAILS" -gt 0 ]; then
 	echo "$FAILS failure(s)" >&2
 	exit 1
 fi
-echo "ok: 14 cases"
+echo "ok: 16 cases"

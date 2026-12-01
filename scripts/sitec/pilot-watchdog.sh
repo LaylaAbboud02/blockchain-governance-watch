@@ -109,7 +109,7 @@ BASE=${BASE:-$(seq_now)}
 AFTER=${AFTER_CRAWL:-$(sql "SELECT coalesce(max(id), 0) FROM crawls")}
 log "watchdog start: budget $BUDGET request(s), $SEEDS crawl URL(s) at most, $ALLOW_FAILED failure(s) allowed, limiter counter base $BASE, crawls after $AFTER"
 [ "$CONN_FAILED_LIMIT" = 0 ] || log "stops at $CONN_FAILED_LIMIT connection or render failure(s)"
-[ "$SEEDS_SQL" = NULL ] || log "only the $(wc -l <"$SEED_FILE" | tr -d ' ') URL(s) of $SEED_FILE may be crawled"
+[ "$SEEDS_SQL" = NULL ] || log "only the $(wc -l <"$SEED_FILE" | tr -d ' ') URL(s) of $SEED_FILE may be crawled (sha256 $(shasum -a 256 <"$SEED_FILE" | cut -d' ' -f1))"
 
 while :; do
 	t=$(now)

@@ -183,7 +183,7 @@ The crawler **stops the site by itself** on the first three (and on 401, 407, 45
 
 ## Site B — forkcast.org, AllCoreDevs calls (selected 2026-12-01, D-79)
 
-**Status: implemented and tested on saved pages and a synthetic site; registered pilot-only. The fourth authorized pilot attempt (crawl 39, 2026-12-01) passed the pilot gate and was accepted; the three before it did not (see "Pilot attempts"). Site B is stopped. The full crawl needs its own explicit authorization.** Replaces GovTool, whose robots.txt issue (D-60) stayed unresolved; contacting operators was ruled out by the user. GovTool's record below is kept as history.
+**Status: implemented and tested on saved pages and a synthetic site; registered pilot-only. The fourth authorized pilot attempt (crawl 39, 2026-12-01) passed the pilot gate and was accepted; the three before it did not (see "Pilot attempts"). The authorized full crawl (crawl 40, 2026-12-01) stopped after 56 valid call documents on the second connection failure; the 56 documents are accepted as a partial dataset, crawl 40 is not accepted as a completed full crawl, and it was closed by hand with authorization. A continuation of the 62 calls crawl 40 never requested, with a script cache (D-84), is implemented and needs its own authorizations (see "Continuation"). Site B is stopped (stop 11).** Replaces GovTool, whose robots.txt issue (D-60) stayed unresolved; contacting operators was ruled out by the user. GovTool's record below is kept as history.
 
 Forkcast is an Ethereum upgrade tracker whose source is the `ethereum/forkcast` repository in the Ethereum GitHub organization (its analytics are the Ethereum Foundation's). Its call pages hold the AllCoreDevs meetings where client teams decide which EIPs go into network upgrades: a header (title, date, agenda link to `ethereum/pm`), an editorial summary and key decisions (recent calls), the transcript and the chat log.
 
@@ -245,7 +245,7 @@ Read on GitHub, without contacting anyone and without any request to forkcast.or
 | Resources | Same-origin GET `/_astro/*.js` and `/artifacts/{acde,acdc,acdt}/{date}_{number}/{file}.{json,vtt,txt}`, no query. Any other same-origin script or data request ends the page's render (permanent failure); other origins, stylesheets, images, fonts and media are never requested. |
 | Limits | 121 pages (the listing and the 120 newest past ACD calls), depth 1; at most 40 requests per page besides the page. |
 | Rate | 1 request every 2 s for robots.txt, pages, scripts and data files alike, shared by all workers. One browser worker, one tab. |
-| Budget | Pilot-only (D-77, D-78, D-80): every request is released by a scope-mode stage within its budget; without a stage nothing is sent. Pilot 124, full crawl 4,200 (cap 121 × 41 + 1 = 4,962). |
+| Budget | Pilot-only (D-77, D-78, D-80): every request is released by a scope-mode stage within its budget; without a stage nothing is sent. Pilot 124, full crawl 4,200 (cap 121 × 41 + 1 = 4,962); continuation step A 124 (3 calls), step B 1,000 (59 calls); `crawl.sh` refuses a continuation budget above robots.txt + 41 per seed. |
 | Retries | None (`CRAWL_MAX_RETRY=0`). |
 | Rendering | `RENDER_TIMEOUT=180s` for the worker and the dispatcher. The worker keeps `FETCH_TIMEOUT=30s` (50 s for Forkcast with D-82's handshake allowance); the dispatcher alone gets `FETCH_TIMEOUT=110s`, so a browser task's bound is 110 s + 180 s + 30 s = 320 s, enough for robots.txt (50 s), the page (50 s), the render (180 s) and the rate-limit waits (`scripts/siteb/crawl.sh` sets and checks it). The site requires at least 120 s. The DOM is read once no request has been in flight for 1 s, after the collapsed summary is expanded. A page that does not become ready is checked for a challenge before it fails. |
 | Re-crawls | Never conditional: every page is rendered again and the content hash decides about a new version (D-80). |
@@ -257,6 +257,8 @@ Read on GitHub, without contacting anyone and without any request to forkcast.or
 |---|---|---|
 | Registered pilot-only, enabled; `forkcast.Site()` disabled | Implemented | `production.TestOnlyApprovedSitesCanBeFetched`, `TestOnlySiteBUsesTheBrowser`, `TestSiteBIsPilotOnlyAndFailsClosed` (no stage: page, script and robots.txt refused, no request) |
 | Contact, site-wide stop, robots.txt gate, shared limiter on every browser request | Implemented (D-50, D-51, D-59) | browser and fetch tests; `e2e.TestSiteBPracticeRun` (one User-Agent) |
+| Script cache: header-based freshness, checks before reuse, crawl-scoped, bounded (D-84) | Implemented, offline only | `browser.TestScriptCache*`, `TestCachedScriptPassesTheStopAndRobotsChecks`, `fetch.TestAuthorizeCachedChecksWithoutSending`; live check is continuation step A |
+| Continuation seed guard, seed-only submission, seed-list and connection-failure watchdog rules (D-84) | Implemented | `scripts/siteb/crawl_test.sh` cases 9–14, `scripts/sitec/pilot-watchdog_test.sh` |
 | Valid plain-text robots.txt required | Implemented (D-80) | `robots.TestValidRobotsTxt`, `TestRequiredRobotsTxtFailsClosed`, `e2e.TestSiteBRequiresAValidRobotsTxt` |
 | Budget counts every request (robots.txt, page, scripts, data) | Implemented (D-77, D-78, D-80) | `e2e.TestSiteBPracticeRun` (released = received), `TestSiteBBudgetBoundsEveryBrowserRequest` (exactly the budget) |
 | Page scope and resource scope separate; out-of-scope resource fails the page | Implemented (D-80) | `fetch.TestResourceFetchUsesTheResourceScope`, `browser.TestPageScopeDoesNotBlockResources`, `TestOutOfScopeResourceEndsTheRender`, `forkcast.TestClassifyAndScopes` |
@@ -301,14 +303,7 @@ There was no 429/5xx response, no challenge and no redirect, and every stop rule
 - **TLS session resumption on pilot connections.** Each request still gets a fresh connection (no keep-alive, no HTTP/2), so Go's transport still never retries by itself, and Go never sends TLS 1.3 early data, so nothing is replayed. Resumed handshakes skip the certificate exchange and are cheaper for the server. Trade-off: the server can link our connections, which our User-Agent already identifies. This does not help if the stall happens before the server's first reply.
 - **Unchanged:** the atomic pilot budget (one claim per request), the shared 2 s limiter, zero retries, no redirects, the resource scope, every stop rule (D-51, D-81), and the zero-failure pilot rule. A required resource that fails still fails the page.
 
-**Evaluated, not implemented: a crawl-scoped cache for versioned scripts.** A call page made 31 requests: 23 content-hashed `/_astro/*.js` scripts, 7 per-call data files and the page. Reusing the scripts within one crawl would cut later pages to about 8 requests: roughly 4× fewer connections, and a full crawl of about 1,000 requests instead of about 3,750. It would need:
-- a new component in the render path: which URLs qualify (hashed name, `immutable` or a long `max-age`, never `no-store` or `private`);
-- size bounds;
-- a crawl ID in the render path, which it doesn't have today;
-- a site-stop and robots check before each cached answer;
-- an accounting rule (a cached answer sends nothing and claims nothing).
-
-It reduces how many handshakes happen rather than how reliable each one is, and it is a larger change than the two above. **Recommended as the next step** if a pilot with D-82 still stalls, or before the full crawl to cut its budget; it needs the user's decision. Call HTML, transcripts and data files would never be cached.
+**Evaluated then, implemented after crawl 40 (D-84): a crawl-scoped cache for content-hashed scripts.** A call page made 31 requests: 23 content-hashed `/_astro/*.js` scripts, 7 per-call data files and the page. See "Script cache (D-84)" below.
 
 **Attempt 4 (crawl 39), accepted by the user on 2026-12-01.** Every point of the pilot gate held:
 - **Listing:** 200; initial HTML 22 KB without the call list, rendered 435 KB with it; 368 links, 147 past ACD calls to follow (2 queued, 145 over the pilot's 3-page limit).
@@ -326,6 +321,43 @@ Evidence (private, mode 700, outside the repository): `bgw-siteb-pilot-20261201d
 Same configuration as the accepted pilot: one host browser worker (one tab, `FETCH_TIMEOUT=30s`, `RENDER_TIMEOUT=180s`, no retries), the dispatcher with `FETCH_TIMEOUT=110s`, `RENDER_TIMEOUT=180s` and no retries (all set and checked by the script), the 2 s shared rate, no redirects. Export `COMPOSE_FILE=docker-compose.yml:docker-compose.host-browser.yml` before running the script, so the dispatcher's start keeps PostgreSQL and Redis on loopback. Before `setup`: rebuild the dispatcher and crawlctl images from the merged branch, one at a time; review stop 10 and resume Site B (`crawlctl resume-site`).
 
 `setup full` (budget **4,200**, at most 121 crawl URLs, up to 5 ordinary failures), `submit` (the listing, `-max-pages 121 -max-depth 1`), `finish`. Expected: the listing and the 120 newest past ACD calls, about 3,740 requests (pilot: 31 per call page), about 2 h 10 min; target **110–120 substantive documents**. If the budget runs out first, the remaining calls fail as `pilot request budget exhausted` and the crawl ends; it is not resumed or repeated without a new authorization.
+
+### Full crawl attempt (crawl 40, 2026-12-01): partial dataset accepted
+
+Authorized once by the user on 2026-12-01 under D-79 to D-83 (budget 4,200, 121 crawl URLs, one worker and tab, 2 s, no retries or redirects, at most 5 ordinary failures, stop on repeated connection or render failures). Run 20:21–21:22 UTC on main `57dae6b`.
+
+- **Outcome:** the listing and **56 call documents** done, 2 calls failed, 62 never requested. The operator's monitor stopped Site B (stop 11) at the **second connection failure**, the authorization's "repeated connection failures" rule; the 5-failure limit was not reached. **1,810 of 4,200** requests, limiter 125 → 1,935 (equal). No non-200 response, serious response, challenge, retry or redirect.
+- **Failures:** both TCP connect timeouts before any response (`dial tcp 185.199.109.153:443: i/o timeout`), not TLS handshake timeouts: `acdt/090` at 20:55 (script `timestamp.Dr5iloD1.js`) and `acdt/078` at 21:22 (data file `config.json`), about 900 requests apart. D-82 does not address a connect timeout.
+- **Documents (56/56):** Testing 26, Execution 15, Consensus 15, dated 2026-04-23 to 2026-11-30; URL = series and number; title, date, agenda and both provenance fields; transcript lines = the page's transcript rows (28,099 lines, 140–871 per call), in time order; 0 of 8,621 chat messages and no page chrome in the documents; initial HTML without a transcript; editorial sections `[Summary]` only and Decisions, Action Items and Targets at most once (D-83 verified live). About 31 requests per call page, as in the pilot.
+- **Versions:** pilot versions 764 and 765 unchanged; 766 and 767 appended for the two pilot calls, each 5 blocks shorter (the D-83 correction); the other 54 are first versions.
+- **Accepted** by the user on 2026-12-01 as a **partial dataset** (56 documents); **crawl 40 is not accepted as a completed full crawl**.
+- **Cleanup (authorized, 2026-12-01):** after checking that the services were stopped, stop 11 active, the stage cleared and no queue task left, and that each of the 62 pending URLs had only been parked by the stop (no fetch, no task): a fresh verified backup, then one guarded transaction marked the 62 URLs `failed` ("not requested: … candidate for a targeted continuation") and finished crawl 40. The 57 done URLs, all documents, fetches and versions, the 2 failures and their archived tasks are kept; no Redis task needed deleting. Sites A, B and C fingerprints and the Asynq keys were unchanged.
+
+Evidence (private, outside the repository): `bgw-siteb-full-20261201/` (backup, logs, fingerprints, stored pages and documents, `acceptance.txt`; `pre-close/` with the cleanup backup and before/after state).
+
+### Script cache (D-84)
+
+The browser fetcher reuses Forkcast's content-hashed scripts within one crawl, so a later call page sends its HTML and data files (about 8 requests) instead of 31. Fewer connections is the only lever on crawl 40's connect timeouts that keeps D-77's guarantees.
+
+- **Candidates:** script requests whose path matches `Site.CacheableScript` (Forkcast: `/_astro/<name>.<8-character hash>.js`, no query), in a crawl (crawl ID known), without `Cache-Control` or `Pragma` on the request. Never: call HTML, `/artifacts/` data files, XHR or fetch requests, robots.txt, other sites.
+- **Stored only if the response allows it (RFC 9111, private cache):** HTTP 200 for the URL itself, a JavaScript type; no `Set-Cookie`; `Vary` absent or only `Accept-Encoding`; no `Pragma`; a well-formed `Cache-Control` with a positive `max-age` and none of `no-store`, `no-cache`, `private`. A malformed or ambiguous field (a duplicated or quoted `max-age`, a value where none belongs, a name that is not a token) is refused. Exactly one valid `Date` and at most one valid `Age`. No heuristic freshness; `Expires` alone is not used.
+- **Reused only while fresh:** the age is computed conservatively (RFC 9111 4.2.3: the larger of response time − `Date` and `Age` + response delay, plus the time since). A stale entry is dropped and fetched again in full: no revalidation, no stale serving.
+- **Checks before every cached answer:** origin and resource scope, contact, robots.txt and the site-wide stop, as for a live request (`fetch.AuthorizeCached`); a refusal fails the page the same way, and an unreadable gate or stop fails closed.
+- **Accounting:** a cache hit sends nothing and claims no budget. Every page logs `releases` (network releases while it was fetched and rendered: the page, live scripts and data files, a robots.txt refresh, redirects, including releases whose connection failed), `live_resources`, `cache_hits`, `resource_limit` (hits count toward the 40-request page limit), `scripts_stored`, `scripts_not_storable` and the first script's `script_cache_control`.
+- **Bounds:** 64 entries and 8 MiB in memory, least recently used out; emptied when the crawl changes; gone when the worker exits.
+- **Unchanged:** D-77's atomic budget, the shared 2 s limiter, zero retries, no redirects, the resource scope, D-51/D-81 stops, D-82 timeouts; a required resource that fails still fails the page.
+- **Offline tests:** `browser.TestScriptCacheReusesScriptsWithinACrawl` (a second page sends its HTML and data but not the scripts; releases = requests received; a data file marked immutable is fetched every time; the page rendered from cached scripts is byte-identical), `TestScriptCacheHonorsResponseDirectives`, `TestScriptCacheIsPerCrawlAndExpires`, `TestCachedScriptPassesTheStopAndRobotsChecks`, `TestStorableResponses`, `TestConservativeAge`, `TestFreshness`, `TestCacheExpiryBoundsAndCrawlIsolation`, `TestRequestDirectivesBypassTheCache`; `fetch.TestAuthorizeCachedChecksWithoutSending`, `TestReleasesAreCounted`, `TestResultKeepsHeadersAndTiming`; `forkcast.TestCacheableScripts`.
+
+What Forkcast actually sends (`Cache-Control`, `Age`) was not recorded before; step A records it.
+
+### Continuation (needs authorization for each step)
+
+Approved in principle by the senior review (2026-12-02). Only the 62 calls crawl 40 never requested, as seeds without the listing; the 56 collected and the 2 failed calls are excluded. Target: at least 44 more valid documents, preferably 54 or more.
+
+- **Seed guard (`scripts/siteb/crawl.sh setup continue`, checked again at submit):** each seed a Forkcast call URL, no duplicates, a crawl 40 URL closed as "not requested", without a document, and in no other crawl (so step B can never repeat step A). Submitted with `-max-depth 0 -max-pages <seeds>`; right after submission the crawl must hold exactly its seeds or everything is stopped. The watchdog stops Site B on any crawl URL outside the seed file.
+- **Limits:** as crawl 40: one worker and tab, 2 s, no retries or redirects, `RENDER_TIMEOUT=180s`, dispatcher `FETCH_TIMEOUT=110s`; the watchdog stops Site B at the **second connection or render failure** (`CONN_FAILED_LIMIT=2`), at once on a serious response, challenge or policy violation, and on more ordinary failures than allowed.
+- **Step A (cache check):** 3 seeds, budget 124, 0 failures allowed. **Gate:** 3 valid documents passing the crawl 40 checks; stage releases = limiter delta; the scripts' `Cache-Control` recorded and allowing reuse for longer than a page takes (`scripts_stored` > 0, freshness valid); the later pages show **meaningful savings** (most of the about 23 scripts answered from the cache, about 8–16 releases instead of 31; 23 hits is an expectation, not a requirement); extraction unchanged (transcript rows, chat exclusion, D-83, provenance). If the gate fails: stop and report; no step B.
+- **Step B:** the other 59 seeds, budget 1,000 (59 × 8 plus room for 22 full script reloads), up to 5 ordinary failures. Expected about 500–560 requests and about 30 minutes.
 
 ### Monitoring, abort and success criteria
 

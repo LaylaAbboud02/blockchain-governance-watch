@@ -163,7 +163,9 @@ rm_line=$(grep -n "^docker rm bgw-pilot-ctl" "$ST/calls" | head -1 | cut -d: -f1
 run_line=$(grep -n "run -d --name bgw-pilot-ctl" "$ST/calls" | head -1 | cut -d: -f1 || true)
 [ -n "$rm_line" ] && [ -n "$run_line" ] && [ "$rm_line" -lt "$run_line" ] || fail "stale helper: not removed before the new one started"
 [ -f "$ST/dispatcher_running" ] && worker_alive && watchdog_alive || fail "stale helper: services not running after setup"
-grep -q "up -d --no-build dispatcher" "$ST/calls" || fail "stale helper: dispatcher not started without a build"
+grep -q "compose up -d dispatcher" "$ST/calls" || fail "stale helper: dispatcher not started"
+! grep -q -- "--no-build" "$ST/calls" || fail "stale helper: --no-build used (Compose v2.2.1 rejects it)"
+! grep -q "integer expression expected" "$ST/out" || fail "stale helper: watchdog log wait printed a shell error"
 crawl finish "$E" || fail "stale helper: finish failed: $(tail -3 "$ST/out")"
 all_stopped "finish"
 [ "$(cat "$ST/helper")" = none ] || fail "finish: the helper was not removed"

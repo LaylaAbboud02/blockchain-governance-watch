@@ -268,9 +268,11 @@ setup() {
 	SITE=$SITE HOST=$HOST ALLOW_FAILED=$ALLOW_FAILED EXTRA_SERIOUS=$SERIOUS \
 		nohup "$WATCHDOG" "$BUDGET" "$MAX_URLS" "$E/watchdog.log" >/dev/null 2>&1 &
 	echo $! >"$E/watchdog.pid"
-	local i
+	local i n
 	for i in $(seq 1 60); do
-		[ "$(grep -c 'releases=' "$E/watchdog.log" 2>/dev/null || true)" -ge 2 ] && break
+		# grep -c prints nothing while the log does not exist yet: count 0.
+		n=$(grep -c 'releases=' "$E/watchdog.log" 2>/dev/null) || n=0
+		[ "$n" -ge 2 ] && break
 		kill -0 "$(cat "$E/watchdog.pid")" 2>/dev/null || die "the watchdog exited"
 		sleep 1
 	done
@@ -280,7 +282,12 @@ setup() {
 	ctl pilot-set -scope -budget "$BUDGET" -stage "$AUTHORIZATION" "$SITE" | tee -a "$LOG"
 	ctl pilot-status "$SITE" | tee -a "$LOG" | grep -q "(scope mode): 0 of $BUDGET request(s) released" || die "the stage is not as expected"
 
-	CRAWL_MAX_RETRY=0 RENDER_TIMEOUT=$RENDER_TIMEOUT docker compose up -d --no-build dispatcher >/dev/null || die "starting the dispatcher failed"
+	# No --no-build: Compose v2.2.1 rejects it for a build-only service. The
+	# image exists (check ran it), so up does not build; its ID must not change.
+	local img
+	img=$(docker image inspect -f '{{.Id}}' "${PROJECT}_dispatcher") || die "no dispatcher image; rebuild it from this branch"
+	CRAWL_MAX_RETRY=0 RENDER_TIMEOUT=$RENDER_TIMEOUT docker compose up -d dispatcher >/dev/null || die "starting the dispatcher failed"
+	[ "$(docker image inspect -f '{{.Id}}' "${PROJECT}_dispatcher")" = "$img" ] || die "the dispatcher image changed while starting (Compose rebuilt it)"
 	dispatcher_ok
 
 	# One browser worker, one tab, on the host with the installed Chrome (O-4).

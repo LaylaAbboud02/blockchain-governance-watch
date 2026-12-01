@@ -136,6 +136,43 @@ func TestTwoConsecutiveThrottlesStop(t *testing.T) {
 	}
 }
 
+// TestFirstServerErrorStopsAStrictSite (D-81): for a site with
+// StopOnFirstServerError (Site B), one 429 or 5xx on any request, a script
+// or data file as much as a page or robots.txt, stops the site at once; the
+// rule for other sites is unchanged (TestTwoConsecutiveThrottlesStop).
+func TestFirstServerErrorStopsAStrictSite(t *testing.T) {
+	strict := sites.Site{Name: "forkcast", Scheme: "https", Host: "forkcast.org", StopOnFirstServerError: true}
+	for _, tt := range []struct {
+		url  string
+		code int
+	}{
+		{"https://forkcast.org/robots.txt", 503},
+		{"https://forkcast.org/_astro/CallPage.js", 500},
+		{"https://forkcast.org/artifacts/acde/2026-11-27_249/tldr.json", 429},
+		{"https://forkcast.org/calls/acde/249/", 501},
+	} {
+		e := newEnv(t)
+		err := e.stops.Observe(context.Background(), strict, fetch.Ticket{Seq: 1},
+			fetch.Response{URL: tt.url, StatusCode: tt.code, Header: http.Header{"Content-Type": {"application/json"}}})
+		if !errors.Is(err, fetch.ErrSiteStopped) {
+			t.Fatalf("%d on %s: Observe = %v, want a site stop", tt.code, tt.url, err)
+		}
+		s, ok, err := e.store.ActiveSiteStop(context.Background(), strict.Name)
+		if err != nil || !ok || s.Kind != store.StopThrottled || s.URL != tt.url || s.StatusCode != tt.code {
+			t.Errorf("%d on %s: stop = %+v, %v, %v", tt.code, tt.url, s, ok, err)
+		}
+		if err := e.stops.Authorize(context.Background(), strict); !errors.Is(err, fetch.ErrSiteStopped) {
+			t.Errorf("%d on %s: Authorize after the stop = %v", tt.code, tt.url, err)
+		}
+	}
+	// A 404 is not serious: no stop.
+	e := newEnv(t)
+	if err := e.stops.Observe(context.Background(), strict, fetch.Ticket{Seq: 1},
+		fetch.Response{URL: "https://forkcast.org/artifacts/acde/2026-11-27_249/tldr.json", StatusCode: 404}); err != nil {
+		t.Errorf("404: %v, want no stop", err)
+	}
+}
+
 func TestASuccessSentBetweenThrottlesResets(t *testing.T) {
 	e := newEnv(t)
 	for _, code := range []int{429, 200, 503, 304, 429, 404} {

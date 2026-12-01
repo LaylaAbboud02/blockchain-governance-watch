@@ -222,3 +222,69 @@ func TestSiteBRequiresAValidRobotsTxt(t *testing.T) {
 		t.Errorf("server requests = %v, want /robots.txt once and nothing else", hits)
 	}
 }
+
+// TestSiteBStopsOnTheFirstSeriousResponse (D-81): a serious HTTP response
+// to ANY Site B request, robots.txt, a page script or a call's data file,
+// stops the site at once and ends the render; nothing more is sent, the
+// crawl URL is parked (not failed, not retried) and no document is stored.
+// Script and data responses are not stored, so the crawler, not the
+// watchdog, must act on them.
+func TestSiteBStopsOnTheFirstSeriousResponse(t *testing.T) {
+	call := forkcast.SyntheticCallPath(0)
+	for name, tt := range map[string]struct {
+		path string
+		code int
+		seed string
+	}{
+		"robots.txt 503": {"/robots.txt", 503, forkcast.ListPath},
+		"script 500":     {"/_astro/app.js", 500, forkcast.ListPath},
+		"data file 429":  {"/artifacts/acdt/2026-11-28_300/transcript_corrected.vtt", 429, call},
+		"data file 403":  {"/artifacts/acdt/2026-11-28_300/config.json", 403, call},
+		"call index 502": {"/_astro/calls.js", 502, call},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := newPipeline(t, options{workers: 1, dispatch: true,
+				forkcast: &forkcast.SyntheticArchive{Calls: 3}, forkcastFail: map[string]int{tt.path: tt.code}})
+			p.setStage(500)
+			if _, _, _, _, err := submit.Crawl(bgctx, p.store, p.registry, []string{p.calls.URL + tt.seed},
+				submit.Options{MaxPages: 1}); err != nil {
+				t.Fatal(err)
+			}
+			var stop struct {
+				url  string
+				code int
+			}
+			waitFor(t, time.Minute, "the site stop", func() bool {
+				s, ok, err := p.store.ActiveSiteStop(context.Background(), forkcastSiteName)
+				stop.url, stop.code = s.URL, s.StatusCode
+				return err == nil && ok
+			})
+			if stop.url != p.calls.URL+tt.path || stop.code != tt.code {
+				t.Errorf("stop for %s (%d), want %s (%d)", stop.url, stop.code, tt.path, tt.code)
+			}
+			before := totalHits(must(p.calls.snapshot))
+			time.Sleep(2 * time.Second)
+			hits, _ := p.calls.snapshot()
+			if after := totalHits(hits); after != before {
+				t.Errorf("%d request(s) sent after the stop", after-before)
+			}
+			if hits[tt.path] != 1 {
+				t.Errorf("%s requested %d times, want once", tt.path, hits[tt.path])
+			}
+			waitFor(t, 30*time.Second, "the crawl URL to be parked", func() bool {
+				return p.count(`SELECT count(*) FROM crawl_urls WHERE state = 'pending'`) == 1
+			})
+			if n := p.count(`SELECT count(*) FROM crawl_urls WHERE state IN ('failed', 'done')`); n != 0 {
+				t.Errorf("%d crawl URLs failed or done; a stop parks them", n)
+			}
+			if n := p.count(`SELECT count(*) FROM document_versions`); n != 0 {
+				t.Errorf("%d documents stored from an aborted render", n)
+			}
+		})
+	}
+}
+
+func must(f func() (map[string]int, map[string]bool)) map[string]int {
+	hits, _ := f()
+	return hits
+}

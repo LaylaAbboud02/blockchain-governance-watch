@@ -264,8 +264,13 @@ func TestOnlySiteBUsesTheBrowser(t *testing.T) {
 	if !ok {
 		t.Fatal("forkcast.org is not registered")
 	}
-	if !b.FetchEnabled || !b.PilotOnly || !b.RequireRobotsTxt || b.Local || b.InScope == nil || b.InResourceScope == nil {
+	if !b.FetchEnabled || !b.PilotOnly || !b.RequireRobotsTxt || !b.StopOnFirstServerError || b.Local || b.InScope == nil || b.InResourceScope == nil {
 		t.Errorf("Site B safeguards missing: %+v", b)
+	}
+	for _, s := range r.Sites() {
+		if s.StopOnFirstServerError != (s.Name == forkcast.Name) {
+			t.Errorf("site %q: StopOnFirstServerError = %v; only Site B (D-81), Sites A and C keep D-51", s.Name, s.StopOnFirstServerError)
+		}
 	}
 	if b.RateInterval != 2*time.Second || b.RenderMaxRequests != 40 || b.RenderTimeout < 80*time.Second ||
 		b.Limits != (sites.Limits{MaxPages: 121, MaxDepth: 1}) {

@@ -153,6 +153,14 @@ type Site struct {
 	// of the site; a 401/403 still stops it and a 429/5xx is still
 	// temporary. false keeps RFC 9309's default, where a 4xx allows all.
 	RequireRobotsTxt bool
+	// StopOnFirstServerError (D-81): a single 429 or 5xx response to any
+	// request of the site (robots.txt, a page, a script or a data file)
+	// stops the site at once, instead of ThrottleThreshold consecutive ones
+	// (D-51). For browser sites, whose script and data responses are not
+	// stored where the pilot watchdog could see them. 401, 403, 407, 451,
+	// 511, challenges and long Retry-After values stop every site at once
+	// already.
+	StopOnFirstServerError bool
 	// PilotOnly (D-77): every request to the site (robots.txt, pages,
 	// retries) must be released by an explicitly configured pilot stage in
 	// Redis (crawlctl pilot-set): only the stage's URLs, at most its budget,

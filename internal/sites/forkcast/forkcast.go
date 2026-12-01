@@ -113,13 +113,16 @@ func Site() sites.Site {
 		RenderTimeout:     RenderTimeout,
 		FetchEnabled:      false,
 		RequireRobotsTxt:  true,
-		Extract:           Extract,
-		IsListing:         IsListing,
-		InScope:           InScope,
-		InResourceScope:   InResourceScope,
-		Links:             Links,
-		Limits:            sites.Limits{MaxPages: DefaultMaxPages, MaxDepth: DefaultMaxDepth},
-		RateInterval:      RateInterval,
+		// Script and data responses are not stored, so the watchdog cannot
+		// see them: the crawler stops on the first 429 or 5xx itself (D-81).
+		StopOnFirstServerError: true,
+		Extract:                Extract,
+		IsListing:              IsListing,
+		InScope:                InScope,
+		InResourceScope:        InResourceScope,
+		Links:                  Links,
+		Limits:                 sites.Limits{MaxPages: DefaultMaxPages, MaxDepth: DefaultMaxDepth},
+		RateInterval:           RateInterval,
 	}
 }
 

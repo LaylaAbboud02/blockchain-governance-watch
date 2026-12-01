@@ -270,6 +270,9 @@ type options struct {
 	// local synthetic Forkcast archive (forkcastArchive), pilot-only like the
 	// production definition, and starts browser workers as for archive.
 	forkcast *forkcast.SyntheticArchive
+	// forkcastFail answers these paths of the Forkcast practice copy with
+	// these status codes instead of the archive's response.
+	forkcastFail map[string]int
 	// pilot marks the default test site and the forum pilot-only (D-77):
 	// every request needs a pilot stage set in Redis by the test.
 	pilot bool
@@ -366,7 +369,18 @@ func newPipeline(t *testing.T, opts options) *pipeline {
 		list = append(list, archiveSite(t, p.archive.URL))
 	}
 	if opts.forkcast != nil {
-		p.calls = newCountingArchive(t, opts.forkcast.Handler())
+		h := opts.forkcast.Handler()
+		if len(opts.forkcastFail) > 0 {
+			inner := h
+			h = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if code, ok := opts.forkcastFail[r.URL.Path]; ok {
+					http.Error(w, http.StatusText(code), code)
+					return
+				}
+				inner.ServeHTTP(w, r)
+			})
+		}
+		p.calls = newCountingArchive(t, h)
 		list = append(list, forkcastSite(t, p.calls.URL))
 	}
 	if p.registry, err = sites.NewRegistry(list...); err != nil {

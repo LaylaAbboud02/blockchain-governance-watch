@@ -147,6 +147,13 @@ func (s *Stops) Authorize(ctx context.Context, site sites.Site) error {
 // response of the request t released.
 func (s *Stops) Observe(ctx context.Context, site sites.Site, t fetch.Ticket, r fetch.Response) error {
 	v := Classify(r)
+	if site.StopOnFirstServerError && (r.StatusCode == http.StatusTooManyRequests || r.StatusCode >= 500 && r.StatusCode <= 599) &&
+		v.Signal != Stop {
+		// D-81: one throttling or server-error response to any request of
+		// the site, robots.txt, scripts and data files included, stops it.
+		v = Verdict{Signal: Stop, Kind: store.StopThrottled,
+			Reason: fmt.Sprintf("HTTP %d (this site stops on its first 429 or 5xx response, D-81)", r.StatusCode)}
+	}
 	_, throttled, ok := Keys(site.Name)
 	switch v.Signal {
 	case Neutral:

@@ -306,6 +306,42 @@ Evidence gathered **manually by the user in a normal browser** and reviewed by t
 
 **Senior recommendation (2026-11-30):** retain Site C with the conservative shared rate of one request every two seconds. **Authorized: the enablement code change only** (D-75, `production.SiteC()` with `FetchEnabled: true`). **Not authorized:** any live crawl, the pilot included; each needs its own explicit authorization with date and scope.
 
+### Site C full crawl (2026-12-01) — completed and accepted; Site C complete
+
+**Accepted by the senior review on 2026-12-01, with the source-quality and timing limitations below.** One full crawl authorized by the user on 2026-12-01 under D-78 (board 6 seed, 600 URLs, depth 1, hard budget 601, one worker, no retries, no redirects). Private evidence and backups outside the repository (`bgw-site-c-full-crawl/`: report, two verified backups, operations, watchdog and monitor logs, acceptance and investigation queries with their output, service logs, Site A fingerprints).
+
+**Before the crawl.** `main` at `128f467` (PR #26) with green CI; images rebuilt sequentially (worker `822ebffb2566`, dispatcher `ffe5dd5d7184`, crawlctl `9331df5b9199`); `full-crawl.sh check` passed every automated gate; robots.txt and the administrator guidance re-read manually by the user on 2026-12-01.
+
+**Setup failure and safe recovery.** The first `setup` (10:00Z) stopped when the watchdog could not start: a **stopped** crawlctl helper container left from pilot 2 (`bgw-pilot-ctl`, old image) still held the name, and the watchdog only checks for a running one. `setup` stopped Site C again by itself (stop 5); no stage was set, no service started, nothing was submitted, and the limiter counter stayed at 156 — no request was possible. With the user's decision, only that stopped container was removed and `setup` was re-run from the start (10:08Z), passing every step with a new verified backup.
+
+**Request budget.** Crawl 36 was submitted once at 10:09:44Z through `full-crawl.sh submit`. **Exactly 601 requests** were released (limiter counter 156 → 757; stage 601 of 601): robots.txt once (HTTP 200, unchanged: only the Sitemap line) and 600 pages, each fetched once, all **HTTP 200**, requested URL = final URL for all 600 (no redirect), no retry, no error. The watchdog stopped the site at the planned end (10:29:56Z); the last response was stored and the crawl finished (10:30:11Z) before the services were stopped. Duration 20 min 11 s, 601 releases ≈ 2.02 s per request on average.
+
+**Results.**
+
+| Item | Result |
+|---|---|
+| Crawl URLs | 600, all done: **65 listing pages** (depth 0) and **535 distinct topic first pages** (depth 1); none out of scope |
+| Topics with a stored document | **535** |
+| Substantive documents | **529** (535 minus 6 MOVED notices: 146–190-character notices of topics moved to other boards; structurally valid, not discussion content) |
+| Newly stored versions in this crawl | **532** (524 first versions + 8 version 2s of pilot topics); the other 3 pilot topics were unchanged and correctly **not** re-versioned |
+| Posting dates | `posted` well-formed in 532 of 532 new versions; **0** "Last edit" notes in any date field |
+| Extraction quality | title, author, `posted`, `posts` ≥ 1 and `topic_pages` present in all 532; no replacement characters; no poster details, signatures or moderator links; 412 single-page threads complete, 120 multi-page topics first page only (`thread_complete=false`, D-61); median text 9,445 characters |
+| Failures | **0**; no 401/403/407/429/451/511/5xx, no challenge (the word "captcha" in 3 pages is post text about faucets and registration) |
+| Site A | **unchanged** (220 pages, 217 versions, same version checksum before and after) |
+
+**Versioning evidence (real data).** The 11 pilot-2 topics (stored 2026-11-30) were fetched again in this crawl: **8 received version 2** — 2 because the posting-date fix removed the "Last edit" note from `posted`, 2 because of new replies (1 → 2 and 3 → 5 posts), 4 because their post text changed since the pilot (3 of them also had the edit note in a reply date) — and 3 were unchanged, so no version was created. Both versions of each changed topic stay readable in the API and the web UI.
+
+**Limitations (documented, accepted).**
+- **Source encoding anomaly:** topic 34028 (a 2011 post) contains repeatedly double-encoded text ("Ã¢â‚¬…"): the page as served carries UTF-8 byte sequences inside a page declared ISO-8859-1. The crawler decodes the declared charset correctly and reproduces the source faithfully; the anomaly is in the source.
+- **Relative dates:** 3 of 5,549 reply dates are "Today at …" (posts made on the crawl day, shown relatively to guests); converting them needs the forum's guest time zone. Every first-post `posted` value is an absolute date.
+- **Response-completion timing:** `fetched_at` is when a response completed, not when the request was sent. 2 of 600 completion gaps were below 1 s (0.51 s, 0.62 s); those tasks' `fetch_ms` (8–13 s) includes waiting for the shared slot with 4 tasks queued in the one worker, so a slow response followed by a fast one bunches completions. Send spacing (2 s, shared) is enforced at release (D-62) and not recorded per request; the evidence is the limiter's design and tests, the release count and the 2.02 s average.
+
+**Deferred operational improvements (non-blocking).**
+1. `pilot-watchdog.sh` should handle a leftover **stopped** helper container (reuse, or refuse with a clear message) instead of failing on the name conflict; `full-crawl.sh setup` already failed safe.
+2. The `setup` wait loop prints harmless "integer expression expected" warnings while the watchdog log does not exist yet.
+
+**Site C is complete** (SITE-4, Site C part of DEL-3 data). Site C stays stopped; any further crawl needs a new authorization. **Milestone 5 stays open:** Site B (gov.tools, SITE-3) is outstanding and still blocked (D-60).
+
 ### Site C pilot 2 (2026-11-30) — both stages passed, 15 of 15 authorized requests
 
 **Accepted by the senior review.** Private evidence outside the repository (`bgw-site-c-pilot-2/`: report, backup, gates, watchdog logs, stage checks, final counters, service logs, fingerprints). Code: `main` at `f8134b9` (D-77), images rebuilt sequentially and checked for the pilot safeguards.
@@ -456,6 +492,6 @@ Volumes stay as they are: `docker volume ls --filter name=blockchain-governance-
 
 ### Not done in this checkpoint
 
-**Update 2026-11-30 (D-75):** bitcointalk.org is enabled in the production registry; no request was sent to it, and no pilot or crawl is authorized. Site B stays unregistered and blocked (D-60). The paragraph below is the 29 November state.
+**Update 2026-12-01:** Site C (bitcointalk.org board 6) is **complete**: pilot 2 (15 requests) and the full crawl (601 requests, 535 topics) passed and were accepted; the site is stopped again. **Update 2026-11-30 (D-75):** bitcointalk.org was enabled in the production registry. Site B stays unregistered and blocked (D-60). The paragraph below is the 29 November state.
 
 No site was enabled, probed or crawled. Site B has no adapter (gov.tools unresolved, D-60). Site C has an adapter (`internal/sites/bitcointalk`, M5 Checkpoint B, D-61), tested on local fixtures only and registered with fetching disabled; both sites stay provisional (senior review 2026-11-29). The browser fetcher refuses every non-local site (D-60). Each site's section must be completed, and live crawling explicitly authorized, before any request (see "Before any live crawling" above).

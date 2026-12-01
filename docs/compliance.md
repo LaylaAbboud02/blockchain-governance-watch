@@ -183,7 +183,7 @@ The crawler **stops the site by itself** on the first three (and on 401, 407, 45
 
 ## Site B — forkcast.org, AllCoreDevs calls (selected 2026-12-01, D-79)
 
-**Status: implemented and tested on saved pages and a synthetic site; registered pilot-only; no live pilot or crawl has run, and each needs its own explicit authorization.** Replaces GovTool, whose robots.txt issue (D-60) stayed unresolved; contacting operators was ruled out by the user. GovTool's record below is kept as history.
+**Status: implemented and tested on saved pages and a synthetic site; registered pilot-only. Three authorized pilot attempts on 2026-12-01 did not pass the pilot gate (see "Pilot attempts"); Site B is stopped. A new pilot and the full crawl each need their own explicit authorization.** Replaces GovTool, whose robots.txt issue (D-60) stayed unresolved; contacting operators was ruled out by the user. GovTool's record below is kept as history.
 
 Forkcast is an Ethereum upgrade tracker whose source is the `ethereum/forkcast` repository in the Ethereum GitHub organization (its analytics are the Ethereum Foundation's). Its call pages hold the AllCoreDevs meetings where client teams decide which EIPs go into network upgrades: a header (title, date, agenda link to `ethereum/pm`), an editorial summary and key decisions (recent calls), the transcript and the chat log.
 
@@ -281,6 +281,34 @@ Prerequisites, once, by hand (no data is removed; `setup` verifies each one agai
 4. `scripts/siteb/crawl.sh finish <dir>`.
 
 **Pilot gate (all must hold before a full-crawl authorization is requested):** 3 crawl URLs done, no site stop, no failure; the listing stored with about 147 distinct followed call links; 2 call documents with title, date, series, number and a substantive transcript, no chat text; for the ACDC call, the stored rendered body (`fetches.body`) contains `id="call-summary-content"` and the document has `summary = true`, or the absence of a summary in the DOM is explained; if the DOM has a key-decisions card the document has `key_decisions = true` (otherwise the adapter is fixed on the pilot's stored page, as a new sanitized fixture, before the full crawl); requests released ≤ 124 and, per call page, ≤ 41 (stage counter); `initial_body` without the call content. Report and wait for review.
+
+### Pilot attempts (2026-12-01) and connection reliability (D-82)
+
+| Attempt | What happened | Requests released | Stored |
+|---|---|---|---|
+| 1 | Setup stopped: Compose v2.2.1 rejects `up --no-build` (script fixed in PR #29) | 0 | nothing |
+| 2 (crawl 37) | Listing done (200; initial HTML 22 KB without the call list, rendered 433 KB with it). On the call `acdt/105`, the script `/_astro/CallPage.*.js` hit the 10 s TLS handshake timeout; with no retries the URL failed and the watchdog stopped Site B (stop 8). `acdc/192` was never requested; it was later closed by hand, with authorization (marked `failed`, crawl finished, backup first). | 30 of 124 | the listing's fetch only |
+| 3 (crawl 38) | The listing's script `/_astro/searchShortcuts.*.js` hit the same 10 s TLS handshake timeout; the watchdog stopped Site B (stop 9) | 13 of 124 | nothing |
+
+There was no 429/5xx response, no challenge and no redirect, and every stop rule worked. Sites A and C were unchanged after each attempt. Transcripts, summaries, key decisions and provenance have **not** been verified live.
+
+**Hypothesis (not established):** pilot-only sites open a fresh HTTP/1.1 TLS connection for every request (D-77), so one page costs about 30–40 full TLS handshakes, one every 2 s. Twice, after 12–29 good requests, a handshake did not finish within 10 s. The stall may come from the site's hosting or CDN throttling repeated handshakes from one client, from the local network, or from chance. Nothing recorded tells these apart.
+
+**Changes (D-82), smallest first, each tested locally:**
+- **30 s TLS handshake timeout for Forkcast** (`Site.TLSHandshakeTimeout`). The whole fetch's bound grows by the extra 20 s (`FETCH_TIMEOUT` 30 s gives 50 s for Forkcast), and the site's render bound must leave room for one such handshake: 40 requests × 2 s + 30 s = 110 s, within `RenderTimeout` 120 s (operations use 180 s). Trade-off: a stalled connection can now hold a render 20 s longer before failing.
+- **TLS session resumption on pilot connections.** Each request still gets a fresh connection (no keep-alive, no HTTP/2), so Go's transport still never retries by itself, and Go never sends TLS 1.3 early data, so nothing is replayed. Resumed handshakes skip the certificate exchange and are cheaper for the server. Trade-off: the server can link our connections, which our User-Agent already identifies. This does not help if the stall happens before the server's first reply.
+- **Unchanged:** the atomic pilot budget (one claim per request), the shared 2 s limiter, zero retries, no redirects, the resource scope, every stop rule (D-51, D-81), and the zero-failure pilot rule. A required resource that fails still fails the page.
+
+**Evaluated, not implemented: a crawl-scoped cache for versioned scripts.** A call page made 31 requests: 23 content-hashed `/_astro/*.js` scripts, 7 per-call data files and the page. Reusing the scripts within one crawl would cut later pages to about 8 requests: roughly 4× fewer connections, and a full crawl of about 1,000 requests instead of about 3,750. It would need:
+- a new component in the render path: which URLs qualify (hashed name, `immutable` or a long `max-age`, never `no-store` or `private`);
+- size bounds;
+- a crawl ID in the render path, which it doesn't have today;
+- a site-stop and robots check before each cached answer;
+- an accounting rule (a cached answer sends nothing and claims nothing).
+
+It reduces how many handshakes happen rather than how reliable each one is, and it is a larger change than the two above. **Recommended as the next step** if a pilot with D-82 still stalls, or before the full crawl to cut its budget; it needs the user's decision. Call HTML, transcripts and data files would never be cached.
+
+**Next attempt:** needs a new explicit authorization, a review of stop 9, and `crawlctl resume-site`; same pilot rules and gate as above.
 
 ### Full crawl (needs a separate authorization after the pilot review)
 

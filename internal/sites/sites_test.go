@@ -254,6 +254,20 @@ func TestRenderSettingsAndRequestBudget(t *testing.T) {
 	if err := b.Validate(); err != nil {
 		t.Errorf("valid browser site: %v", err)
 	}
+	// A slow TLS handshake must fit in the render too (D-82).
+	b.TLSHandshakeTimeout = 50 * time.Second // 80 s + 50 s > 120 s
+	if err := b.Validate(); err == nil {
+		t.Error("a render timeout without room for one slow TLS handshake was accepted")
+	}
+	b.TLSHandshakeTimeout = 30 * time.Second
+	if err := b.Validate(); err != nil {
+		t.Errorf("valid browser site with a 30 s handshake: %v", err)
+	}
+	b.TLSHandshakeTimeout = -time.Second
+	if err := b.Validate(); err == nil {
+		t.Error("negative TLS handshake timeout accepted")
+	}
+	b.TLSHandshakeTimeout = 0
 	b.RenderSettle = -time.Second
 	if err := b.Validate(); err == nil {
 		t.Error("negative settle accepted")

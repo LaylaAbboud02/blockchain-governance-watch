@@ -214,12 +214,28 @@ Recorded 2026-12-01 (`internal/sites/forkcast/testdata/robots.txt`): HTTP 200, `
 
 No terms of service found: `/terms/` answers 404, and the rendered pages link to no terms, privacy or legal page. `/llms.txt` (8 KB, recorded 2026-12-01) explains that page bodies render client-side and points agents to JSON indexes and static artifacts "for agents and data consumers"; it states no restriction on automated access. **We render the pages instead of reading the JSON indexes, because SITE-3 requires content obtained through a headless browser;** at one request every 2 s the load is small. As for bips.dev and bitcointalk.org, the absence of terms is not a permission: robots.txt, the slow shared rate, the identified User-Agent and the stop rules are what this crawl relies on.
 
-### Content reuse (separate from the software licence)
+### Content reuse (separate from the software licence) — checked 2026-12-01 from public documentation
 
-- **Software:** `ethereum/forkcast` is licensed **AGPL-3.0** (GitHub repository metadata, read during the feasibility assessment). That licence covers the site's code; it does not establish the terms for the call content.
-- **Content:** transcripts of public AllCoreDevs calls (agendas in `ethereum/pm`; who holds the rights to the recordings and transcripts was not checked), the chat logs, and Forkcast's summaries and key decisions. `llms.txt` marks unreviewed prose as written by a bot and warns that transcripts are informal speech. **No licence or reuse statement for this content was found; reuse conditions are unverified.**
-- **Until verified (decision for the user):** the crawl stores the content for the course only (analysis and the Phase 2 prototype). The DEL-3 sample export and the report quote briefly, with attribution to Forkcast and the call, and no full transcript is published in the repository. The user should check the content terms (for example the `ethereum/forkcast` and `ethereum/pm` repositories' README and licence files, read in a browser) before publishing any export. This does not block the crawl itself.
-- **Personal data:** speaker names appear as the transcript shows them (public participants of public calls); names only, as for Site C. The chat log is never extracted.
+Read on GitHub, without contacting anyone and without any request to forkcast.org: the `ethereum/forkcast` README, LICENSE and `docs/acdbot-forkcast-asset-pipeline.md`; the `ethereum/pm` README and LICENSE and `.github/ACDbot`'s README and LICENSE; the `nixorokish/eth-protocol-transcripts` repository's metadata and README.
+
+**Where the content comes from** (Forkcast's asset-pipeline documentation): ACDbot, in `ethereum/pm`, downloads each call's Zoom transcript (`.vtt`) and chat log from the Zoom API, applies **LLM-generated corrections** to the transcript (`transcript_corrected.vtt`, the file call pages render), and generates the summary **with an LLM** (`tldr.json`). Forkcast classifies the key decisions from that summary with an LLM (`key_decisions.json`) and copies the files into its own repository (`public/artifacts/`). The recordings are on the @EthereumProtocol YouTube channel, and ACDbot also posts the transcripts to Ethereum Magicians. So **the summary and key decisions are AI-generated, and the transcript is a machine transcript with AI corrections, not a verbatim record.** The adapter states both (`editorial_provenance`, `transcript_provenance`).
+
+| Source | Licence found | What it covers |
+|---|---|---|
+| `ethereum/forkcast` | AGPL-3.0 (repository LICENSE) | The site's software. The copied artifacts sit in the same repository, but the licence is a software licence and names no terms for call content. |
+| `ethereum/pm` | CC BY-SA 3.0 Unported (repository LICENSE) | The repository's meeting notes and agendas. |
+| `ethereum/pm/.github/ACDbot` | GPL-3.0 (its own LICENSE) | The bot's software. The artifacts directory is inside it. |
+| `nixorokish/eth-protocol-transcripts` ("automatic uploads of chats & transcripts") | None | Raw transcripts and chats; no licence means no reuse grant. |
+| Forkcast site | No terms page; `llms.txt` invites agents and data consumers to use the data | Not a licence. |
+
+**Verdict: the reuse terms for the transcripts and summaries are not stated explicitly.** They are published openly and by design (Forkcast, YouTube, Ethereum Magicians). The licences that are present are software licences, plus CC BY-SA 3.0 for `ethereum/pm`'s content in general, which is the most specific content licence found.
+
+**Handling (from 2026-12-01):**
+
+- Crawled transcripts, chats and summaries are kept **private**: only in the development database and the private, permission-restricted evidence directories outside the repository. **Nothing from a real transcript, chat or summary is committed to Git.** The committed fixtures hold placeholders only (`forkcast.TestSnapshotsHoldNoRealTranscript`), and the operations script refuses evidence directories inside the repository.
+- The DEL-3 sample export for Site B is handed in privately, not committed.
+- The report and Phase 2 outputs quote briefly. Each quote carries attribution (the call, `ethereum/pm`, Forkcast) and is marked machine-generated where it comes from a summary. If anything is ever shared publicly, follow CC BY-SA 3.0 (attribution, share-alike) as the strictest licence found.
+- Speaker names appear only as the transcripts label them, names only. The chat log is never extracted.
 
 ### Scope, limits and politeness
 
@@ -250,13 +266,16 @@ No terms of service found: `/terms/` answers 404, and the rendered pages link to
 | Saved real pages are not taken for challenges | Verified locally | `forkcast.TestSnapshotsAreNotBotChallenges` |
 | Expanded summary and key decisions on a real ACD page | **Not verified** (the probe saw a collapsed summary on a breakout call) | Pilot gate below |
 | Live accessibility under the crawler's User-Agent with the contact | **Not verified** | Pilot |
-| Content reuse conditions | **Unverified** | User, before publishing any export |
+| Content reuse conditions | Checked 2026-12-01 from public documentation: no explicit terms for the transcripts and summaries; kept private and out of Git | Content reuse section above; `forkcast.TestSnapshotsHoldNoRealTranscript` |
+| A serious response to any request (robots.txt, page, script, data file) stops the site at once and ends the render | Implemented (D-51 for 401/403/407/451/511 and challenges; D-81 for the first 429 or 5xx) | `sitestop.TestFirstServerErrorStopsAStrictSite`, `e2e.TestSiteBStopsOnTheFirstSeriousResponse` (robots.txt 503, script 500, data file 429 and 403, call index 502: one stop, nothing more sent, URL parked, no document) |
+| Readiness deadline taken from the render's own deadline, so an unready page is always checked for a challenge | Fixed after the 2026-12-01 CI failure | `browser.TestReadinessEndsBeforeAnEarlierDeadline` |
+| Operations: stopped helper container replaced, running images and binaries verified, every setup or submit failure leaves everything stopped | Implemented | `scripts/siteb/crawl_test.sh` (7 cases, stub docker and go) |
 
 ### Pilot (needs an explicit pilot authorization)
 
-Prerequisites, once, by hand (no data is removed): rebuild the dispatcher and crawlctl images from this branch, one at a time (`docker compose build dispatcher`, then `docker compose build crawlctl`; the ~2 GB Docker VM cannot build in parallel); publish PostgreSQL and Redis on loopback for the host worker (recreates the two containers, **volumes kept**): `docker compose -f docker-compose.yml -f docker-compose.host-browser.yml up -d postgres redis`. Re-read `https://forkcast.org/robots.txt` in a browser on the day.
+Prerequisites, once, by hand (no data is removed; `setup` verifies each one again and refuses otherwise): rebuild the dispatcher and crawlctl images from this branch, one at a time (`docker compose build dispatcher`, then `docker compose build crawlctl`; the ~2 GB Docker VM cannot build in parallel); publish PostgreSQL and Redis on loopback for the host worker (recreates the two containers, **volumes kept**): `docker compose -f docker-compose.yml -f docker-compose.host-browser.yml up -d postgres redis`. Re-read `https://forkcast.org/robots.txt` in a browser on the day.
 
-1. `scripts/siteb/crawl.sh check`
+1. `scripts/siteb/crawl.sh check` (read-only; requires a clean checkout, because the browser worker is built from HEAD; reports a stopped `bgw-pilot-ctl` container, which setup removes, and refuses a running helper on an older image)
 2. `AUTHORIZATION="<who, date, Site B pilot>" ROBOTS_REVIEWED=<today UTC> scripts/siteb/crawl.sh setup pilot <evidence dir outside the repo>`: budget **124** requests (robots.txt + 3 pages × 41), at most 3 crawl URLs, no failure allowed.
 3. `scripts/siteb/crawl.sh submit <dir>`: the listing with `-max-pages 3 -max-depth 1`, so the listing and the two newest past ACD calls (on 2026-12-01: `acdt/105`, `acdc/192`).
 4. `scripts/siteb/crawl.sh finish <dir>`.
@@ -271,7 +290,7 @@ Prerequisites, once, by hand (no data is removed): rebuild the dispatcher and cr
 
 Live (read-only): `docker exec bgw-pilot-ctl /usr/local/bin/app pilot-status forkcast`, `tail -f <dir>/watchdog.log`, `tail -f <dir>/browser-worker.log`.
 
-**The watchdog stops Site B at once** on a stored 401, 403, 407, 429, 451, 511 or 5xx response, a refused redirect, a challenge, a site stop, an invalid robots.txt, a resource outside the scope or a render bound that is too short (`EXTRA_SERIOUS`); on more failures than allowed; on more crawl URLs than the stage allows or a second crawl; and when the budget is used. **Abort by hand** (`docker exec bgw-pilot-ctl /usr/local/bin/app stop-site -reason "<why>" forkcast`, then `scripts/siteb/crawl.sh finish <dir>`; never `down -v`) on: a document containing chat messages; repeated render timeouts; request spacing well below 2 s; any complaint or message to the contact address.
+**The crawler itself stops Site B at once** on a 401, 403, 407, 451, 511, a challenge or **any 429 or 5xx** to any request, including robots.txt, scripts and data files, which are not stored (D-81); the render ends and the crawl URL is parked. **The watchdog also stops it at once** (it sees the site stop, and also acts) on a stored 401, 403, 407, 429, 451, 511 or 5xx response, a refused redirect, a challenge, a site stop, an invalid robots.txt, a resource outside the scope or a render bound that is too short (`EXTRA_SERIOUS`); on more failures than allowed; on more crawl URLs than the stage allows or a second crawl; and when the budget is used. **Abort by hand** (`docker exec bgw-pilot-ctl /usr/local/bin/app stop-site -reason "<why>" forkcast`, then `scripts/siteb/crawl.sh finish <dir>`; never `down -v`) on: a document containing chat messages; repeated render timeouts; request spacing well below 2 s; any complaint or message to the contact address.
 
 **Success (full crawl):** no stop by the site's responses and no challenge; every crawl URL in scope; requests released ≤ 4,200 (stage counter and limiter counter agree); at least 110 valid call documents with a substantive transcript, summaries marked AI-generated where present; at most 5 explained failures; Sites A and C unchanged (`finish` compares their fingerprints).
 

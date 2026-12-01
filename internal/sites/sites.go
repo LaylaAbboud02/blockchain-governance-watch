@@ -100,6 +100,22 @@ type Site struct {
 	// read as they are. Both or neither are set.
 	RenderClick     string
 	RenderClickWait string
+	// RenderSettle, for browser sites, makes the browser wait after
+	// RenderWait (and after RenderClickWait) until no request of the page has
+	// been in flight for this long, so content loaded by later requests is in
+	// the DOM before it is read. 0 reads the page as soon as the selector
+	// matches.
+	RenderSettle time.Duration
+	// RenderMaxRequests, for browser sites, bounds the requests one page may
+	// make besides itself (scripts and data). 0 means
+	// DefaultRenderMaxRequests. It also bounds a scope-mode request budget
+	// (MaxCrawlRequests).
+	RenderMaxRequests int
+	// RenderTimeout, for browser sites, is the shortest render bound the
+	// site needs (its requests share the rate limit). A browser fetcher with
+	// a shorter RENDER_TIMEOUT refuses the site before any network access.
+	// 0 means no requirement.
+	RenderTimeout time.Duration
 	// FetchEnabled allows network requests to this site. It is false for every
 	// real site until live crawling is explicitly authorized (D-27, D-32,
 	// D-49). Tests enable it for local servers.
@@ -124,6 +140,27 @@ type Site struct {
 	// site's own /robots.txt (CheckRobots). nil means every page of the
 	// origin, as for Site A and the local fixture sites.
 	InScope func(pageURL string) bool
+	// InResourceScope, for browser sites, says which same-origin GET
+	// scripts and data requests a rendered page may make (CheckResource).
+	// It is separate from InScope, which bounds pages: a page's scripts and
+	// data files are not pages and must never be refused by the page
+	// scope, nor may a resource rule let a page be crawled. nil means every
+	// URL of the origin, as for the local test sites.
+	InResourceScope func(resourceURL string) bool
+	// RequireRobotsTxt makes a valid robots.txt a precondition: HTTP 2xx
+	// with a text/plain body that is not HTML. Anything else (a 404, an HTML
+	// page served for /robots.txt, another content type) refuses every page
+	// of the site; a 401/403 still stops it and a 429/5xx is still
+	// temporary. false keeps RFC 9309's default, where a 4xx allows all.
+	RequireRobotsTxt bool
+	// StopOnFirstServerError (D-81): a single 429 or 5xx response to any
+	// request of the site (robots.txt, a page, a script or a data file)
+	// stops the site at once, instead of ThrottleThreshold consecutive ones
+	// (D-51). For browser sites, whose script and data responses are not
+	// stored where the pilot watchdog could see them. 401, 403, 407, 451,
+	// 511, challenges and long Retry-After values stop every site at once
+	// already.
+	StopOnFirstServerError bool
 	// PilotOnly (D-77): every request to the site (robots.txt, pages,
 	// retries) must be released by an explicitly configured pilot stage in
 	// Redis (crawlctl pilot-set): only the stage's URLs, at most its budget,
@@ -165,9 +202,18 @@ func (s Site) Validate() error {
 		if s.RenderWait != "" || s.RenderClick != "" || s.RenderClickWait != "" {
 			errs = append(errs, errors.New("render selectors set for a plain-HTTP site"))
 		}
+		if s.RenderSettle != 0 || s.RenderMaxRequests != 0 || s.RenderTimeout != 0 || s.InResourceScope != nil {
+			errs = append(errs, errors.New("render settings or a resource scope set for a plain-HTTP site"))
+		}
 	case FetchBrowser:
 		if strings.TrimSpace(s.RenderWait) == "" {
 			errs = append(errs, errors.New("browser site needs a render wait selector"))
+		}
+		if s.RenderSettle < 0 || s.RenderMaxRequests < 0 || s.RenderTimeout < 0 {
+			errs = append(errs, errors.New("negative render settle, request limit or timeout"))
+		}
+		if s.RenderTimeout > 0 && s.RenderTimeout < time.Duration(s.renderMaxRequests())*s.RateInterval {
+			errs = append(errs, fmt.Errorf("render timeout %v is shorter than %d requests at %v", s.RenderTimeout, s.renderMaxRequests(), s.RateInterval))
 		}
 		if (strings.TrimSpace(s.RenderClick) == "") != (strings.TrimSpace(s.RenderClickWait) == "") {
 			errs = append(errs, errors.New("render click and render click wait selectors go together"))
@@ -272,6 +318,48 @@ func (s Site) CheckPage(raw string) (string, error) {
 // PageInScope reports whether the normalized URL norm, already on the
 // site's origin, is inside the site's page scope.
 func (s Site) PageInScope(norm string) bool { return s.InScope == nil || s.InScope(norm) }
+
+// CheckResource is CheckFetch plus the site's resource scope
+// (InResourceScope): the check for every script and data request a
+// rendered page makes, and for their redirects. It never applies the page
+// scope. It fails with ErrOutOfScope for a URL on the origin that the site's
+// pages may not load.
+func (s Site) CheckResource(raw string) (string, error) {
+	norm, err := s.CheckFetch(raw)
+	if err != nil {
+		return "", err
+	}
+	if s.InResourceScope != nil && !s.InResourceScope(norm) {
+		return "", fmt.Errorf("%w: resource %q (site %q)", ErrOutOfScope, norm, s.Name)
+	}
+	return norm, nil
+}
+
+// DefaultRenderMaxRequests is the requests a rendered page may make besides
+// itself when the site sets no RenderMaxRequests.
+const DefaultRenderMaxRequests = 50
+
+func (s Site) renderMaxRequests() int {
+	if s.RenderMaxRequests > 0 {
+		return s.RenderMaxRequests
+	}
+	return DefaultRenderMaxRequests
+}
+
+// PageRequests is the most requests one page of the site may cause: 1 for a
+// plain-HTTP site, 1 plus its render request limit for a browser site.
+func (s Site) PageRequests() int {
+	if s.Method == FetchBrowser {
+		return 1 + s.renderMaxRequests()
+	}
+	return 1
+}
+
+// MaxCrawlRequests is the largest request budget a full-crawl stage may
+// have (D-78): robots.txt plus PageRequests for each of the site's MaxPages.
+func (s Site) MaxCrawlRequests() int64 {
+	return int64(s.Limits.MaxPages)*int64(s.PageRequests()) + 1
+}
 
 // RobotsURL is the site's robots.txt URL.
 func (s Site) RobotsURL() string { return s.Scheme + "://" + s.Host + "/robots.txt" }

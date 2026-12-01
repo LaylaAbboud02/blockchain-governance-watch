@@ -11,17 +11,26 @@
 //   - the page itself is fetched first with the policy-checked HTTP fetcher
 //     (fetch.Fetcher.FetchForBrowser) and handed to the browser from memory;
 //   - scripts and data requests (GET only) on the site's own origin are
-//     fetched the same way, one request each, so every request passes the
-//     same checks as a plain-HTTP fetch: origin and live-fetch gate, crawler
-//     contact and User-Agent, robots.txt, the shared rate limit, the
-//     site-wide stop, same-site redirects, the timeout and the size limit;
+//     fetched the same way (FetchResourceForBrowser), one request each, so
+//     every request passes the same checks as a plain-HTTP fetch: origin and
+//     live-fetch gate, the site's resource scope (never its page scope),
+//     crawler contact and User-Agent, robots.txt, the shared rate limit (and
+//     a pilot-only site's request budget), the site-wide stop, same-site
+//     redirects, the timeout and the size limit. A same-origin script or
+//     data request outside the resource scope ends the render with an error
+//     instead of being dropped, so a page is never stored without a
+//     resource it needed;
 //   - everything else is failed without a request: other origins, other
 //     methods, images, fonts, stylesheets, media, frames, navigations away
-//     from the page, and requests beyond MaxRequests.
+//     from the page, and requests beyond the page's request limit.
 //
-// The rendered DOM is read once Site.RenderWait matches, and checked for a
-// bot challenge (Options.Rendered) before it is used: a challenge that
-// JavaScript put into the page stops the site like one in a response.
+// The rendered DOM is read once Site.RenderWait matches (then, with
+// Site.RenderSettle, once no request has been in flight for that long, and
+// after the RenderClick buttons were clicked), and checked for a bot
+// challenge (Options.Rendered) before it is used: a challenge that
+// JavaScript put into the page stops the site like one in a response. A
+// page that never becomes ready is checked too, before the render gives up,
+// so a challenge that replaced the content is not mistaken for a timeout.
 //
 // Real sites are refused before any network access unless the Fetcher is
 // built with AllowRealSites and a RenderedObserver (D-60); the browser
@@ -68,7 +77,8 @@ type Options struct {
 	// DOM, including the rate-limit waits of the page's own requests. The
 	// page itself is fetched before, under the HTTP fetcher's timeout.
 	RenderTimeout time.Duration
-	// MaxRequests bounds the requests one page may make besides itself.
+	// MaxRequests bounds the requests one page may make besides itself,
+	// for sites without their own Site.RenderMaxRequests.
 	MaxRequests int
 	// MaxBytes bounds the rendered HTML.
 	MaxBytes int64
@@ -168,6 +178,11 @@ var ErrClosed = errors.New("browser fetcher closed")
 // that does not allow real sites, or has no RenderedObserver (D-60).
 var ErrRealSite = errors.New("the browser fetcher renders local test sites only")
 
+// ErrRenderTimeoutTooShort means the Fetcher's render timeout is below the
+// site's Site.RenderTimeout: the render could not finish its rate-limited
+// requests, so nothing is sent.
+var ErrRenderTimeoutTooShort = errors.New("render timeout too short for the site")
+
 // browserContext returns the running browser, starting it if needed.
 func (f *Fetcher) browserContext() (context.Context, error) {
 	f.mu.Lock()
@@ -232,6 +247,10 @@ func (f *Fetcher) FetchWith(ctx context.Context, site sites.Site, rawURL string,
 		return nil, &pagefetch.Error{Kind: pagefetch.KindRefused, URL: rawURL,
 			Err: fmt.Errorf("%w: site %q", ErrRealSite, site.Name)}
 	}
+	if site.RenderTimeout > f.renderTimeout {
+		return nil, &pagefetch.Error{Kind: pagefetch.KindRefused, URL: rawURL,
+			Err: fmt.Errorf("%w: %s < %s (site %q); raise RENDER_TIMEOUT", ErrRenderTimeoutTooShort, f.renderTimeout, site.RenderTimeout, site.Name)}
+	}
 	f.mu.Lock()
 	closed := f.closed
 	f.mu.Unlock()
@@ -286,9 +305,20 @@ func (f *Fetcher) observe(parent context.Context, site sites.Site, page *pagefet
 // Render errors.
 var (
 	errRenderTimeout = errors.New("page not rendered in time")
+	errNotReady      = errors.New("page not ready in time")
 	errRenderTooBig  = errors.New("rendered page too large")
 	errNavigatedAway = errors.New("page left its URL while rendering")
 )
+
+// unreadyCheckReserve is the part of the render timeout kept for checking a
+// page that never became ready (at most a quarter of the timeout).
+const unreadyCheckReserve = 10 * time.Second
+
+// readyReserve is how long before the render's deadline readiness must end,
+// so a page that is not ready is still open to be checked for a challenge.
+func (f *Fetcher) readyReserve() time.Duration {
+	return min(unreadyCheckReserve, f.renderTimeout/4)
+}
 
 // render opens the page in a new tab of its own browser context (no
 // cookies, storage or cache shared with other pages), answers its requests
@@ -308,7 +338,11 @@ func (f *Fetcher) render(ctx context.Context, site sites.Site, page *pagefetch.R
 	rctx, abort := context.WithCancelCause(ctx)
 	rctx, cancelTimeout := context.WithTimeoutCause(rctx, f.renderTimeout, errRenderTimeout)
 	stopTab := context.AfterFunc(rctx, closeTab)
-	h := &handler{f: f, site: site, page: page, ctx: rctx, abort: abort, tab: tab}
+	h := &handler{f: f, site: site, page: page, ctx: rctx, abort: abort, tab: tab,
+		maxRequests: f.maxRequests, last: time.Now()}
+	if site.RenderMaxRequests > 0 {
+		h.maxRequests = site.RenderMaxRequests
+	}
 	defer func() {
 		// End the page's requests, close the tab and its browser context,
 		// then wait until no request of the page is being answered.
@@ -328,13 +362,18 @@ func (f *Fetcher) render(ctx context.Context, site sites.Site, page *pagefetch.R
 	h.wg.Add(1)
 	go h.serve(paused)
 
-	if err := chromedp.Do(tab,
-		chromedp.Navigate(page.FinalURL),
-		chromedp.WaitReady(chromedp.CSS(site.RenderWait)),
-	); err != nil {
-		return nil, h.failure(err)
-	}
-	if err := expand(tab, site); err != nil {
+	// Readiness ends readyReserve before the render's own deadline (the render
+	// timeout or an earlier caller deadline), however long opening the tab
+	// took: a page that is not ready by then is still open and is checked for
+	// a challenge before the render deadline closes it.
+	renderDeadline, _ := rctx.Deadline()
+	readyCtx, cancelReady := context.WithDeadlineCause(tab, renderDeadline.Add(-f.readyReserve()), errNotReady)
+	err = h.ready(readyCtx)
+	cancelReady()
+	if err != nil {
+		if context.Cause(rctx) == nil && errors.Is(context.Cause(readyCtx), errNotReady) {
+			return nil, h.unready(err)
+		}
 		return nil, h.failure(err)
 	}
 	html, err := chromedp.Run(tab, chromedp.OuterHTML(chromedp.CSS("html")))
@@ -362,24 +401,88 @@ func (f *Fetcher) render(ctx context.Context, site sites.Site, page *pagefetch.R
 	return []byte("<!DOCTYPE html>\n" + html), nil
 }
 
-// expand clicks the site's RenderClick button once, if the rendered page has
-// one, and waits for RenderClickWait. The click runs the page's own handler
-// (element.click()); any request it causes is answered like the others, and
-// a navigation it causes is caught by the location check.
-func expand(tab context.Context, site sites.Site) error {
-	if site.RenderClick == "" {
-		return nil
-	}
-	sel, err := json.Marshal(site.RenderClick)
-	if err != nil {
+// ready navigates to the page and waits until it can be read: RenderWait
+// matches, the page's requests have settled (RenderSettle), and the
+// RenderClick buttons, if any, were clicked and RenderClickWait matches
+// (settling again after the clicks).
+func (h *handler) ready(ctx context.Context) error {
+	if err := chromedp.Do(ctx,
+		chromedp.Navigate(h.page.FinalURL),
+		chromedp.WaitReady(chromedp.CSS(h.site.RenderWait)),
+	); err != nil {
 		return err
 	}
-	clicked, err := chromedp.Run(tab, chromedp.Evaluate[bool](
-		`(() => { const b = document.querySelector(`+string(sel)+`); if (!b) return false; b.click(); return true; })()`))
+	if err := h.settle(ctx); err != nil {
+		return err
+	}
+	clicked, err := expand(ctx, h.site)
 	if err != nil || !clicked {
 		return err
 	}
-	return chromedp.Do(tab, chromedp.WaitReady(chromedp.CSS(site.RenderClickWait)))
+	return h.settle(ctx)
+}
+
+// unready handles a page that did not become ready in time: its current DOM
+// is checked with the site-wide stop rules first, so a bot challenge shown
+// instead of the content stops the site (D-51) rather than passing for a
+// slow page. Otherwise the render times out as before.
+func (h *handler) unready(waitErr error) error {
+	html, err := chromedp.Run(h.tab, chromedp.OuterHTML(chromedp.CSS("html")))
+	if err == nil {
+		if err := h.f.observe(h.ctx, h.site, h.page, []byte("<!DOCTYPE html>\n"+html)); err != nil {
+			return err
+		}
+	}
+	return &pagefetch.Error{Kind: pagefetch.KindTimeout, Retryable: true, URL: h.page.RequestedURL,
+		Err: fmt.Errorf("%w (render timeout %s less a %s reserve for the challenge check; waiting for %q, then settling and expanding): %v",
+			errNotReady, h.f.renderTimeout, h.f.readyReserve(), h.site.RenderWait, waitErr)}
+}
+
+// expand clicks every RenderClick button of the rendered page, if it has
+// any, and waits for RenderClickWait. Each click runs the page's own handler
+// (element.click()); any request it causes is answered like the others,
+// and a navigation it causes is caught by the location check.
+func expand(ctx context.Context, site sites.Site) (bool, error) {
+	if site.RenderClick == "" {
+		return false, nil
+	}
+	sel, err := json.Marshal(site.RenderClick)
+	if err != nil {
+		return false, err
+	}
+	clicked, err := chromedp.Run(ctx, chromedp.Evaluate[int](
+		`(() => { const bs = document.querySelectorAll(`+string(sel)+`); bs.forEach(b => b.click()); return bs.length; })()`))
+	if err != nil || clicked == 0 {
+		return false, err
+	}
+	return true, chromedp.Do(ctx, chromedp.WaitReady(chromedp.CSS(site.RenderClickWait)))
+}
+
+// settlePoll is how often settle checks the page's requests.
+const settlePoll = 25 * time.Millisecond
+
+// settle waits until no request of the page has been in flight for
+// Site.RenderSettle (no wait when it is 0).
+func (h *handler) settle(ctx context.Context) error {
+	quiet := h.site.RenderSettle
+	if quiet <= 0 {
+		return nil
+	}
+	ticker := time.NewTicker(settlePoll)
+	defer ticker.Stop()
+	for {
+		h.mu.Lock()
+		idle := h.inflight == 0 && time.Since(h.last) >= quiet
+		h.mu.Unlock()
+		if idle {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return context.Cause(ctx)
+		case <-ticker.C:
+		}
+	}
 }
 
 // handler answers the paused requests of one tab.
@@ -391,10 +494,14 @@ type handler struct {
 	abort context.CancelCauseFunc
 	tab   context.Context
 
+	maxRequests int // requests the page may make besides itself
+
 	wg       sync.WaitGroup
 	mu       sync.Mutex
-	served   bool // the page itself was given to the browser
-	requests int  // requests fetched for the page
+	served   bool      // the page itself was given to the browser
+	requests int       // requests fetched for the page
+	inflight int       // paused requests not yet answered
+	last     time.Time // when a request was last paused or answered
 }
 
 // serve answers each paused request in its own goroutine, until the tab closes.
@@ -405,8 +512,10 @@ func (h *handler) serve(paused iter.Seq2[fetch.EventRequestPaused, error]) {
 			return
 		}
 		h.wg.Add(1)
+		h.activity(1)
 		go func() {
 			defer h.wg.Done()
+			defer h.activity(-1)
 			h.answer(ev)
 		}()
 	}
@@ -423,7 +532,9 @@ var fetchedTypes = map[network.ResourceType]bool{
 
 // answer decides one paused request. Requests other than the page are fetched
 // only when they are GET requests of a fetched type, on the site's origin,
-// within MaxRequests; the checks of the HTTP fetcher apply to each one.
+// within the page's request limit; the checks of the HTTP fetcher apply to
+// each one, with the site's resource scope instead of its page scope. A
+// request on the origin that the resource scope refuses ends the render.
 func (h *handler) answer(ev fetch.EventRequestPaused) {
 	url, err := urlnorm.Normalize(ev.Request.URL)
 	if err != nil {
@@ -450,7 +561,7 @@ func (h *handler) answer(ev fetch.EventRequestPaused) {
 	if v, ok := ev.Request.Headers["Accept"].(string); ok && v != "" {
 		accept = v
 	}
-	res, err := h.f.http.FetchForBrowser(h.ctx, h.site, url, pagefetch.FetchOptions{Accept: accept})
+	res, err := h.f.http.FetchResourceForBrowser(h.ctx, h.site, url, pagefetch.FetchOptions{Accept: accept})
 	if err != nil {
 		// The page cannot be rendered as the site serves it, or a policy
 		// says stop: end the render with this error (h.failure).
@@ -459,6 +570,14 @@ func (h *handler) answer(ev fetch.EventRequestPaused) {
 		return
 	}
 	h.fulfill(ev, res.StatusCode, res.ContentType, res.Body)
+}
+
+// activity records a paused request (+1) or its answer (-1), for settle.
+func (h *handler) activity(delta int) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.inflight += delta
+	h.last = time.Now()
 }
 
 func (h *handler) takePage() bool {
@@ -474,7 +593,7 @@ func (h *handler) takePage() bool {
 func (h *handler) takeRequest() bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if h.requests >= h.f.maxRequests {
+	if h.requests >= h.maxRequests {
 		return false
 	}
 	h.requests++

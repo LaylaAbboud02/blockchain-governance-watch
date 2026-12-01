@@ -343,3 +343,51 @@ func TestLockWinnerRechecksTheCache(t *testing.T) {
 		t.Errorf("robots.txt fetched %d times, want 1", n)
 	}
 }
+
+// TestRequiredRobotsTxtFailsClosed (D-60, D-79): for a site that requires a
+// valid robots.txt, an HTML page served for /robots.txt (as gov.tools does)
+// or a 404 refuses every page with ErrRobotsInvalid, kept only for the short
+// TTL; a valid plain-text file is enforced as usual; a site without the
+// requirement keeps RFC 9309's allow-all on 404.
+func TestRequiredRobotsTxtFailsClosed(t *testing.T) {
+	ctx := context.Background()
+	strict := site
+	strict.RequireRobotsTxt = true
+	html := func() (*fetch.RobotsResult, error) {
+		return &fetch.RobotsResult{URL: "http://robots.test:8080/robots.txt", StatusCode: 200, ContentType: "text/html",
+			Body: []byte("<!DOCTYPE html><html><body>Page not found</body></html>")}, nil
+	}
+	plain := func() (*fetch.RobotsResult, error) {
+		return &fetch.RobotsResult{URL: "http://robots.test:8080/robots.txt", StatusCode: 200, ContentType: "text/plain",
+			Body: []byte(disallowPrivate)}, nil
+	}
+	for name, result := range map[string]func() (*fetch.RobotsResult, error){"HTML": html, "404": status(404, "", 0)} {
+		rdb := redisClient(t)
+		f := &fakeFetcher{results: []func() (*fetch.RobotsResult, error){result, plain}}
+		c := NewChecker(rdb, f, Options{UnavailableTTL: 200 * time.Millisecond})
+		if err := c.Allow(ctx, strict, "http://robots.test:8080/public/1/"); !errors.Is(err, fetch.ErrRobotsInvalid) {
+			t.Fatalf("%s: Allow() = %v, want ErrRobotsInvalid", name, err)
+		}
+		if err := c.Allow(ctx, strict, "http://robots.test:8080/public/2/"); !errors.Is(err, fetch.ErrRobotsInvalid) {
+			t.Errorf("%s: cached result: %v, want ErrRobotsInvalid", name, err)
+		}
+		if n := f.calls.Load(); n != 1 {
+			t.Errorf("%s: robots.txt fetched %d times, want 1 (cached)", name, n)
+		}
+		if ttl := rdb.PTTL(ctx, CacheKey(strict)).Val(); ttl <= 0 || ttl > 200*time.Millisecond {
+			t.Errorf("%s: cache TTL %v, want the short unavailable TTL", name, ttl)
+		}
+		time.Sleep(250 * time.Millisecond)
+		if err := c.Allow(ctx, strict, "http://robots.test:8080/public/3/"); err != nil {
+			t.Errorf("%s: after a valid robots.txt: %v", name, err)
+		}
+		if err := c.Allow(ctx, strict, "http://robots.test:8080/private/3/"); !errors.Is(err, fetch.ErrDisallowed) {
+			t.Errorf("%s: valid robots.txt not enforced: %v", name, err)
+		}
+	}
+	// Without the requirement, a 404 still allows everything (RFC 9309).
+	f := &fakeFetcher{results: []func() (*fetch.RobotsResult, error){status(404, "", 0)}}
+	if err := NewChecker(redisClient(t), f, Options{}).Allow(ctx, site, "http://robots.test:8080/x/"); err != nil {
+		t.Errorf("404 without the requirement: %v", err)
+	}
+}

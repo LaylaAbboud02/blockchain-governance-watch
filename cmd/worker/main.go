@@ -40,10 +40,12 @@ import (
 // them to the queue for another worker.
 const shutdownTimeout = 10 * time.Second
 
-// browserRealSites lets a browser worker render real sites. It stays false
-// until Site B is reviewed and approved (D-60): a browser site that is not
-// local is refused before any network access.
-const browserRealSites = false
+// browserRealSites lets a browser worker render real sites, each rendered
+// page checked by the site-wide stop rules (D-60). Allowed since Site B was
+// replaced by Forkcast (D-79): the only real browser site, which also
+// requires a valid robots.txt and a pilot stage for every request (D-77,
+// D-78); GovTool stays unregistered.
+const browserRealSites = true
 
 func main() {
 	if err := run(); err != nil {
@@ -90,7 +92,13 @@ func run() error {
 	// its throttling state in Redis (D-51).
 	rdb := redis.NewClient(&redis.Options{Addr: cfg.RedisAddr, DB: queue.RedisDB})
 	defer func() { _ = rdb.Close() }()
-	limiter := ratelimit.New(rdb, ratelimit.DefaultMaxWait)
+	// A rendered page's requests queue for the shared rate limit together,
+	// so a browser worker lets one wait up to its render timeout (D-80).
+	maxWait := ratelimit.DefaultMaxWait
+	if cfg.BrowserWorker {
+		maxWait = max(maxWait, cfg.RenderTimeout)
+	}
+	limiter := ratelimit.New(rdb, maxWait)
 	st := store.New(pool)
 	stops := sitestop.New(st, rdb, logger)
 

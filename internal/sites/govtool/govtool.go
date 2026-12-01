@@ -1,4 +1,5 @@
-// Package govtool is the site adapter for Site B (provisional): the
+// Package govtool is the former, provisional Site B adapter, kept disabled
+// and unregistered (replaced by Forkcast, D-79; D-60 unresolved): the
 // read-only archive of the 2025 Cardano treasury budget proposals in Cardano
 // GovTool (gov.tools/budget_discussion). Extraction uses goquery selectors
 // only, on the DOM the headless browser rendered; no LLM-based extraction
@@ -88,11 +89,15 @@ func Site() sites.Site {
 		RenderClick:     readMore,
 		RenderClickWait: showLess,
 		FetchEnabled:    false,
-		Extract:         Extract,
-		IsListing:       IsListing,
-		Links:           Links,
-		Limits:          sites.Limits{MaxPages: DefaultMaxPages, MaxDepth: DefaultMaxDepth},
-		RateInterval:    RateInterval,
+		// gov.tools answers /robots.txt with its HTML application page: not
+		// permission to crawl (D-60). With this requirement such a response
+		// refuses every page at runtime, even if the site were registered.
+		RequireRobotsTxt: true,
+		Extract:          Extract,
+		IsListing:        IsListing,
+		Links:            Links,
+		Limits:           sites.Limits{MaxPages: DefaultMaxPages, MaxDepth: DefaultMaxDepth},
+		RateInterval:     RateInterval,
 	}
 }
 

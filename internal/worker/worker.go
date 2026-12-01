@@ -8,6 +8,7 @@
 //
 //	success                   -> done (document or listing page, links, discovered URLs); task completes
 //	304 to a conditional req. -> done, unchanged: fetch metadata, no version, discovery from the latest link set
+//	                             (plain-HTTP sites only: browser sites are never fetched conditionally, D-80)
 //	unusable 304              -> one unconditional no-cache request; a second 304 fails the URL
 //	permanent failure         -> failed (with the fetch if a response arrived); SkipRetry, task archived
 //	                             (includes an explicit robots.txt Disallow: no request is sent)
@@ -141,10 +142,14 @@ func (h *Handler) ProcessTask(ctx context.Context, t *asynq.Task) error {
 
 	// Incremental crawls validate against the page's latest successful fetch
 	// from any crawl run, if it has validators and is a usable
-	// representation (a document page needs a version) (D-48).
+	// representation (a document page needs a version) (D-48). Not for
+	// browser sites (D-80): their HTML is a shell whose validators say
+	// nothing about the data its scripts load, so every page is rendered
+	// again and the content hash of the extracted document decides whether
+	// a new version is stored.
 	var rep *store.Representation
 	listing := site.IsListing != nil && site.IsListing(cu.URL)
-	if cu.Mode == store.ModeIncremental {
+	if cu.Mode == store.ModeIncremental && site.Method != sites.FetchBrowser {
 		r, ok, err := h.store.LatestRepresentation(ctx, cu.URL)
 		if err != nil {
 			return fmt.Errorf("loading the stored representation of %s: %w", cu.URL, err)

@@ -30,6 +30,10 @@
 # own reaction time). Every check and action is appended to EVIDENCE_FILE.
 # It never resumes a site, deletes data or starts a crawl.
 #
+# EXTRA_SERIOUS=<regex> adds crawl URL errors that stop the site at once
+# (Site B: an invalid robots.txt or a resource outside the scope); empty by
+# default, so Site C's behavior is unchanged.
+#
 # DRY_RUN=1 makes one check, prints the decision and exits without stopping
 # anything; BASE=<n> and AFTER_CRAWL=<id> replace the recorded baseline, and
 # SITE/HOST select another registered site (default bitcointalk,
@@ -44,6 +48,8 @@ cd "$REPO"
 SITE=${SITE:-bitcointalk}
 HOST=${HOST:-bitcointalk.org}
 ALLOW_FAILED=${ALLOW_FAILED:-0}
+EXTRA_SERIOUS=${EXTRA_SERIOUS:-}
+case $EXTRA_SERIOUS in *"'"*) echo "EXTRA_SERIOUS must not contain a quote" >&2; exit 2 ;; esac
 case $ALLOW_FAILED in *[!0-9]* | "") echo "ALLOW_FAILED must be a number" >&2; exit 2 ;; esac
 PG=${WATCHDOG_PG:-blockchain-governance-watch-postgres-1}
 RD=${WATCHDOG_RD:-blockchain-governance-watch-redis-1}
@@ -92,7 +98,7 @@ while :; do
 		(SELECT count(*) FROM fetches f JOIN crawl_urls x ON x.id = f.crawl_url_id JOIN crawls y ON y.id = x.crawl_id
 		 WHERE y.id > $AFTER AND y.site = '$SITE' AND (f.status_code IN (401, 403, 407, 429, 451, 511) OR f.status_code >= 500)) +
 		(SELECT count(*) FROM crawl_urls x JOIN crawls y ON y.id = x.crawl_id
-		 WHERE y.id > $AFTER AND y.site = '$SITE' AND x.last_error ~* '(redirect not allowed|redirects are refused|challenge|captcha|site stopped|HTTP (401|403|407|429|451|511|5[0-9][0-9]))')
+		 WHERE y.id > $AFTER AND y.site = '$SITE' AND x.last_error ~* '(redirect not allowed|redirects are refused|challenge|captcha|site stopped|HTTP (401|403|407|429|451|511|5[0-9][0-9])${EXTRA_SERIOUS:+|$EXTRA_SERIOUS})')
 		FROM crawls c LEFT JOIN crawl_urls cu ON cu.crawl_id = c.id WHERE c.id > $AFTER AND c.site = '$SITE'") ||
 		{ stop_site "cannot read the database"; break; }
 	IFS='|' read -r crawls urls failed open non200 stops serious <<<"$row"

@@ -18,6 +18,8 @@ import (
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/sites"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/sites/bips"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/sites/bitcointalk"
+	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/sites/forkcast"
+	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/sites/govtool"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/submit"
 )
 
@@ -48,13 +50,14 @@ func TestRegistry(t *testing.T) {
 }
 
 // TestOnlyApprovedSitesCanBeFetched guards D-27, D-38, D-49, D-54, D-61,
-// D-72 and D-75. Exactly four sites can be fetched: bips.dev (enabled in
-// Checkpoint E2) and bitcointalk.org (enabled on 2026-11-30, D-75), real
-// sites that need CRAWLER_CONTACT, and the demo fixture site at exactly
+// D-72, D-75 and D-79. Exactly five sites can be fetched: bips.dev (enabled
+// in Checkpoint E2), forkcast.org (Site B, pilot-only, D-79) and
+// bitcointalk.org (enabled on 2026-11-30, D-75), real sites that need
+// CRAWLER_CONTACT, and the demo fixture site at exactly
 // http://fixture-server:8080 and the benchmark site at exactly
-// http://bench-server:8080, the only two sites marked Local. Site B
-// (gov.tools) is not registered (D-60). Enabling any other site must be a
-// deliberate, reviewed change to this test.
+// http://bench-server:8080, the only two sites marked Local. GovTool
+// (gov.tools, the former Site B) is not registered (D-60). Enabling any
+// other site must be a deliberate, reviewed change to this test.
 func TestOnlyApprovedSitesCanBeFetched(t *testing.T) {
 	r, err := Registry()
 	if err != nil {
@@ -77,10 +80,14 @@ func TestOnlyApprovedSitesCanBeFetched(t *testing.T) {
 		if s.Name == bitcointalk.Name && !isSiteC {
 			t.Errorf("site C has origin %s://%s, want exactly https://bitcointalk.org", s.Scheme, s.Host)
 		}
-		if s.FetchEnabled && !isDemo && !isSiteA && !isSiteC {
-			t.Errorf("site %q (%s://%s) has fetching enabled; only bips.dev, bitcointalk.org, the demo and the benchmark site may (D-49, D-75)", s.Name, s.Scheme, s.Host)
+		isSiteB := s.Name == forkcast.Name && s.Scheme == "https" && s.Host == forkcast.Host
+		if s.Name == forkcast.Name && !isSiteB {
+			t.Errorf("site B has origin %s://%s, want exactly https://forkcast.org", s.Scheme, s.Host)
 		}
-		if (isDemo || isSiteA || isSiteC) && !s.FetchEnabled {
+		if s.FetchEnabled && !isDemo && !isSiteA && !isSiteB && !isSiteC {
+			t.Errorf("site %q (%s://%s) has fetching enabled; only bips.dev, forkcast.org, bitcointalk.org, the demo and the benchmark site may (D-49, D-75, D-79)", s.Name, s.Scheme, s.Host)
+		}
+		if (isDemo || isSiteA || isSiteB || isSiteC) && !s.FetchEnabled {
 			t.Errorf("site %q has fetching disabled", s.Name)
 		}
 		if s.Name == DemoFixtureName && !isDemo {
@@ -109,9 +116,19 @@ func TestOnlyApprovedSitesCanBeFetched(t *testing.T) {
 	if _, err := bitcointalk.Site().CheckFetch(bitcointalk.SeedURL); !errors.Is(err, sites.ErrFetchDisabled) {
 		t.Errorf("bitcointalk.Site() CheckFetch() error = %v, want ErrFetchDisabled", err)
 	}
-	// Site B stays unregistered and disabled (D-60).
-	if _, ok := r.Lookup("govtool"); ok {
-		t.Error("gov.tools (Site B) is registered; it stays out of the production registry (D-60)")
+	if _, err := forkcast.Site().CheckFetch(forkcast.SeedURL); !errors.Is(err, sites.ErrFetchDisabled) {
+		t.Errorf("forkcast.Site() CheckFetch() error = %v, want ErrFetchDisabled", err)
+	}
+	// GovTool, the former Site B, stays unregistered and disabled, and would
+	// be refused at runtime for its HTML robots.txt (D-60, D-79).
+	if _, ok := r.Lookup(govtool.Name); ok {
+		t.Error("gov.tools is registered; it stays out of the production registry (D-60)")
+	}
+	if _, _, err := r.ForURL(govtool.SeedURL); !errors.Is(err, sites.ErrURLNotAllowed) {
+		t.Errorf("ForURL(gov.tools) = %v, want ErrURLNotAllowed", err)
+	}
+	if g := govtool.Site(); g.FetchEnabled || !g.RequireRobotsTxt {
+		t.Errorf("govtool.Site(): FetchEnabled %v, RequireRobotsTxt %v; want disabled and requiring a valid robots.txt", g.FetchEnabled, g.RequireRobotsTxt)
 	}
 }
 
@@ -229,18 +246,86 @@ func TestSiteAReadiness(t *testing.T) {
 	}
 }
 
-// No headless browser is deployed yet (O-4): the worker routes only plain
-// HTTP (cmd/worker), so no production site may use the browser method until
-// Site B and its deployment are approved.
-func TestNoProductionSiteUsesTheBrowserYet(t *testing.T) {
+// TestOnlySiteBUsesTheBrowser (D-79): Forkcast is the only browser site,
+// and it carries every browser safeguard: a valid robots.txt required, a
+// page scope and a separate resource scope, pilot-only (every request in a
+// stage's budget), a per-page request limit and a render bound.
+func TestOnlySiteBUsesTheBrowser(t *testing.T) {
 	r, err := Registry()
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, s := range r.Sites() {
-		if s.Method != sites.FetchHTTP {
-			t.Errorf("site %q uses fetch method %q; only plain HTTP is deployed", s.Name, s.Method)
+		if (s.Method == sites.FetchBrowser) != (s.Name == forkcast.Name) {
+			t.Errorf("site %q uses fetch method %q; only Site B (forkcast) is rendered in the browser", s.Name, s.Method)
 		}
+	}
+	b, ok := r.Lookup(forkcast.Name)
+	if !ok {
+		t.Fatal("forkcast.org is not registered")
+	}
+	if !b.FetchEnabled || !b.PilotOnly || !b.RequireRobotsTxt || !b.StopOnFirstServerError || b.Local || b.InScope == nil || b.InResourceScope == nil {
+		t.Errorf("Site B safeguards missing: %+v", b)
+	}
+	for _, s := range r.Sites() {
+		if s.StopOnFirstServerError != (s.Name == forkcast.Name) {
+			t.Errorf("site %q: StopOnFirstServerError = %v; only Site B (D-81), Sites A and C keep D-51", s.Name, s.StopOnFirstServerError)
+		}
+	}
+	if b.RateInterval != 2*time.Second || b.RenderMaxRequests != 40 || b.RenderTimeout < 80*time.Second ||
+		b.Limits != (sites.Limits{MaxPages: 121, MaxDepth: 1}) {
+		t.Errorf("rate %v, render requests %d, render timeout %v, limits %+v", b.RateInterval, b.RenderMaxRequests, b.RenderTimeout, b.Limits)
+	}
+	if _, err := b.CheckPage(forkcast.SeedURL); err != nil {
+		t.Errorf("seed refused: %v", err)
+	}
+	for _, raw := range []string{"https://forkcast.org/eips/7702/", "https://forkcast.org/calls/aa/003/",
+		"https://forkcast.org/_astro/CallPage.vjQ_0P3N.js"} {
+		if _, err := b.CheckPage(raw); !errors.Is(err, sites.ErrOutOfScope) {
+			t.Errorf("CheckPage(%s) = %v, want ErrOutOfScope", raw, err)
+		}
+	}
+	if _, err := b.CheckResource("https://forkcast.org/_astro/CallPage.vjQ_0P3N.js"); err != nil {
+		t.Errorf("CheckResource(script) = %v", err)
+	}
+	if _, err := b.CheckResource(forkcast.SeedURL); !errors.Is(err, sites.ErrOutOfScope) {
+		t.Errorf("CheckResource(page) = %v, want ErrOutOfScope: a page is never a resource", err)
+	}
+}
+
+// TestSiteBIsPilotOnlyAndFailsClosed (D-77, D-79): without a pilot-capable
+// limiter nothing is sent to Site B: not the page, not a script, not
+// robots.txt. The local test server receives no request.
+func TestSiteBIsPilotOnlyAndFailsClosed(t *testing.T) {
+	var mu sync.Mutex
+	hits := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		mu.Lock()
+		hits++
+		mu.Unlock()
+		_, _ = w.Write([]byte("page"))
+	}))
+	defer srv.Close()
+	u, _ := url.Parse(srv.URL)
+	b := SiteB()
+	b.Scheme, b.Host, b.Local = u.Scheme, u.Host, true
+	f, err := fetch.New(fetch.Options{Timeout: 5 * time.Second, MaxBytes: 1 << 20})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.FetchForBrowser(context.Background(), b, srv.URL+"/calls/", fetch.FetchOptions{}); !errors.Is(err, sites.ErrPilotRefused) {
+		t.Errorf("page: %v, want ErrPilotRefused", err)
+	}
+	if _, err := f.FetchResourceForBrowser(context.Background(), b, srv.URL+"/_astro/app.js", fetch.FetchOptions{}); !errors.Is(err, sites.ErrPilotRefused) {
+		t.Errorf("script: %v, want ErrPilotRefused", err)
+	}
+	if _, err := f.FetchRobots(context.Background(), b); !errors.Is(err, sites.ErrPilotRefused) {
+		t.Errorf("robots.txt: %v, want ErrPilotRefused", err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if hits != 0 {
+		t.Errorf("the server received %d request(s)", hits)
 	}
 }
 
@@ -502,8 +587,8 @@ func TestSiteCIsPilotOnlyAndFailsClosed(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, s := range r.Sites() {
-		if s.PilotOnly != (s.Name == bitcointalk.Name) {
-			t.Errorf("site %q: PilotOnly = %v; only bitcointalk.org is pilot-only (D-77)", s.Name, s.PilotOnly)
+		if s.PilotOnly != (s.Name == bitcointalk.Name || s.Name == forkcast.Name) {
+			t.Errorf("site %q: PilotOnly = %v; only bitcointalk.org and forkcast.org are pilot-only (D-77, D-79)", s.Name, s.PilotOnly)
 		}
 	}
 	var mu sync.Mutex

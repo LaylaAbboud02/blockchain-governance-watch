@@ -34,6 +34,7 @@ import (
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/sites"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/sites/bips"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/sites/bitcointalk"
+	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/sites/forkcast"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/sitestop"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/store"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/testenv"
@@ -265,6 +266,13 @@ type options struct {
 	// starts browserWorkers browser workers (default 1) on the browser queue.
 	archive        int
 	browserWorkers int
+	// forkcast also registers Site B's practice copy (forkcastSiteName) on a
+	// local synthetic Forkcast archive (forkcastArchive), pilot-only like the
+	// production definition, and starts browser workers as for archive.
+	forkcast *forkcast.SyntheticArchive
+	// forkcastFail answers these paths of the Forkcast practice copy with
+	// these status codes instead of the archive's response.
+	forkcastFail map[string]int
 	// pilot marks the default test site and the forum pilot-only (D-77):
 	// every request needs a pilot stage set in Redis by the test.
 	pilot bool
@@ -309,7 +317,8 @@ type pipeline struct {
 	paged     *fixtureServer // the paginated test site, when options.paged
 	practice  *fixtureServer // Site A's practice copy, when options.practice
 	forum     *forumServer   // Site C's practice copy, when options.forum > 0
-	archive   *archiveServer // Site B's practice copy, when options.archive > 0
+	archive   *archiveServer // GovTool's practice copy, when options.archive > 0
+	calls     *archiveServer // Site B's (Forkcast) practice copy, when options.forkcast is set
 	registry  *sites.Registry
 	rdb       *redis.Client
 	stops     *sitestop.Stops // nil with options.noStop
@@ -359,6 +368,21 @@ func newPipeline(t *testing.T, opts options) *pipeline {
 		p.archive = newArchiveServer(t, opts.archive)
 		list = append(list, archiveSite(t, p.archive.URL))
 	}
+	if opts.forkcast != nil {
+		h := opts.forkcast.Handler()
+		if len(opts.forkcastFail) > 0 {
+			inner := h
+			h = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if code, ok := opts.forkcastFail[r.URL.Path]; ok {
+					http.Error(w, http.StatusText(code), code)
+					return
+				}
+				inner.ServeHTTP(w, r)
+			})
+		}
+		p.calls = newCountingArchive(t, h)
+		list = append(list, forkcastSite(t, p.calls.URL))
+	}
 	if p.registry, err = sites.NewRegistry(list...); err != nil {
 		t.Fatal(err)
 	}
@@ -380,7 +404,7 @@ func newPipeline(t *testing.T, opts options) *pipeline {
 	for range opts.workers {
 		p.startWorker(p.handler)
 	}
-	if opts.archive > 0 {
+	if opts.archive > 0 || opts.forkcast != nil {
 		bh := newBrowserHandler(t, p.store, rdb, p.registry, opts, logger)
 		for range max(opts.browserWorkers, 1) {
 			p.startWorkerOn(bh, queue.BrowserName)

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/document"
 )
@@ -192,5 +193,69 @@ func TestRequireContact(t *testing.T) {
 	}
 	if !enabled.NeedsContact() || local.NeedsContact() || disabled.NeedsContact() {
 		t.Error("NeedsContact: want true only for the enabled real site")
+	}
+}
+
+// TestResourceScopeIsSeparateFromPageScope (D-80): a browser site's scripts
+// and data files are checked against its resource scope only, never its
+// page scope, and a resource rule never admits a page.
+func TestResourceScopeIsSeparateFromPageScope(t *testing.T) {
+	s := testSite("b", "https", "example.org", true)
+	s.Method, s.RenderWait = FetchBrowser, "main"
+	s.InScope = func(u string) bool { return u == "https://example.org/calls/" }
+	s.InResourceScope = func(u string) bool { return strings.HasPrefix(u, "https://example.org/_astro/") }
+	if err := s.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.CheckResource("https://example.org/_astro/app.js"); err != nil {
+		t.Errorf("script refused: %v", err)
+	}
+	if _, err := s.CheckPage("https://example.org/_astro/app.js"); !errors.Is(err, ErrOutOfScope) {
+		t.Errorf("script accepted as a page: %v", err)
+	}
+	if _, err := s.CheckResource("https://example.org/calls/"); !errors.Is(err, ErrOutOfScope) {
+		t.Errorf("page accepted as a resource: %v", err)
+	}
+	if _, err := s.CheckResource("https://other.example/_astro/app.js"); !errors.Is(err, ErrURLNotAllowed) {
+		t.Errorf("other origin: %v", err)
+	}
+	s.FetchEnabled = false
+	if _, err := s.CheckResource("https://example.org/_astro/app.js"); !errors.Is(err, ErrFetchDisabled) {
+		t.Errorf("disabled site: %v", err)
+	}
+}
+
+func TestRenderSettingsAndRequestBudget(t *testing.T) {
+	h := testSite("h", "https", "example.org", true)
+	h.Limits = Limits{MaxPages: 600}
+	if h.PageRequests() != 1 || h.MaxCrawlRequests() != 601 {
+		t.Errorf("plain HTTP: %d per page, %d per crawl; want 1 and 601", h.PageRequests(), h.MaxCrawlRequests())
+	}
+	h.RenderSettle = time.Second
+	if err := h.Validate(); err == nil {
+		t.Error("render settings accepted on a plain-HTTP site")
+	}
+
+	b := testSite("b", "https", "example.org", true)
+	b.Method, b.RenderWait, b.RateInterval = FetchBrowser, "main", 2*time.Second
+	b.Limits = Limits{MaxPages: 121}
+	if b.PageRequests() != 1+DefaultRenderMaxRequests {
+		t.Errorf("default per-page requests = %d", b.PageRequests())
+	}
+	b.RenderMaxRequests = 40
+	if b.PageRequests() != 41 || b.MaxCrawlRequests() != 121*41+1 {
+		t.Errorf("browser: %d per page, %d per crawl", b.PageRequests(), b.MaxCrawlRequests())
+	}
+	b.RenderTimeout = 60 * time.Second // 40 requests at 2 s need 80 s
+	if err := b.Validate(); err == nil {
+		t.Error("a render timeout shorter than the page's rate-limited requests was accepted")
+	}
+	b.RenderTimeout = 120 * time.Second
+	if err := b.Validate(); err != nil {
+		t.Errorf("valid browser site: %v", err)
+	}
+	b.RenderSettle = -time.Second
+	if err := b.Validate(); err == nil {
+		t.Error("negative settle accepted")
 	}
 }

@@ -68,13 +68,15 @@ const usage = `usage:
                                  resume a stopped site after the cause is understood;
                                  robots.txt is fetched again before any page
   crawlctl pilot-set -budget N -stage TEXT SITE URL [URL...]
-                                 configure a pilot stage of a pilot-only site (Site C,
-                                 D-77): at most N requests in total, only to robots.txt
-                                 and these URLs; refused if a stage already exists
+                                 configure a pilot stage of a pilot-only plain-HTTP site
+                                 (Site C, D-77): at most N requests in total, only to
+                                 robots.txt and these URLs; refused if a stage already exists
   crawlctl pilot-set -scope -budget N -stage TEXT SITE
-                                 configure a full-crawl stage (D-78): at most N requests
-                                 in total (at most the site's page limit + 1 for
-                                 robots.txt) to any URL inside the site's page scope
+                                 configure a scope-mode stage (D-78; the only mode for a
+                                 browser site, Site B): at most N requests in total (at most
+                                 robots.txt + the site's page limit x requests per page) to
+                                 URLs inside the site's page scope and, for a browser site,
+                                 its resource scope
   crawlctl pilot-status SITE     show the pilot stage: budget, requests released, URLs
   crawlctl pilot-clear -note TEXT SITE
                                  remove the pilot stage; the pilot-only site then sends
@@ -411,16 +413,23 @@ func pilotCommand(ctx context.Context, cmd string, args []string, budget int64, 
 
 	switch {
 	case cmd == "pilot-set" && scope:
-		// Full-crawl mode (D-78): the fetcher's page-scope checks decide
-		// which URLs; the budget bounds the whole crawl.
-		if limit := int64(site.Limits.MaxPages) + 1; budget > limit {
-			return fmt.Errorf("budget %d exceeds the site's page limit %d plus robots.txt (%d)", budget, site.Limits.MaxPages, limit)
+		// Full-crawl mode (D-78): the fetcher's page-scope (and, for a
+		// browser site, resource-scope) checks decide which URLs; the budget
+		// bounds the whole crawl: robots.txt plus, per page, the page and,
+		// for a browser site, its render request limit (D-80).
+		if limit := site.MaxCrawlRequests(); budget > limit {
+			return fmt.Errorf("budget %d exceeds the site's page limit %d x %d request(s) per page plus robots.txt (%d)",
+				budget, site.Limits.MaxPages, site.PageRequests(), limit)
 		}
 		if err := limiter.SetPilotScope(ctx, site.Host, budget, text); err != nil {
 			return err
 		}
 		_, err = fmt.Fprintf(out, "full-crawl stage set for %s: budget %d request(s) to URLs inside the site's page scope\n", site.Name, budget)
 		return err
+	case cmd == "pilot-set" && site.Method == sites.FetchBrowser:
+		// A rendered page loads scripts and data files that a URL list
+		// would have to name in advance; browser sites use scope mode only.
+		return fmt.Errorf("site %q is rendered in a browser: use pilot-set -scope with a budget", site.Name)
 	case cmd == "pilot-set":
 		urls := []string{site.RobotsURL()}
 		for _, raw := range args[1:] {

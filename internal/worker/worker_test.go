@@ -618,6 +618,33 @@ func TestNoValidatorsWithoutAUsableRepresentation(t *testing.T) {
 	}
 }
 
+// A browser site's HTML is a shell: its validators say nothing about the
+// data its scripts load, so an incremental crawl renders it again,
+// unconditionally, and the content hash decides about a new version (D-80).
+func TestBrowserSitesAreNeverFetchedConditionally(t *testing.T) {
+	reg, err := sites.NewRegistry(sites.Site{
+		Name: "test", Scheme: "http", Host: "127.0.0.1:1", Method: sites.FetchBrowser, RenderWait: "main",
+		FetchEnabled: true,
+		Extract: func(_ string, body []byte) (document.Document, error) {
+			return document.Document{Title: "T", Blocks: []document.Block{{Type: document.BlockParagraph, Text: string(body)}}}, nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := &fakeStore{row: incrementalRow(), rep: storedRep}
+	f := &fakeFetcher{res: result(200, fetch.OK, "rendered")}
+	if err := runWith(t, reg, st, f); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.opts) != 1 || f.opts[0].Conditional.IsSet() {
+		t.Errorf("request options = %+v, want no validators for a browser site", f.opts)
+	}
+	if o := st.completed[0]; o.Document == nil || o.NotModified != nil {
+		t.Errorf("outcome = %+v, want a rendered document", o)
+	}
+}
+
 func TestNotModifiedCompletesFromTheLatestLinkSet(t *testing.T) {
 	st := &fakeStore{row: incrementalRow(), rep: storedRep}
 	if err := run(t, st, &fakeFetcher{res: notModified()}, firstOfThree); err != nil {

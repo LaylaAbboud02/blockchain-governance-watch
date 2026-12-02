@@ -195,20 +195,20 @@ Live crawls of the real sites were run only with explicit authorization, through
 - **Excluded:** local test sites, removed pages, "MOVED:" forum notices and encoding anomalies.
 - **Version changes:** classified as a source change or an extractor correction by re-extracting both stored raw pages, with no request sent.
 
-The output directory must be new or empty and **outside any Git repository**; it is created with mode 700 and its files with mode 600. `--no-deps` keeps `docker compose run` from starting the migration service:
+The output directory must be new or empty and **outside any Git repository**; it is created with mode 700 and its files with mode 600. `--no-deps` keeps `docker compose run` from starting the migration service. `--user "$(id -u):$(id -g)"` runs crawlctl as your own user. That matters on Linux: the image's default user (UID 10001) cannot read or write a private directory you own, and fails with `permission denied`. Docker Desktop on macOS does not enforce this, but the flag works there too.
 
 ```bash
 mkdir -m 700 ../bgw-sample-export
 ```
 
 ```bash
-docker compose --profile tools run --rm --no-deps -v "$(cd .. && pwd)/bgw-sample-export:/export" crawlctl export -out /export -source-commit "$(git rev-parse HEAD)"
+docker compose --profile tools run --rm --no-deps --user "$(id -u):$(id -g)" -v "$(cd .. && pwd)/bgw-sample-export:/export" crawlctl export -out /export -source-commit "$(git rev-parse HEAD)"
 ```
 
 Check an export offline (no database), for example after copying it:
 
 ```bash
-docker compose --profile tools run --rm --no-deps -v "$(cd .. && pwd)/bgw-sample-export:/export:ro" crawlctl export-verify /export
+docker compose --profile tools run --rm --no-deps --user "$(id -u):$(id -g)" -v "$(cd .. && pwd)/bgw-sample-export:/export:ro" crawlctl export-verify /export
 ```
 
 **The export contains scraped content and personal data: never commit or publish it.** Reuse conditions and the open questions for a private hand-in are in [docs/compliance.md](docs/compliance.md#sample-data-export-del-3-d-86).

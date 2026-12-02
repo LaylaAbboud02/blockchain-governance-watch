@@ -44,7 +44,9 @@ import (
 	"fmt"
 	"iter"
 	"net/http"
+	neturl "net/url"
 	"os"
+	"strings"
 	"sync"
 	"time"
 
@@ -114,6 +116,7 @@ type Fetcher struct {
 	maxBytes      int64
 	rendered      RenderedObserver
 	allowReal     bool
+	cache         *scriptCache // content-hashed scripts of the current crawl (D-84)
 
 	mu      sync.Mutex
 	closed  bool
@@ -168,6 +171,7 @@ func New(opts Options) (*Fetcher, error) {
 		maxBytes:      opts.MaxBytes,
 		rendered:      opts.Rendered,
 		allowReal:     opts.AllowRealSites,
+		cache:         newScriptCache(),
 	}, nil
 }
 
@@ -257,27 +261,49 @@ func (f *Fetcher) FetchWith(ctx context.Context, site sites.Site, rawURL string,
 	if closed {
 		return nil, &pagefetch.Error{Kind: pagefetch.KindRefused, URL: rawURL, Err: ErrClosed}
 	}
+	// Every request released for this page (the page, robots.txt, its live
+	// scripts and data, redirects) is counted for its BrowserStats.
+	// The stats travel with the result, or with the error when the page
+	// fails, so a failed render is accounted for too (D-84).
+	releases := &pagefetch.Releases{}
+	ctx = pagefetch.WithReleases(ctx, releases)
+	var stats pagefetch.BrowserStats
+	withStats := func(err error) error {
+		stats.Releases = releases.Count()
+		var fe *pagefetch.Error
+		if errors.As(err, &fe) {
+			fe.Browser = &stats
+		}
+		return err
+	}
 	res, err := f.http.FetchForBrowser(ctx, site, rawURL, o)
-	if err != nil || res.Outcome != pagefetch.OK {
-		return res, err
+	if err != nil {
+		return nil, withStats(err)
+	}
+	if res.Outcome != pagefetch.OK {
+		stats.Releases = releases.Count()
+		res.Browser = &stats
+		return res, nil
 	}
 
 	select {
 	case f.tabs <- struct{}{}:
 		defer func() { <-f.tabs }()
 	case <-ctx.Done():
-		return nil, &pagefetch.Error{Kind: pagefetch.KindCancelled, Retryable: true, URL: res.RequestedURL, Err: ctx.Err()}
+		return nil, withStats(&pagefetch.Error{Kind: pagefetch.KindCancelled, Retryable: true, URL: res.RequestedURL, Err: ctx.Err()})
 	}
-	html, err := f.render(ctx, site, res)
+	html, stats, err := f.render(ctx, site, res, o.CrawlID)
 	if err != nil {
-		return nil, err
+		return nil, withStats(err)
 	}
 	if err := f.observe(ctx, site, res, html); err != nil {
-		return nil, err
+		return nil, withStats(err)
 	}
 	out := *res
 	out.InitialBody = res.Body
 	out.Body = html
+	stats.Releases = releases.Count()
+	out.Browser = &stats
 	return &out, nil
 }
 
@@ -324,10 +350,22 @@ func (f *Fetcher) readyReserve() time.Duration {
 // cookies, storage or cache shared with other pages), answers its requests
 // and returns the rendered HTML. Every request of the tab has finished, and
 // the tab is closed, when it returns.
-func (f *Fetcher) render(ctx context.Context, site sites.Site, page *pagefetch.Result) ([]byte, error) {
+func (f *Fetcher) render(ctx context.Context, site sites.Site, page *pagefetch.Result, crawlID int64) ([]byte, pagefetch.BrowserStats, error) {
+	html, h, err := f.renderPage(ctx, site, page, crawlID)
+	var stats pagefetch.BrowserStats
+	if h != nil {
+		h.mu.Lock()
+		stats = pagefetch.BrowserStats{Live: h.requests - h.hits, CacheHits: h.hits, Limit: h.maxRequests,
+			Stored: h.stored, NotStorable: h.notStorable, ScriptCacheControl: h.scriptCC}
+		h.mu.Unlock()
+	}
+	return html, stats, err
+}
+
+func (f *Fetcher) renderPage(ctx context.Context, site sites.Site, page *pagefetch.Result, crawlID int64) ([]byte, *handler, error) {
 	bctx, err := f.browserContext()
 	if err != nil {
-		return nil, &pagefetch.Error{Kind: pagefetch.KindNetwork, Retryable: !errors.Is(err, ErrClosed),
+		return nil, nil, &pagefetch.Error{Kind: pagefetch.KindNetwork, Retryable: !errors.Is(err, ErrClosed),
 			URL: page.RequestedURL, Err: err}
 	}
 	tab, closeTab := chromedp.NewContext(bctx, chromedp.WithNewBrowserContext())
@@ -339,7 +377,7 @@ func (f *Fetcher) render(ctx context.Context, site sites.Site, page *pagefetch.R
 	rctx, cancelTimeout := context.WithTimeoutCause(rctx, f.renderTimeout, errRenderTimeout)
 	stopTab := context.AfterFunc(rctx, closeTab)
 	h := &handler{f: f, site: site, page: page, ctx: rctx, abort: abort, tab: tab,
-		maxRequests: f.maxRequests, last: time.Now()}
+		maxRequests: f.maxRequests, last: time.Now(), crawlID: crawlID}
 	if site.RenderMaxRequests > 0 {
 		h.maxRequests = site.RenderMaxRequests
 	}
@@ -357,7 +395,7 @@ func (f *Fetcher) render(ctx context.Context, site sites.Site, page *pagefetch.R
 	if _, err := chromedp.Call(tab, fetch.Enable, fetch.EnableParams{
 		Patterns: []*fetch.RequestPattern{{URLPattern: "*"}},
 	}); err != nil {
-		return nil, h.failure(err)
+		return nil, h, h.failure(err)
 	}
 	h.wg.Add(1)
 	go h.serve(paused)
@@ -372,33 +410,33 @@ func (f *Fetcher) render(ctx context.Context, site sites.Site, page *pagefetch.R
 	cancelReady()
 	if err != nil {
 		if context.Cause(rctx) == nil && errors.Is(context.Cause(readyCtx), errNotReady) {
-			return nil, h.unready(err)
+			return nil, h, h.unready(err)
 		}
-		return nil, h.failure(err)
+		return nil, h, h.failure(err)
 	}
 	html, err := chromedp.Run(tab, chromedp.OuterHTML(chromedp.CSS("html")))
 	if err != nil {
-		return nil, h.failure(err)
+		return nil, h, h.failure(err)
 	}
 	// A page that navigated away is not the page: its navigation was blocked,
 	// and Chrome shows its own error page instead, which the render wait
 	// selector may well match.
 	location, err := chromedp.Run(tab, chromedp.Location())
 	if err != nil {
-		return nil, h.failure(err)
+		return nil, h, h.failure(err)
 	}
 	if loc, err := urlnorm.Normalize(location); err != nil || loc != page.FinalURL {
-		return nil, &pagefetch.Error{Kind: pagefetch.KindRefused, URL: page.RequestedURL,
+		return nil, h, &pagefetch.Error{Kind: pagefetch.KindRefused, URL: page.RequestedURL,
 			Err: fmt.Errorf("%w: the page navigated to %q", errNavigatedAway, location)}
 	}
 	if err := context.Cause(rctx); err != nil {
-		return nil, h.failure(err) // a request stopped the page meanwhile
+		return nil, h, h.failure(err) // a request stopped the page meanwhile
 	}
 	if int64(len(html)) > f.maxBytes {
-		return nil, &pagefetch.Error{Kind: pagefetch.KindTooLarge, URL: page.RequestedURL,
+		return nil, h, &pagefetch.Error{Kind: pagefetch.KindTooLarge, URL: page.RequestedURL,
 			Err: fmt.Errorf("%w: %d bytes exceed %d", errRenderTooBig, len(html), f.maxBytes)}
 	}
-	return []byte("<!DOCTYPE html>\n" + html), nil
+	return []byte("<!DOCTYPE html>\n" + html), h, nil
 }
 
 // ready navigates to the page and waits until it can be read: RenderWait
@@ -494,14 +532,20 @@ type handler struct {
 	abort context.CancelCauseFunc
 	tab   context.Context
 
-	maxRequests int // requests the page may make besides itself
+	maxRequests int   // requests the page may make besides itself
+	crawlID     int64 // scopes the script cache; 0: no cache (D-84)
 
 	wg       sync.WaitGroup
 	mu       sync.Mutex
-	served   bool      // the page itself was given to the browser
-	requests int       // requests fetched for the page
-	inflight int       // paused requests not yet answered
-	last     time.Time // when a request was last paused or answered
+	served   bool // the page itself was given to the browser
+	requests int  // requests answered for the page: live and from the cache
+	hits     int  // of which answered from the script cache (D-84)
+	// live responses to cacheable scripts: stored or not, and the first
+	// one's Cache-Control (D-84)
+	stored, notStorable int
+	scriptCC            string
+	inflight            int       // paused requests not yet answered
+	last                time.Time // when a request was last paused or answered
 }
 
 // serve answers each paused request in its own goroutine, until the tab closes.
@@ -557,6 +601,27 @@ func (h *handler) answer(ev fetch.EventRequestPaused) {
 		h.block(ev)
 		return
 	}
+	// A cache hit counts toward the page's request limit like a live
+	// request; it sends nothing, but only after every check of a live
+	// request that sends nothing (D-84).
+	cacheable := h.cacheable(ev, url)
+	if cacheable {
+		if e, ok := h.f.cache.get(h.crawlID, url); ok {
+			if _, err := h.f.http.AuthorizeCached(h.ctx, h.site, url); err != nil {
+				h.abort(err)
+				h.block(ev)
+				return
+			}
+			// The checks may have taken a while (a robots.txt refresh): an
+			// entry that expired meanwhile is fetched live, through every
+			// network safeguard, instead.
+			if h.f.cache.fresh(e) {
+				h.hit()
+				h.fulfill(ev, http.StatusOK, e.contentType, e.body)
+				return
+			}
+		}
+	}
 	accept := "*/*"
 	if v, ok := ev.Request.Headers["Accept"].(string); ok && v != "" {
 		accept = v
@@ -569,7 +634,49 @@ func (h *handler) answer(ev fetch.EventRequestPaused) {
 		h.block(ev)
 		return
 	}
+	if cacheable {
+		e, ok := storable(res)
+		if ok {
+			h.f.cache.put(h.crawlID, e)
+		}
+		h.recordStore(ok, res)
+	}
 	h.fulfill(ev, res.StatusCode, res.ContentType, res.Body)
+}
+
+// cacheable reports whether a request may be answered from, and stored in,
+// the script cache (D-84): a crawl is known, the site declares its
+// cacheable scripts, the request is a script whose path (no query) matches,
+// and it carries no cache directives of its own.
+func (h *handler) cacheable(ev fetch.EventRequestPaused, url string) bool {
+	if h.crawlID == 0 || h.site.CacheableScript == nil || ev.ResourceType != network.ResourceTypeScript ||
+		requestBypassesCache(ev.Request.Headers) {
+		return false
+	}
+	u, err := neturl.Parse(url)
+	if err != nil || u.RawQuery != "" || u.Fragment != "" {
+		return false
+	}
+	return h.site.CacheableScript.MatchString(u.EscapedPath())
+}
+
+func (h *handler) recordStore(stored bool, res *pagefetch.Result) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if stored {
+		h.stored++
+	} else {
+		h.notStorable++
+	}
+	if h.stored+h.notStorable == 1 && res.Header != nil {
+		h.scriptCC = strings.Join(res.Header.Values("Cache-Control"), ", ")
+	}
+}
+
+func (h *handler) hit() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.hits++
 }
 
 // activity records a paused request (+1) or its answer (-1), for settle.

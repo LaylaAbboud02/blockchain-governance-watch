@@ -173,11 +173,16 @@ func (h *Handler) ProcessTask(ctx context.Context, t *asynq.Task) error {
 func (h *Handler) fetchAndRecord(ctx context.Context, log *slog.Logger, site sites.Site, cu store.CrawlURL, a Attempt,
 	listing bool, rep *store.Representation, opts fetch.FetchOptions, recovering bool) error {
 	start := time.Now()
+	opts.CrawlID = cu.CrawlID // scopes the browser's script cache (D-84)
 	res, err := h.fetcher.FetchWith(ctx, site, cu.URL, opts)
 	if err != nil {
 		var fe *fetch.Error
 		if !errors.As(err, &fe) {
 			return fmt.Errorf("fetching %s: %w", cu.URL, err)
+		}
+		if fe.Browser != nil {
+			// A failed render is accounted for too (D-84).
+			log = log.With(browserAttrs(fe.Browser)...)
 		}
 		if fe.Kind == fetch.KindStopped {
 			// Stopped before the request, or by its response (D-51).
@@ -193,6 +198,9 @@ func (h *Handler) fetchAndRecord(ctx context.Context, log *slog.Logger, site sit
 	}
 	log = log.With("status", res.StatusCode, "final_url", res.FinalURL, "fetch_ms", time.Since(start).Milliseconds(),
 		"conditional", res.Conditional)
+	if res.Browser != nil {
+		log = log.With(browserAttrs(res.Browser)...)
+	}
 
 	switch res.Outcome {
 	case fetch.OK:
@@ -273,6 +281,15 @@ func (h *Handler) completeNotModified(ctx context.Context, log *slog.Logger, sit
 		"links", c.LinksStored, "children_added", c.ChildrenAdded,
 		"children_too_deep", c.ChildrenTooDeep, "children_over_limit", c.ChildrenOverLimit, "restored", c.Restored)
 	return nil
+}
+
+// browserAttrs is the accounting of a browser page, rendered or failed
+// (D-84): the network releases counted for it, and its resource requests
+// answered live or from the script cache. Diagnostic only: the limiter's
+// counter and the pilot stage stay the authoritative request count.
+func browserAttrs(b *fetch.BrowserStats) []any {
+	return []any{"releases", b.Releases, "live_resources", b.Live, "cache_hits", b.CacheHits, "resource_limit", b.Limit,
+		"scripts_stored", b.Stored, "scripts_not_storable", b.NotStorable, "script_cache_control", b.ScriptCacheControl}
 }
 
 func toFetch(r *fetch.Result) store.Fetch {

@@ -126,6 +126,7 @@ func Site() sites.Site {
 		IsListing:              IsListing,
 		InScope:                InScope,
 		InResourceScope:        InResourceScope,
+		CacheableScript:        CacheableScript,
 		Links:                  Links,
 		Limits:                 sites.Limits{MaxPages: DefaultMaxPages, MaxDepth: DefaultMaxDepth},
 		RateInterval:           RateInterval,
@@ -195,6 +196,13 @@ var (
 	scriptPath   = regexp.MustCompile(`^/_astro/[A-Za-z0-9_.-]+\.js$`)
 	artifactPath = regexp.MustCompile(`^/artifacts/(acde|acdc|acdt)/[0-9]{4}-[0-9]{2}-[0-9]{2}_[0-9]{1,4}/[a-z0-9_]+\.(json|vtt|txt)$`)
 )
+
+// CacheableScript matches Forkcast's content-hashed build scripts,
+// /_astro/<name>.<8-character hash>.js (D-84): the hash changes with the
+// file's content, so a new build has new URLs. A call page loads 23 of them,
+// the same for every call of one build (2026-12-01). The artifact files of a
+// call never match: they are per call and change.
+var CacheableScript = regexp.MustCompile(`^/_astro/[A-Za-z0-9_.-]+\.[A-Za-z0-9_-]{8}\.js$`)
 
 // InResourceScope is Site B's resource scope: same-origin GET scripts under
 // /_astro/ and the artifact files of ACD calls, without a query. Everything

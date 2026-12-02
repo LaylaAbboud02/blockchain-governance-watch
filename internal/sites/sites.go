@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
 
@@ -152,6 +153,13 @@ type Site struct {
 	// scope, nor may a resource rule let a page be crawled. nil means every
 	// URL of the origin, as for the local test sites.
 	InResourceScope func(resourceURL string) bool
+	// CacheableScript, for browser sites, matches the URL paths of scripts
+	// the browser fetcher may reuse within one crawl (D-84): content-hashed
+	// build files whose name changes with their content. A match only makes
+	// a script a candidate: the response's own headers must allow caching,
+	// and a reused script must still be fresh and pass every check but the
+	// send. It must be anchored (^/ ... $). nil means nothing is reused.
+	CacheableScript *regexp.Regexp
 	// RequireRobotsTxt makes a valid robots.txt a precondition: HTTP 2xx
 	// with a text/plain body that is not HTML. Anything else (a 404, an HTML
 	// page served for /robots.txt, another content type) refuses every page
@@ -207,7 +215,7 @@ func (s Site) Validate() error {
 		if s.RenderWait != "" || s.RenderClick != "" || s.RenderClickWait != "" {
 			errs = append(errs, errors.New("render selectors set for a plain-HTTP site"))
 		}
-		if s.RenderSettle != 0 || s.RenderMaxRequests != 0 || s.RenderTimeout != 0 || s.InResourceScope != nil {
+		if s.RenderSettle != 0 || s.RenderMaxRequests != 0 || s.RenderTimeout != 0 || s.InResourceScope != nil || s.CacheableScript != nil {
 			errs = append(errs, errors.New("render settings or a resource scope set for a plain-HTTP site"))
 		}
 	case FetchBrowser:
@@ -223,6 +231,9 @@ func (s Site) Validate() error {
 		}
 		if (strings.TrimSpace(s.RenderClick) == "") != (strings.TrimSpace(s.RenderClickWait) == "") {
 			errs = append(errs, errors.New("render click and render click wait selectors go together"))
+		}
+		if p := s.CacheableScript; p != nil && (!strings.HasPrefix(p.String(), "^/") || !strings.HasSuffix(p.String(), "$")) {
+			errs = append(errs, fmt.Errorf("cacheable script pattern %q must be anchored: ^/...$", p.String()))
 		}
 	default:
 		errs = append(errs, fmt.Errorf("unsupported fetch method %q", s.Method))

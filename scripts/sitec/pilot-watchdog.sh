@@ -34,6 +34,15 @@
 # (Site B: an invalid robots.txt or a resource outside the scope); empty by
 # default, so Site C's behavior is unchanged.
 #
+# CONN_FAILED_LIMIT=<n> (n > 0) stops the site once n crawl URLs have failed
+# on a connection or render error (timeouts, TLS, resets, a page not
+# rendered): Site B's "second connection or render failure" rule (crawl 40,
+# D-84). 0, the default, leaves it off.
+#
+# SEED_FILE=<file> lists, one per line, the only URLs the new crawl may
+# have; any other crawl URL stops the site at once (Site B continuation,
+# D-84). Each line must be a plain https URL without quotes or spaces.
+#
 # DRY_RUN=1 makes one check, prints the decision and exits without stopping
 # anything; BASE=<n> and AFTER_CRAWL=<id> replace the recorded baseline, and
 # SITE/HOST select another registered site (default bitcointalk,
@@ -51,6 +60,21 @@ ALLOW_FAILED=${ALLOW_FAILED:-0}
 EXTRA_SERIOUS=${EXTRA_SERIOUS:-}
 case $EXTRA_SERIOUS in *"'"*) echo "EXTRA_SERIOUS must not contain a quote" >&2; exit 2 ;; esac
 case $ALLOW_FAILED in *[!0-9]* | "") echo "ALLOW_FAILED must be a number" >&2; exit 2 ;; esac
+CONN_FAILED_LIMIT=${CONN_FAILED_LIMIT:-0}
+case $CONN_FAILED_LIMIT in *[!0-9]* | "") echo "CONN_FAILED_LIMIT must be a number" >&2; exit 2 ;; esac
+CONN_ERRORS='timeout|tls|handshake|connection|reset|eof|dial tcp|not ready|not rendered|rendering'
+# SEEDS_SQL: the seed file as an SQL array; 'NULL' (no check) without one.
+SEEDS_SQL=NULL
+if [ -n "${SEED_FILE:-}" ]; then
+	[ -s "$SEED_FILE" ] || { echo "SEED_FILE $SEED_FILE is missing or empty" >&2; exit 2; }
+	SEEDS_SQL=""
+	SEED_URL='^https://[A-Za-z0-9.-]+/[A-Za-z0-9/_.~?=&%-]*$' # no quotes, spaces or backslashes
+	while IFS= read -r u; do
+		[[ $u =~ $SEED_URL ]] || { echo "SEED_FILE: not a plain URL: $u" >&2; exit 2; }
+		SEEDS_SQL="$SEEDS_SQL${SEEDS_SQL:+,}'$u'"
+	done <"$SEED_FILE"
+	SEEDS_SQL="ARRAY[$SEEDS_SQL]::text[]"
+fi
 PG=${WATCHDOG_PG:-blockchain-governance-watch-postgres-1}
 RD=${WATCHDOG_RD:-blockchain-governance-watch-redis-1}
 CTL=bgw-pilot-ctl
@@ -84,6 +108,8 @@ fi
 BASE=${BASE:-$(seq_now)}
 AFTER=${AFTER_CRAWL:-$(sql "SELECT coalesce(max(id), 0) FROM crawls")}
 log "watchdog start: budget $BUDGET request(s), $SEEDS crawl URL(s) at most, $ALLOW_FAILED failure(s) allowed, limiter counter base $BASE, crawls after $AFTER"
+[ "$CONN_FAILED_LIMIT" = 0 ] || log "stops at $CONN_FAILED_LIMIT connection or render failure(s)"
+[ "$SEEDS_SQL" = NULL ] || log "only the $(wc -l <"$SEED_FILE" | tr -d ' ') URL(s) of $SEED_FILE may be crawled (sha256 $(shasum -a 256 <"$SEED_FILE" | cut -d' ' -f1))"
 
 while :; do
 	t=$(now)
@@ -98,11 +124,14 @@ while :; do
 		(SELECT count(*) FROM fetches f JOIN crawl_urls x ON x.id = f.crawl_url_id JOIN crawls y ON y.id = x.crawl_id
 		 WHERE y.id > $AFTER AND y.site = '$SITE' AND (f.status_code IN (401, 403, 407, 429, 451, 511) OR f.status_code >= 500)) +
 		(SELECT count(*) FROM crawl_urls x JOIN crawls y ON y.id = x.crawl_id
-		 WHERE y.id > $AFTER AND y.site = '$SITE' AND x.last_error ~* '(redirect not allowed|redirects are refused|challenge|captcha|site stopped|HTTP (401|403|407|429|451|511|5[0-9][0-9])${EXTRA_SERIOUS:+|$EXTRA_SERIOUS})')
+		 WHERE y.id > $AFTER AND y.site = '$SITE' AND x.last_error ~* '(redirect not allowed|redirects are refused|challenge|captcha|site stopped|HTTP (401|403|407|429|451|511|5[0-9][0-9])${EXTRA_SERIOUS:+|$EXTRA_SERIOUS})') || '|' ||
+		count(cu.id) FILTER (WHERE cu.state = 'failed' AND cu.last_error ~* '($CONN_ERRORS)') || '|' ||
+		coalesce(count(cu.id) FILTER (WHERE NOT (cu.url = ANY($SEEDS_SQL))), 0)
 		FROM crawls c LEFT JOIN crawl_urls cu ON cu.crawl_id = c.id WHERE c.id > $AFTER AND c.site = '$SITE'") ||
 		{ stop_site "cannot read the database"; break; }
-	IFS='|' read -r crawls urls failed open non200 stops serious <<<"$row"
-	echo "$(date -u +%T) releases=$delta/$BUDGET crawls=$crawls urls=$urls/$SEEDS open=$open failed=$failed non200=$non200 serious=$serious stops=$stops" >>"$OUT"
+	IFS='|' read -r crawls urls failed open non200 stops serious connfailed unseeded <<<"$row"
+	[ "$SEEDS_SQL" = NULL ] && unseeded=0
+	echo "$(date -u +%T) releases=$delta/$BUDGET crawls=$crawls urls=$urls/$SEEDS open=$open failed=$failed non200=$non200 serious=$serious connfailed=$connfailed unseeded=$unseeded stops=$stops" >>"$OUT"
 	if [ "$stops" != 0 ]; then
 		log "site is stopped (by the crawler or a person): releases=$delta urls=$urls failed=$failed non200=$non200"
 		break
@@ -114,6 +143,9 @@ while :; do
 	[ "$serious" -gt 0 ] && reason="$reason; SERIOUS: access restriction, throttling, server error, refused redirect or challenge ($serious)"
 	[ "$non200" -gt "$ALLOW_FAILED" ] && reason="$reason; ordinary non-200 responses ($non200 > $ALLOW_FAILED)"
 	[ "$failed" -gt "$ALLOW_FAILED" ] && reason="$reason; failed crawl URLs ($failed > $ALLOW_FAILED)"
+	[ "$CONN_FAILED_LIMIT" -gt 0 ] && [ "$connfailed" -ge "$CONN_FAILED_LIMIT" ] &&
+		reason="$reason; repeated connection or render failures ($connfailed >= $CONN_FAILED_LIMIT)"
+	[ "$unseeded" -gt 0 ] && reason="$reason; SERIOUS: crawl URLs outside the seed list ($unseeded)"
 	reason=${reason#; }
 	if [ -n "$reason" ]; then
 		stop_site "$reason"

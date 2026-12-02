@@ -267,3 +267,29 @@ func TestRenderedSyntheticArchive(t *testing.T) {
 		t.Error("the stylesheet was requested")
 	}
 }
+
+// TestCacheableScripts (D-84): the 23 content-hashed scripts a call page
+// loaded on 2026-12-01 may be reused within a crawl; unhashed scripts, call
+// data and pages never.
+func TestCacheableScripts(t *testing.T) {
+	if Site().CacheableScript != CacheableScript {
+		t.Fatal("the site does not declare its cacheable scripts")
+	}
+	for _, name := range []string{"CallPage.CdlpfDls", "GlobalSearchIsland.CZEN--WC", "KeyDecisionsSection.D8MJxVar",
+		"SearchUi.D1vV2m0U", "SiteNav.astro_astro_type_script_index_0_lang.B29unQJU", "callSearch.MeqbLtrF",
+		"callSeries.hts5YQb7", "calls._Ygtpm8C", "client.BxYkSJg_", "colors.BpCtjk7f", "eipMarkdownLinks.BDLsXqA7",
+		"eips.Bku76XDj", "globalSearchBridge.CKI3d75k", "jsx-runtime.gUMWb2lq", "navigation.CcCNd8k_", "page.tougUCvb",
+		"preload-helper.oCYlU9a4", "react-dom.DxH4unGq", "react.BWTvaE3c", "searchShortcuts.BSLnoaSs",
+		"timestamp.Dr5iloD1", "upcomingCalls.CFzpAoaA", "CallsIndexPage.CRzE6d07"} {
+		if p := "/_astro/" + name + ".js"; !CacheableScript.MatchString(p) {
+			t.Errorf("%s is not cacheable", p)
+		}
+	}
+	for _, p := range []string{"/_astro/app.js", "/_astro/calls.js", "/_astro/x.js", "/_astro/page.tougUCvb.css",
+		"/artifacts/acdt/2026-04-20_078/config.json", "/artifacts/acdc/2026-11-26_192/transcript_corrected.vtt",
+		"/calls/acdt/105/", "/other/page.tougUCvb.js", "/_astro/sub/page.tougUCvb.js"} {
+		if CacheableScript.MatchString(p) {
+			t.Errorf("%s is cacheable", p)
+		}
+	}
+}

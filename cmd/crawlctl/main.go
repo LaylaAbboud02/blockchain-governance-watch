@@ -45,6 +45,7 @@ import (
 
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/config"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/dlq"
+	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/export"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/queue"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/ratelimit"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/sites"
@@ -89,6 +90,15 @@ const usage = `usage:
                                  retry one archived crawl URL: only if its PostgreSQL row
                                  is failed and its site is local and not stopped; real
                                  sites (bips.dev) are always refused
+  crawlctl export -out DIR [-per-site N] [-sites a,b,c] [-source-commit SHA]
+                                 write the sample data export (DEL-3, D-86): N validated
+                                 real documents per site (default 100) with version history,
+                                 change classification, links and a manifest with SHA-256s;
+                                 read-only (one REPEATABLE READ READ ONLY transaction);
+                                 DIR must be new or empty and outside any Git repository;
+                                 then verified as export-verify does. Private: scraped content
+  crawlctl export-verify DIR     check an export offline (no database): file hashes, schema,
+                                 recomputed content hashes, version history, counts, rules
 `
 
 // errUsage reports invalid arguments; main prints the usage text.
@@ -114,7 +124,26 @@ func run(args []string, out io.Writer) error {
 	var retryID int64
 	var budget int64
 	var scope bool
+	var exp exportFlags
 	switch args[0] {
+	case "export-verify":
+		if len(args) != 2 {
+			return fmt.Errorf("%w: export-verify needs one directory", errUsage)
+		}
+		return exportVerify(args[1], out)
+	case "export":
+		fs := flag.NewFlagSet("export", flag.ContinueOnError)
+		fs.SetOutput(io.Discard)
+		fs.StringVar(&exp.out, "out", "", "new or empty directory outside any Git repository (required)")
+		fs.IntVar(&exp.perSite, "per-site", export.DefaultPerSite, "documents per site")
+		fs.StringVar(&exp.sites, "sites", "", "comma-separated site names; default: every real site")
+		fs.StringVar(&exp.commit, "source-commit", "", "commit the exporter was built from, for the manifest")
+		if err := fs.Parse(args[1:]); err != nil {
+			return fmt.Errorf("%w: %v", errUsage, err)
+		}
+		if fs.NArg() != 0 || strings.TrimSpace(exp.out) == "" || exp.perSite < 1 {
+			return fmt.Errorf("%w: export needs -out DIR and -per-site >= 1", errUsage)
+		}
 	case "pilot-set", "pilot-status", "pilot-clear":
 		fs := flag.NewFlagSet(args[0], flag.ContinueOnError)
 		fs.SetOutput(io.Discard)
@@ -218,6 +247,8 @@ func run(args []string, out io.Writer) error {
 	st := store.New(pool)
 
 	switch args[0] {
+	case "export":
+		return runExport(ctx, pool, exp, out)
 	case "dlq":
 		if retryID > 0 {
 			return dlqRetry(ctx, cfg, st, retryID, out)
@@ -276,6 +307,66 @@ func run(args []string, out io.Writer) error {
 		_, err = io.WriteString(out, b.String())
 		return err
 	}
+}
+
+// exportFlags are the export command's options.
+type exportFlags struct {
+	out, sites, commit string
+	perSite            int
+}
+
+// runExport writes the sample data export and verifies what was written.
+// It only reads the database (export.Build uses a read-only transaction).
+func runExport(ctx context.Context, pool *pgxpool.Pool, f exportFlags, out io.Writer) error {
+	registry, err := production.Registry()
+	if err != nil {
+		return err
+	}
+	opts := export.Options{Registry: registry, PerSite: f.perSite, SourceCommit: strings.TrimSpace(f.commit)}
+	for _, name := range strings.Split(f.sites, ",") {
+		if name = strings.TrimSpace(name); name != "" {
+			opts.Sites = append(opts.Sites, name)
+		}
+	}
+	e, err := export.Build(ctx, pool, opts)
+	if err != nil {
+		return err
+	}
+	if err := export.Write(f.out, e); err != nil {
+		return err
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "export written to %s (schema %d)\n", f.out, e.Manifest.SchemaVersion)
+	for _, s := range e.Manifest.Sites {
+		fmt.Fprintf(&b, "  %-12s %d of %d eligible (%d in the database, %d excluded), %d multi-version, %d reproducible from raw; %s sha256 %s\n",
+			s.Site, s.Selected, s.Eligible, s.DocumentsInDatabase, len(s.Excluded), s.MultiVersion, s.ReproducibleFromRaw, s.File, s.SHA256)
+	}
+	fmt.Fprintf(&b, "  version changes: %v; excluded by rule: %v\n", e.Manifest.Totals.Changes, e.Manifest.Totals.ExcludedByRule)
+	fmt.Fprintf(&b, "  %s\n", export.Notice)
+	if _, err := io.WriteString(out, b.String()); err != nil {
+		return err
+	}
+	return exportVerify(f.out, out)
+}
+
+// exportVerify checks an export directory offline.
+func exportVerify(dir string, out io.Writer) error {
+	rep, err := export.Verify(dir)
+	if err != nil {
+		return err
+	}
+	names := make([]string, 0, len(rep.Sites))
+	for name := range rep.Sites {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	parts := make([]string, len(names))
+	for i, name := range names {
+		parts[i] = fmt.Sprintf("%s %d", name, rep.Sites[name])
+	}
+	_, err = fmt.Fprintf(out, "export verified: %d documents (%s), %d versions, version changes %v\n",
+		rep.Documents, strings.Join(parts, ", "), rep.Versions, rep.Changes)
+	return err
 }
 
 func writeStop(b *strings.Builder, s store.SiteStop) {

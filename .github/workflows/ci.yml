@@ -100,15 +100,39 @@ jobs:
       - uses: actions/checkout@v7
       - name: Validate docker-compose.yml
         run: docker compose config --quiet
-      - name: CRAWLER_CONTACT reaches the worker, dispatcher and crawlctl
+      - name: CRAWLER_CONTACT reaches the workers, dispatcher and crawlctl
         # A dummy, non-routable address; Compose itself sets no default (D-54).
         env:
           CRAWLER_CONTACT: ci-check@example.invalid
         run: >-
           docker compose --profile tools config --format json
-          | jq -e '[.services.worker, .services.dispatcher, .services.crawlctl]
+          | jq -e '[.services.worker, .services["browser-worker"], .services.dispatcher, .services.crawlctl]
           | all(.environment.CRAWLER_CONTACT == "ci-check@example.invalid")'
+      - name: The browser worker container keeps its hardening (D-85)
+        run: >-
+          docker compose config --format json
+          | jq -e '.services["browser-worker"]
+          | .build.target == "browser" and .environment.BROWSER_WORKER == "true"
+          and .read_only == true and .cap_drop == ["ALL"]
+          and .security_opt == ["no-new-privileges:true", "seccomp=unconfined"]
+          and .init == true and (.mem_limit | tonumber) > 0 and .ports == null and .container_name == null'
       - name: Build all service images
-        # The profiles include crawlctl (tools), fixture-server (demo) and
-        # bench-server (bench), which a plain build skips.
+        # The profiles include crawlctl (tools), fixture-server and
+        # forkcast-fixture (demo) and bench-server (bench), which a plain
+        # build skips; browser-worker is built from the Dockerfile's
+        # "browser" target with Chromium.
         run: docker compose --profile tools --profile demo --profile bench build
+
+  browser-container:
+    name: Browser worker container
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Crawl the local synthetic Forkcast site in the browser worker container
+        # Isolated project bgw-m8; only local containers are contacted (D-85).
+        run: EVIDENCE_DIR="$RUNNER_TEMP/browser-evidence" scripts/demo/browser.sh
+      - name: Show the transcript and logs on failure
+        if: failure()
+        run: |
+          cat "$RUNNER_TEMP/browser-evidence/transcript.txt" || true
+          docker compose -p bgw-m8 -f docker-compose.yml --profile demo --profile tools logs --no-color --tail 80 browser-worker dispatcher forkcast-fixture || true

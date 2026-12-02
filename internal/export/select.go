@@ -27,7 +27,7 @@ const (
 var Rules = []string{
 	"Only real sites: local test sites (fixtures, the benchmark site, the synthetic Forkcast site) are never exported.",
 	"Every stored version must be numbered 1..n, differ from the previous one, and match its stored content hash (recomputed with document.Hash); any failure stops the export.",
-	"Excluded: pages marked removed; documents whose latest version fails the document schema (document.Validate); URLs that are not pages of the site.",
+	"Excluded: pages marked removed; documents with any version (latest or historical) failing the document schema (document.Validate); URLs that are not pages of the site.",
 	"Excluded: forum notices that a topic moved (title starting with \"MOVED:\"); they hold no discussion content.",
 	"Excluded: encoding anomalies in the title, blocks or fields of the latest version: the replacement character U+FFFD, C1 control characters U+0080-U+009F, or double-encoded UTF-8 (\"Ã\" followed by U+0080-U+00BF, or \"â€\").",
 	"Selection per site: every eligible document with more than one version first, then eligible single-version documents in ascending document ID, up to the per-site count.",
@@ -45,10 +45,14 @@ func exclusion(site sites.Site, c candidate) string {
 	if norm, err := site.CheckURL(c.URL); err != nil || norm != c.URL || !site.PageInScope(norm) {
 		return ExcludedOutsideSite
 	}
-	latest := c.latest()
-	if err := validate(latest.Content); err != nil {
-		return ExcludedInvalid
+	// Every version is exported (older ones in full), so every version,
+	// not only the latest, must pass the document schema.
+	for _, v := range c.Versions {
+		if err := validate(v.Content); err != nil {
+			return ExcludedInvalid
+		}
 	}
+	latest := c.latest()
 	if IsMovedNotice(latest.Title) {
 		return ExcludedMovedNotice
 	}

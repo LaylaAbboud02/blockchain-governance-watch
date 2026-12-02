@@ -170,6 +170,9 @@ func TestChooseAppliesTheRules(t *testing.T) {
 		with(good(4, 1), func(c *candidate) { c.Versions[0].Title = "Ã© broken" }),
 		with(good(5, 1), func(c *candidate) { c.Versions[0].Blocks = nil }),
 		with(good(6, 1), func(c *candidate) { c.URL = "https://example.org/6/" }),
+		// Only an older version is invalid: still excluded, since every
+		// version is exported.
+		with(good(10, 2), func(c *candidate) { c.Versions[0].Blocks = nil }),
 		good(8, 1),
 	}
 	selected, excluded, eligible := choose(site, all, 3)
@@ -184,7 +187,7 @@ func TestChooseAppliesTheRules(t *testing.T) {
 	for _, e := range excluded {
 		reasons[e.ID] = e.Reason
 	}
-	want := map[int64]string{1: ExcludedRemoved, 2: ExcludedMovedNotice, 4: ExcludedEncoding, 5: ExcludedInvalid, 6: ExcludedOutsideSite}
+	want := map[int64]string{1: ExcludedRemoved, 2: ExcludedMovedNotice, 4: ExcludedEncoding, 5: ExcludedInvalid, 6: ExcludedOutsideSite, 10: ExcludedInvalid}
 	for id, r := range want {
 		if reasons[id] != r {
 			t.Errorf("document %d excluded as %q, want %q", id, reasons[id], r)
@@ -311,6 +314,15 @@ func TestVerifyDetectsTampering(t *testing.T) {
 		},
 		"no source change": func(t *testing.T, dir string) {
 			rewrite(t, dir, func(f *SiteFile) { f.Documents[1].Versions[1].Change.Kind = ExtractorCorrection })
+		},
+		"older version invalid, hashes updated": func(t *testing.T, dir string) {
+			rewrite(t, dir, func(f *SiteFile) {
+				d := &f.Documents[1]
+				old := &d.OlderVersions[0]
+				old.Blocks = []document.Block{{Type: document.BlockParagraph, Text: " "}}
+				h, _ := document.Document{Title: old.Title, Blocks: old.Blocks, Fields: old.Fields}.Hash()
+				old.ContentHash, d.Versions[0].ContentHash = h, h
+			})
 		},
 		"moved notice": func(t *testing.T, dir string) {
 			rewrite(t, dir, func(f *SiteFile) {

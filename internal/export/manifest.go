@@ -268,10 +268,11 @@ type Report struct {
 }
 
 // Verify checks an export directory offline, without the database: the
-// manifest's file hashes and sizes, and for every document the schema, the
-// recomputed content hash of every version, the version history, the URL
-// against the site's origin and the exclusion rules; the per-site counts
-// and distinct IDs and URLs; and at least one source change.
+// manifest's file hashes and sizes; for every document the schema and the
+// recomputed content hash of every version (latest and historical), the
+// version history, the URL against the site's origin and the exclusion
+// rules; the per-site counts and distinct IDs and URLs; and at least one
+// source change.
 func Verify(dir string) (Report, error) {
 	rep := Report{Sites: map[string]int{}, Changes: map[string]int{}}
 	var m Manifest
@@ -346,9 +347,6 @@ func verifyDocument(f SiteFile, d Document) error {
 	if d.Site != f.Site || !strings.HasPrefix(d.URL, f.Origin+"/") {
 		return fmt.Errorf("URL %q is not on %s", d.URL, f.Origin)
 	}
-	if err := validate(d.Content); err != nil {
-		return fmt.Errorf("invalid: %w", err)
-	}
 	if IsMovedNotice(d.Title) || HasEncodingAnomaly(d.Content) {
 		return errors.New("excluded by the selection rules")
 	}
@@ -361,6 +359,9 @@ func verifyDocument(f SiteFile, d Document) error {
 		h := d.Versions[i]
 		if c.Version != i+1 || h.Version != i+1 || h.ContentHash != c.ContentHash {
 			return fmt.Errorf("version %d: history and content disagree", i+1)
+		}
+		if err := validate(c); err != nil {
+			return fmt.Errorf("version %d is invalid: %w", i+1, err)
 		}
 		if err := checkHash(c); err != nil {
 			return fmt.Errorf("version %d: %w", i+1, err)

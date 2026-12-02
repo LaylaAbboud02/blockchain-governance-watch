@@ -22,8 +22,8 @@ const ManifestFile = "manifest.json"
 
 // Notice is recorded in the manifest and repeated by the tools.
 const Notice = "Private course submission (Phase 1, DEL-3). Contains content scraped from third-party sites and personal data " +
-	"(author names and e-mail addresses, forum user names, call speaker names). Not for redistribution or publication; " +
-	"see docs/compliance.md for each site's reuse conditions."
+	"(BIP author names, forum user names, call speaker names, and e-mail addresses written into some forum posts and BIP " +
+	"discussion fields). Not for redistribution or publication; see docs/compliance.md for each site's reuse conditions."
 
 // Manifest describes an export.
 type Manifest struct {
@@ -93,7 +93,8 @@ var provenance = map[string]Provenance{
 		Source: "bips.dev, a static rendering of the bitcoin/bips repository (Bitcoin Improvement Proposals).",
 		Reuse: "Content owned by the respective authors; each BIP declares its own licence in its License header " +
 			"(field \"license\"; some older BIPs declare none, which grants no reuse). Site code MIT.",
-		PersonalData: []string{"fields.authors and fields.deputies: author names and e-mail addresses as published in the BIPs"},
+		PersonalData: []string{"fields.authors and fields.deputies: author names (the extractor drops their e-mail addresses)",
+			"fields.discussion: some entries cite mailing-list or personal e-mail addresses as published in the BIP"},
 	},
 	"forkcast": {
 		Source: "forkcast.org AllCoreDevs call pages (Ethereum protocol meetings), rendered in a headless browser. " +
@@ -104,9 +105,10 @@ var provenance = map[string]Provenance{
 		PersonalData: []string{"fields.transcript_speakers and transcript blocks: speaker names as the transcripts label them"},
 	},
 	"bitcointalk": {
-		Source:       "bitcointalk.org board 6 (Development & Technical Discussion): first page of each topic.",
-		Reuse:        "Forum posts belong to their authors; no separate terms of service were found. Kept private.",
-		PersonalData: []string{"fields.author, fields.post_authors and post headings: forum user names"},
+		Source: "bitcointalk.org board 6 (Development & Technical Discussion): first page of each topic.",
+		Reuse:  "Forum posts belong to their authors; no separate terms of service were found. Kept private.",
+		PersonalData: []string{"fields.author, fields.post_authors and post headings: forum user names",
+			"post text: e-mail addresses or other contact details that users wrote into their posts"},
 	},
 }
 

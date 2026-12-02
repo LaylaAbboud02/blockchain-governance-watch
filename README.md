@@ -11,7 +11,7 @@ A distributed, fault-tolerant web crawler for blockchain governance proposals, i
 | `api` | REST API (Go + chi): crawls, raw pages, documents, versions, full-text search, dead-letter queue; HTTP Basic with admin and viewer roles; public `GET /health`. See [REST API](#rest-api). | http://localhost:8080 |
 | `web` | Web UI (Go `html/template`, a little vanilla JavaScript). Gets all its data from the API. See [Web UI](#web-ui). | http://localhost:8081 |
 | `worker` | Crawl worker (Asynq server) for plain-HTTP sites: fetches, extracts and stores pages. Stateless; scale it horizontally. | — |
-| `browser-worker` | The same worker in browser mode, in its own image with Chromium: renders JavaScript sites (Site B) from the `crawl-browser` queue, one tab per container. Every request goes through the same robots.txt, rate-limit, budget and site-stop checks; Chrome itself has no network. Non-root, read-only root filesystem, no capabilities, memory capped at 1 GB. See [Headless browser](#headless-browser-site-b). | — |
+| `browser-worker` | The same worker in browser mode, in its own image with Chromium: renders JavaScript sites from the `crawl-browser` queue, one tab per container; local test sites only (real sites refused). Every request goes through the same robots.txt, rate-limit, budget and site-stop checks; Chrome itself has no network. Non-root, read-only root filesystem, no capabilities, memory capped at 1 GB. See [Headless browser](#headless-browser-site-b). | — |
 | `dispatcher` | Moves pending crawl URLs from PostgreSQL into the queue and recovers missing or archived tasks. | — |
 | `crawlctl` | Command-line tool to submit crawls, show their status, and stop or resume a site (`tools` profile, run on demand). | — |
 | `fixture-server` | Local demo only: serves a synthetic home page and the saved BIP fixtures as `http://fixture-server:8080`, with `ETag`/`Last-Modified` and 304 responses (`demo` profile). | internal only |
@@ -81,7 +81,7 @@ The browser worker scales the same way (`--scale browser-worker=N`, `BROWSER_WOR
 
 ## Headless browser (Site B)
 
-Site B (forkcast.org) is rendered in headless Chromium by the `browser-worker` container (D-85), which `docker compose up` starts with the rest of the stack. Chrome starts on the first browser task, not at startup. Forkcast is pilot-only: without a request budget set with `crawlctl pilot-set -scope`, nothing is sent to it, and every live crawl needs its own authorization ([docs/compliance.md](docs/compliance.md)).
+JavaScript sites are rendered in headless Chromium. The `browser-worker` container (D-85) runs the browser worker as its own Compose service, started by `docker compose up` with the rest of the stack, for **local demonstration and testing**. Chrome starts on the first browser task, not at startup. The container **refuses real websites**: `BROWSER_REAL_SITES` is pinned to `false` in `docker-compose.yml`, so every non-local site, Site B included, is refused before any request. It uses `seccomp=unconfined` so that Chrome keeps its own sandbox (Docker's default filter blocks it), and that was accepted for local use only.
 
 Check the container against the local synthetic Forkcast site only (isolated project `bgw-m8`; see [Scaling benchmark and demonstrations](#scaling-benchmark-and-demonstrations-local-only)):
 
@@ -89,7 +89,7 @@ Check the container against the local synthetic Forkcast site only (isolated pro
 EVIDENCE_DIR=../bgw-m8-evidence/browser scripts/demo/browser.sh
 ```
 
-**Fallback: host browser worker.** The live Site B crawls (crawls 39 to 42) ran with a browser worker on the host, using the installed Chrome, through `scripts/siteb/crawl.sh` with `COMPOSE_FILE=docker-compose.yml:docker-compose.host-browser.yml` (PostgreSQL and Redis published on 127.0.0.1). That path is kept as a documented fallback. It refuses to start while the `browser-worker` container is running (`docker compose stop browser-worker`), so only one browser worker uses the queue.
+**Real Site B crawls: host browser worker.** The live Site B crawls (crawls 39 to 42) ran with a browser worker on the host, using the installed Chrome, through `scripts/siteb/crawl.sh` with `COMPOSE_FILE=docker-compose.yml:docker-compose.host-browser.yml` (PostgreSQL and Redis published on 127.0.0.1). That is the authorized path for real Site B crawls: the script starts the worker with `BROWSER_REAL_SITES=true` and checks it. Forkcast is also pilot-only: without a request budget set with `crawlctl pilot-set -scope`, nothing is sent to it, and every live crawl needs its own authorization ([docs/compliance.md](docs/compliance.md)). The script refuses to start while the `browser-worker` container is running (`docker compose stop browser-worker`), so only one browser worker uses the queue.
 
 ## Run the Site A practice crawl (local fixtures only)
 
@@ -207,7 +207,7 @@ EVIDENCE_DIR=../bgw-m8-evidence/faults scripts/demo/faults.sh
 
 Run single scenarios by name: `timeout`, `exhaust`, `throttle`, `dlq`, `kill`.
 
-**Browser worker container** (D-85, T1-4, T2-2): builds the images one at a time and starts the stack with the `browser-worker` container and the synthetic Forkcast site. It checks the container hardening and that the browser worker serves only the browser queue. With no request budget, nothing is sent. With a budget, it crawls the listing and 20 calls, rendered in the container: all 20 documents come from the rendered DOM only, and the server receives exactly the expected 144 requests, all released by the budget and all with the crawler's User-Agent. Chrome runs without a network of its own and stops with the worker:
+**Browser worker container** (D-85, T1-4, T2-2): builds the images one at a time and starts the stack with the `browser-worker` container and the synthetic Forkcast site. It checks the container hardening, that the browser worker serves only the browser queue, and that it refuses real sites. With no request budget, nothing is sent. With a budget, it crawls the listing and 20 calls, rendered in the container: all 20 documents come from the rendered DOM only, and the server receives exactly the expected 144 requests, all released by the budget and all with the crawler's User-Agent. Chrome runs without a network of its own and stops with the worker:
 
 ```bash
 EVIDENCE_DIR=../bgw-m8-evidence/browser scripts/demo/browser.sh

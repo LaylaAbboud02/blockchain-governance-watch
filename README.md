@@ -2,7 +2,15 @@
 
 A distributed, fault-tolerant web crawler for blockchain governance proposals, improvement proposals and technical discussions, with an authenticated REST API and a server-rendered web UI. Built in Go.
 
-> **Status: Milestone 8 (scaling benchmark, removed pages, demonstrations).** Crawl runs flow from the API (`POST /crawls`, local fixture sites only) or `crawlctl` through the dispatcher, the Asynq queues and scalable workers (HTTP fetcher, site adapters, cleaning, validation, versioning) into PostgreSQL, with link discovery and crawl limits, robots.txt enforcement, a per-domain rate limit shared by all workers, conditional (incremental) re-crawls, and a site-wide stop on 403s, bot challenges or repeated throttling. The authenticated REST API (admin and viewer roles, HTTP Basic) serves crawl progress, raw pages, documents and their versions, PostgreSQL full-text search with highlighted snippets, and the dead-letter queue with admin retry; `GET /health` is public. Site A (bips.dev) is enabled, and one explicitly authorized live crawl was run on 2026-11-27 (217 cleaned BIP documents); every further live crawl needs its own authorization ([docs/compliance.md](docs/compliance.md)). Site C (bitcointalk.org board 6) is enabled for `crawlctl` since 2026-11-30 at one request every 2 s, but has not been crawled: every live crawl, the pilot included, needs its own authorization ([docs/compliance.md](docs/compliance.md)). Site B is Forkcast's AllCoreDevs protocol calls (forkcast.org, D-79), rendered in a headless browser: registered pilot-only, so nothing is sent without an explicitly configured request budget, and not crawled yet (operations in `scripts/siteb/crawl.sh`, plan in [docs/compliance.md](docs/compliance.md)); the former candidate GovTool stays unregistered (D-60). The web UI (login with admin and viewer roles, a live dashboard, admin crawl and dead-letter actions, search, and a document viewer with version history) runs on top of the API. Milestone 8 adds removed-page tracking, the 1/2/4-worker scaling benchmark on 600 local pages ([docs/benchmark.md](docs/benchmark.md)) and reproducible local demonstrations of fault tolerance and versioning. See [docs/requirements.md](docs/requirements.md) for progress and [docs/architecture.md](docs/architecture.md) for the design.
+> **Status: Phase 1 complete (M9, 2026-12-02).** Crawl runs flow from the API (`POST /crawls`, local test sites) or `crawlctl` through the dispatcher, the Asynq queues and scalable worker containers into PostgreSQL. Along the way: link discovery within crawl limits, robots.txt on every request, a per-domain rate limit shared by all workers, conditional (incremental) re-crawls, versioning, removed-page tracking, and a site-wide stop on 403s, bot challenges or repeated throttling. Plain-HTTP sites go to the `worker` containers, JavaScript sites to the `browser-worker` container (headless Chromium). The authenticated REST API (admin and viewer roles) and the web UI serve crawl progress, raw pages, documents and versions, full-text search with highlighted snippets, and the dead-letter queue with admin retry.
+>
+> **Data:** all three sites were crawled live, each under its own explicit authorization ([docs/compliance.md](docs/compliance.md)):
+>
+> - **Site A, bips.dev** (static HTML): 217 BIP documents.
+> - **Site B, forkcast.org** AllCoreDevs calls (rendered by JavaScript): 118 call documents.
+> - **Site C, bitcointalk.org** board 6 (pagination, 535 topics): 535 topic documents.
+>
+> The scaling benchmark is in [docs/benchmark.md](docs/benchmark.md), and the sample data export is produced privately with `crawlctl export` ([Sample data export](#sample-data-export)). Progress: [docs/requirements.md](docs/requirements.md); design and decisions: [docs/architecture.md](docs/architecture.md); see also [Deliverables and known limitations](#deliverables-and-known-limitations).
 
 ## Services
 
@@ -55,7 +63,9 @@ cp .env.example .env
 
 `.env` is Git-ignored. Never commit real credentials.
 
-Stop everything with `docker compose down`. Add `-v` to also delete the database and Redis volumes.
+Stop everything with `docker compose down`. **Never add `-v` to a stack holding crawled data:** it deletes the database and Redis volumes.
+
+A cold `docker compose up --build` also builds the `browser-worker` image with Chromium (about 730 MB; the download took about 45 minutes on a slow connection). CI builds every image from scratch and starts the stack from a clean checkout on every push.
 
 ## Scale workers
 
@@ -93,7 +103,7 @@ EVIDENCE_DIR=../bgw-m8-evidence/browser scripts/demo/browser.sh
 
 ## Run the Site A practice crawl (local fixtures only)
 
-The only site the crawler may fetch today is the local fixture server on the Compose network. It is a practice copy of Site A: a **synthetic home page** (written for this project, not copied from bips.dev) links to the three saved, licensed BIP pages (BIP 3, 9 and 173), and the demo site uses the same adapter, link rules and limits as bips.dev (250 pages, depth 1). Every page has a weak `ETag` and a `Last-Modified` date, and the server answers matching conditional requests with 304. bips.dev fetching is enabled in code, but it is refused without `CRAWLER_CONTACT` (the worker logs a warning at startup), and a live crawl is run only after explicit authorization ([docs/compliance.md](docs/compliance.md)). No `CRAWLER_CONTACT` is needed for the local demo.
+This practice crawl uses only the local fixture server on the Compose network, a practice copy of Site A: a **synthetic home page** (written for this project, not copied from bips.dev) links to the three saved, licensed BIP pages (BIP 3, 9 and 173), and the demo site uses the same adapter, link rules and limits as bips.dev (250 pages, depth 1). Every page has a weak `ETag` and a `Last-Modified` date, and the server answers matching conditional requests with 304. The real sites are refused without `CRAWLER_CONTACT` (the worker logs a warning at startup), and a live crawl is run only after explicit authorization ([docs/compliance.md](docs/compliance.md)). No `CRAWLER_CONTACT` is needed for the local demo.
 
 **1. Start** the stack with the fixture server and four workers:
 
@@ -174,10 +184,34 @@ Other things to try:
 - Retry one dead-letter entry of the local fixture site: `docker compose run --rm crawlctl dlq retry CRAWL_URL_ID`. Only an archived task whose PostgreSQL row is `failed`, on a local site that is not stopped, is retried; it gets a fresh task with the normal retry budget, and its crawl runs again until the URL finishes. Everything else is refused without any change, and **real sites (bips.dev included) are always refused**: a retry never authorizes live requests. Each attempt writes one JSON line to stderr (`admin retry`, or `admin retry not done` with the reason); this is not a durable audit history. `crawlctl` has no login: anyone who can run it against the stack can retry, so access to the Docker host is the access control; the authenticated alternative is `POST /dlq/{id}/retry` (admin role). For example, `crawlctl dlq retry <crawl URL ID>` for the `fail=404&times=1` seed above fetches it again; its one failure is used up, so this time the page is stored and the entry leaves the dead-letter queue.
 - See which worker processed each page: `docker compose logs worker | grep "crawl URL done"`. With four tiny local pages, one or two worker containers usually process every task before the others poll the queue again (Asynq checks for new work about once a second when idle). That is expected; scaling across workers is measured properly in the 500+ page benchmark.
 
-### Not implemented yet
+Live crawls of the real sites were run only with explicit authorization, through the operations scripts and preflight checklists in [docs/compliance.md](docs/compliance.md) (`scripts/sitec/full-crawl.sh`, `scripts/siteb/crawl.sh`). Every further live crawl needs its own authorization.
 
-- **One authorized live crawl of bips.dev has been run** (2026-11-27, crawl 32: 217 cleaned BIP documents; results in [docs/compliance.md](docs/compliance.md)). Every further live crawl needs its own explicit authorization and the preflight checklist there.
-- The sample data export (DEL-3).
+## Sample data export
+
+`crawlctl export` writes the sample data export (DEL-3, D-86): **100 validated real documents per site** by default. Each document comes with its full version history, the content of older versions, a classification of every version change, links and fetch metadata. The export also has a `manifest.json` with the selection rules, counts, exclusions, provenance, reuse and personal-data notes, and each file's SHA-256.
+
+- **Read-only:** everything is read in one PostgreSQL REPEATABLE READ READ ONLY transaction, so nothing is written.
+- **Checked:** every exported version passes the document schema and matches its recomputed content hash.
+- **Excluded:** local test sites, removed pages, "MOVED:" forum notices and encoding anomalies.
+- **Version changes:** classified as a source change or an extractor correction by re-extracting both stored raw pages, with no request sent.
+
+The output directory must be new or empty and **outside any Git repository**; it is created with mode 700 and its files with mode 600. `--no-deps` keeps `docker compose run` from starting the migration service:
+
+```bash
+mkdir -m 700 ../bgw-sample-export
+```
+
+```bash
+docker compose --profile tools run --rm --no-deps -v "$(cd .. && pwd)/bgw-sample-export:/export" crawlctl export -out /export -source-commit "$(git rev-parse HEAD)"
+```
+
+Check an export offline (no database), for example after copying it:
+
+```bash
+docker compose --profile tools run --rm --no-deps -v "$(cd .. && pwd)/bgw-sample-export:/export:ro" crawlctl export-verify /export
+```
+
+**The export contains scraped content and personal data: never commit or publish it.** Reuse conditions and the open questions for a private hand-in are in [docs/compliance.md](docs/compliance.md#sample-data-export-del-3-d-86).
 
 ## Removed pages
 
@@ -345,7 +379,22 @@ GitHub Actions ([.github/workflows/ci.yml](.github/workflows/ci.yml)) runs on ev
 - **Lint:** `gofmt` check, `go vet`, golangci-lint
 - **Unit tests:** `go test -race ./...`
 - **Integration tests:** `go test -race -p 1 -tags integration ./...` against PostgreSQL and Redis service containers
-- **Container builds:** validates `docker-compose.yml` and builds every service image
+- **Container builds:** validates `docker-compose.yml` (including the browser worker's hardening) and builds every service image
+- **Browser worker container:** `scripts/demo/browser.sh` from a clean checkout: builds the images, starts the stack and crawls the local synthetic Forkcast site in the `browser-worker` container
+
+## Deliverables and known limitations
+
+- **Report:** the technical report (PDF) is prepared separately from this repository.
+- **Video:** deferred by the instructor until after Phase 2. The demonstrations are scripted (`scripts/demo/`, `scripts/bench/`).
+- **Sample data export:** generated privately with `crawlctl export` and handed in privately, never committed ([Sample data export](#sample-data-export)).
+- **Browser container security:** `browser-worker` runs with `seccomp=unconfined` so that Chrome keeps its own sandbox. That was accepted for local demonstration and testing only, so the container refuses real sites (`BROWSER_REAL_SITES` pinned to `false`, D-85).
+- **Real Site B crawls:** these use the authorized host browser worker (`scripts/siteb/crawl.sh`, [Headless browser](#headless-browser-site-b)).
+- **API and UI crawls:** limited to local test sites by design (D-68). Real sites are crawled only through `crawlctl` with their own authorization.
+- **Site A:** 2 of 219 BIPs failed extraction (BIP 32 and BIP 62 start with a note before their preamble).
+- **Site C:** only the first page of each multi-page topic is stored (D-61). Topic 34028 holds double-encoded text from its source.
+- **Low-memory Docker:** on a Docker VM with about 2 GB, build the images one at a time ([Start the system](#start-the-system)).
+- **Flaky test:** one local timing test, `internal/ratelimit` `TestRateIsSharedAcrossWorkers`, fails intermittently on a loaded machine. It is pre-existing and not a limiter regression (architecture R-10).
+- **Autoscaling bonus:** not implemented.
 
 ## Project layout
 
@@ -373,6 +422,7 @@ internal/
   ratelimit/    per-host request rate shared by all workers (Redis, Lua)
   sitestop/     site-wide stop: stop rules, the PostgreSQL stop record, manual resume
   dlq/          read-only dead-letter queue listing (Asynq archive joined with PostgreSQL)
+  export/       read-only sample data export and its offline verification (crawlctl export, export-verify)
   failsim/      on-demand failures (delays, timeouts, error statuses, Retry-After) for the local test servers
   benchsite/    the local benchmark site: 600 deterministic synthetic pages with fixed delays and controlled edits
   e2e/          end-to-end pipeline integration tests, including the failure scenarios
@@ -382,5 +432,5 @@ internal/
     bitcointalk/ Site C adapter (bitcointalk.org board 6; `bitcointalk.Site()` stays disabled for tests), sanitized snapshots, synthetic fixtures and a synthetic paginated forum
     forkcast/   Site B adapter (forkcast.org AllCoreDevs calls, rendered in the browser), sanitized snapshots and a synthetic archive
     production/ the sites the services know (bips.dev, forkcast.org and bitcointalk.org, enabled and needing `CRAWLER_CONTACT`; the local demo fixture, benchmark and synthetic Forkcast sites)
-docs/           architecture, requirements and compliance
+docs/           architecture, requirements, compliance and the scaling benchmark
 ```

@@ -62,6 +62,7 @@ ps)
 	case "$*" in
 	*service=dispatcher*) [ -f "$ST/dispatcher_running" ] && echo abc123 ;;
 	*service=worker*) ;;
+	*service=browser-worker*) [ -f "$ST/browser_container" ] && echo def456 ;;
 	*"-a --filter"*) [ "$helper" != none ] && echo "$helper" ;;
 	*Names*) [ "$helper" = running ] && echo "$CTL" ;;
 	esac
@@ -321,8 +322,18 @@ grep -q "not bound to the validated seed file" "$ST/out" || fail "unbound: wrong
 ! grep -q "up -d dispatcher" "$ST/calls" || fail "unbound: the dispatcher was started"
 all_stopped "unbound"
 
+# 17. The Compose browser worker container is running (D-85): setup refuses
+# before starting anything, so the host worker stays the only consumer.
+newcase browser-container
+touch "$ST/browser_container"
+if crawl setup pilot "$E"; then fail "browser container: setup succeeded"; fi
+grep -q "the Compose browser worker is running" "$ST/out" || fail "browser container: wrong reason: $(tail -2 "$ST/out")"
+! grep -q "up -d dispatcher" "$ST/calls" || fail "browser container: the dispatcher was started"
+! grep -q "run -d --name bgw-pilot-ctl" "$ST/calls" || fail "browser container: the helper was started"
+! worker_alive || fail "browser container: the host browser worker was started"
+
 if [ "$FAILS" -gt 0 ]; then
 	echo "$FAILS failure(s)" >&2
 	exit 1
 fi
-echo "ok: 16 cases"
+echo "ok: 17 cases"

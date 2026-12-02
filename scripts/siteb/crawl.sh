@@ -162,6 +162,9 @@ check() {
 	docker port "$PG" 5432 | grep -qx "127.0.0.1:$HOST_PG_PORT" || die "PostgreSQL is not published on 127.0.0.1:$HOST_PG_PORT (docker-compose.host-browser.yml)"
 	docker port "$RD" 6379 | grep -qx "127.0.0.1:$HOST_RD_PORT" || die "Redis is not published on 127.0.0.1:$HOST_RD_PORT (docker-compose.host-browser.yml)"
 	[ "$(running worker)" = 0 ] || die "a Compose worker is running; stop it first"
+	# The host browser worker must be the only consumer of the browser queue
+	# (one worker, one tab): the Compose browser worker (D-85) must be stopped.
+	[ "$(running browser-worker)" = 0 ] || die "the Compose browser worker is running; stop it first (docker compose stop browser-worker)"
 	[ "$(running dispatcher)" = 0 ] || die "the dispatcher is running; stop it first"
 	! pgrep -f "bgw-siteb-browser-worker" >/dev/null || die "a Site B browser worker is already running"
 	v=$(sql "SELECT count(*) FROM crawls WHERE status = 'running'") || die "cannot read crawls"

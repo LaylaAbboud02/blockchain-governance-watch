@@ -14,6 +14,11 @@
 // (internal/benchsite, D-72), as http://bench-server:8080: BENCH_PAGES
 // synthetic pages with fixed per-page delays, plus the controlled edits
 // BENCH_EDITED and BENCH_REMOVED for the versioning and removal demos.
+//
+// With FIXTURE_MODE=forkcast it serves the synthetic Forkcast archive
+// (forkcast.SyntheticArchive: invented calls, no real transcript) as
+// http://forkcast-fixture:8080, the local site the browser worker container
+// is validated against (D-85).
 package main
 
 import (
@@ -35,7 +40,12 @@ import (
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/failsim"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/server"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/sites/bips"
+	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/sites/forkcast"
 )
+
+// forkcastCalls is the number of past calls in the synthetic Forkcast
+// archive: a short practice crawl of the listing and 20 call pages.
+const forkcastCalls = 20
 
 func main() {
 	if err := run(); err != nil {
@@ -69,8 +79,13 @@ func run() error {
 		logger.Info("serving benchmark pages", "addr", cfg.HTTPAddr, "documents", site.Documents(),
 			"delay_min", bc.DelayMin, "delay_max", bc.DelayMax, "edited", keys(bc.Edited), "removed", keys(bc.Removed))
 		return server.RunHTTP(ctx, logger, cfg.HTTPAddr, withFailures(site.Handler(logger), logger))
+	case "forkcast":
+		// The local synthetic Forkcast site (D-85), served as
+		// http://forkcast-fixture:8080 for the browser worker.
+		logger.Info("serving the synthetic Forkcast archive", "addr", cfg.HTTPAddr, "calls", forkcastCalls)
+		return server.RunHTTP(ctx, logger, cfg.HTTPAddr, forkcastHandler(logger))
 	default:
-		return fmt.Errorf("FIXTURE_MODE %q must be demo or bench", mode)
+		return fmt.Errorf("FIXTURE_MODE %q must be demo, bench or forkcast", mode)
 	}
 
 	pages, err := bips.DemoPages()
@@ -79,6 +94,21 @@ func run() error {
 	}
 	logger.Info("serving demo pages", "addr", cfg.HTTPAddr, "pages", len(pages))
 	return server.RunHTTP(ctx, logger, cfg.HTTPAddr, withFailures(handler(pages, logger), logger))
+}
+
+// forkcastHandler serves the synthetic Forkcast archive with a health check,
+// logging every request so a run's requests can be counted at the server.
+func forkcastHandler(logger *slog.Logger) http.Handler {
+	archive := forkcast.SyntheticArchive{Calls: forkcastCalls, SummaryDelay: 100 * time.Millisecond}.Handler()
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/healthz" {
+			_, _ = w.Write([]byte("ok"))
+			return
+		}
+		rec := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
+		archive.ServeHTTP(rec, r)
+		logger.Info("forkcast fixture served", "path", r.URL.Path, "status", rec.status, "user_agent", r.UserAgent())
+	})
 }
 
 // keys returns a page set's numbers in ascending order, for the log.

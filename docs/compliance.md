@@ -256,6 +256,7 @@ Read on GitHub, without contacting anyone and without any request to forkcast.or
 | Safeguard | Status | Evidence |
 |---|---|---|
 | Registered pilot-only, enabled; `forkcast.Site()` disabled | Implemented | `production.TestOnlyApprovedSitesCanBeFetched`, `TestOnlySiteBUsesTheBrowser`, `TestSiteBIsPilotOnlyAndFailsClosed` (no stage: page, script and robots.txt refused, no request) |
+| Browser worker in its own container (D-85); the live crawls used the host worker, kept as fallback | Implemented; validated on the local synthetic site only (no request to forkcast.org) | `scripts/demo/browser.sh` (CI job "Browser worker container"): same safeguards, Chrome's sandbox on; `crawl.sh` refuses the host fallback while the container runs (`crawl_test.sh` case 17) |
 | Contact, site-wide stop, robots.txt gate, shared limiter on every browser request | Implemented (D-50, D-51, D-59) | browser and fetch tests; `e2e.TestSiteBPracticeRun` (one User-Agent) |
 | Script cache: header-based freshness, checks before reuse, crawl-scoped, bounded (D-84) | Implemented; verified live (crawls 41, 42) | `browser.TestScriptCache*`, `TestCachedScriptPassesTheStopAndRobotsChecks`, `fetch.TestAuthorizeCachedChecksWithoutSending`; live: `max-age=600` honored, 22 hits per later page, expiry waves every ~10 min |
 | Continuation seed guard and hash binding, dispatcher started only after the seed check, seed-list and connection-failure watchdog rules (D-84) | Implemented; used live (crawls 41, 42) | `scripts/siteb/crawl_test.sh` cases 9–16, `scripts/sitec/pilot-watchdog_test.sh` |

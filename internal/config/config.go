@@ -58,6 +58,13 @@ type Config struct {
 	// BrowserWorker makes a worker serve the browser queue with a headless
 	// Chrome instead of the plain-HTTP queue (BROWSER_WORKER=true).
 	BrowserWorker bool
+	// BrowserRealSites lets a browser worker render real (non-local) sites
+	// (BROWSER_REAL_SITES=true; default false, D-85). Off, every real site
+	// is refused before any network access (D-60), so only local test
+	// sites are rendered. Only the authorized host-browser operations
+	// (scripts/siteb/crawl.sh) turn it on; the browser-worker container
+	// keeps it off.
+	BrowserRealSites bool
 	// ChromePath is the Chrome or Chromium binary of a browser worker
 	// (CHROME_PATH); empty means the usual install locations.
 	ChromePath string
@@ -183,6 +190,13 @@ func Load(getenv func(string) string) (Config, error) {
 		cfg.BrowserWorker = true
 	default:
 		return Config{}, fmt.Errorf("BROWSER_WORKER: %q must be true or false", v)
+	}
+	switch v := getenv("BROWSER_REAL_SITES"); v {
+	case "", "false":
+	case "true":
+		cfg.BrowserRealSites = true
+	default:
+		return Config{}, fmt.Errorf("BROWSER_REAL_SITES: %q must be true or false", v)
 	}
 	switch v := getenv("WEB_COOKIE_SECURE"); v {
 	case "", "false":

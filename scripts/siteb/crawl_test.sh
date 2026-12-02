@@ -118,7 +118,7 @@ out=$3
 cat >"$out" <<'BIN'
 #!/bin/sh
 # marker: this site stops on its first 429 or 5xx response
-echo '{"msg":"worker started","queue":"crawl-browser","concurrency":1}'
+echo "{\"msg\":\"worker started\",\"queue\":\"crawl-browser\",\"concurrency\":1,\"real_sites\":${BROWSER_REAL_SITES:-false}}"
 exec sleep 600
 BIN
 chmod +x "$out"
@@ -184,6 +184,7 @@ run_line=$(grep -n "run -d --name bgw-pilot-ctl" "$ST/calls" | head -1 | cut -d:
 [ -n "$rm_line" ] && [ -n "$run_line" ] && [ "$rm_line" -lt "$run_line" ] || fail "stale helper: not removed before the new one started"
 [ -f "$ST/dispatcher_running" ] && worker_alive && watchdog_alive || fail "stale helper: services not running after setup"
 grep -q "compose up -d dispatcher" "$ST/calls" || fail "stale helper: dispatcher not started"
+grep -q '"real_sites":true' "$E/browser-worker.log" || fail "stale helper: the host browser worker was not started with BROWSER_REAL_SITES=true"
 ! grep -q -- "--no-build" "$ST/calls" || fail "stale helper: --no-build used (Compose v2.2.1 rejects it)"
 ! grep -q "integer expression expected" "$ST/out" || fail "stale helper: watchdog log wait printed a shell error"
 crawl finish "$E" || fail "stale helper: finish failed: $(tail -3 "$ST/out")"

@@ -166,9 +166,13 @@ services:
   # would only run with --no-sandbox. Keeping Chrome's sandbox around the
   # untrusted page code (its renderers get Chrome's own seccomp-bpf filter)
   # was chosen over keeping Docker's filter for the trusted worker process.
-  # Live Site B crawls use scripts/siteb/crawl.sh with the host browser
-  # worker (docker-compose.host-browser.yml), which refuses to run while this
-  # service is running.
+  # Real sites are refused: BROWSER_REAL_SITES is pinned to "false" here
+  # (not taken from .env), so this container renders only local test sites;
+  # seccomp=unconfined was accepted for local demonstration and testing
+  # only. Live Site B crawls use scripts/siteb/crawl.sh with the host browser
+  # worker (docker-compose.host-browser.yml), which sets BROWSER_REAL_SITES
+  # =true under its own authorization and refuses to run while this service
+  # is running.
   browser-worker:
     build:
       context: .
@@ -178,6 +182,7 @@ services:
     environment:
       <<: *crawl-env
       BROWSER_WORKER: "true"
+      BROWSER_REAL_SITES: "false"
       WORKER_CONCURRENCY: ${BROWSER_WORKER_CONCURRENCY:-1}
     depends_on: *depends-on-stores
     stop_grace_period: 15s

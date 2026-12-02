@@ -113,6 +113,7 @@ jobs:
           docker compose config --format json
           | jq -e '.services["browser-worker"]
           | .build.target == "browser" and .environment.BROWSER_WORKER == "true"
+          and .environment.BROWSER_REAL_SITES == "false"
           and .read_only == true and .cap_drop == ["ALL"]
           and .security_opt == ["no-new-privileges:true", "seccomp=unconfined"]
           and .init == true and (.mem_limit | tonumber) > 0 and .ports == null and .container_name == null'

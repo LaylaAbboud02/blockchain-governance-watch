@@ -10,7 +10,8 @@
 #   - the container: browser target with Chromium, non-root, read-only root
 #     filesystem, tmpfs /tmp, no capabilities, no privilege gain, memory cap,
 #     Chrome's own sandbox active (seccomp unconfined for it, D-85);
-#   - the queues: the browser worker serves only crawl-browser, one tab;
+#   - the queues: the browser worker serves only crawl-browser, one tab,
+#     and refuses real sites (BROWSER_REAL_SITES=false, D-85);
 #   - the request budget: without a pilot stage nothing is sent;
 #   - a full crawl of the listing and 20 calls rendered in the container:
 #     every document extracted from the rendered DOM only, exactly the
@@ -74,6 +75,9 @@ bwlog=$(dc logs --no-color browser-worker | grep '"worker started"' | tail -1)
 log "browser worker: $bwlog"
 check "browser worker serves the browser queue only" grep -q '"queue":"crawl-browser"' <<<"$bwlog"
 check "browser worker in browser mode, one tab" grep -q '"concurrency":1,.*"browser":true' <<<"$bwlog"
+check "browser worker refuses real sites (BROWSER_REAL_SITES=false)" grep -q '"real_sites":false' <<<"$bwlog"
+check "real sites pinned off in the container's environment" \
+	test "$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$(bw)" | grep '^BROWSER_REAL_SITES=')" = BROWSER_REAL_SITES=false
 check "HTTP worker serves the plain-HTTP queue" grep -q '"queue":"crawl",' <<<"$(dc logs --no-color worker | grep '"worker started"' | tail -1)"
 curl -fsS "$API/health" >"$EVIDENCE_DIR/health.json" || fail "GET /health failed"
 log "health: $(head -c 600 "$EVIDENCE_DIR/health.json")"

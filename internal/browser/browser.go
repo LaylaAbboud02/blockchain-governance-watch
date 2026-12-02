@@ -34,7 +34,8 @@
 //
 // Real sites are refused before any network access unless the Fetcher is
 // built with AllowRealSites and a RenderedObserver (D-60); the browser
-// worker (cmd/worker, BROWSER_WORKER) does not allow them yet.
+// worker (cmd/worker) allows them only with BROWSER_REAL_SITES=true, which
+// the browser-worker container never sets (D-85).
 package browser
 
 import (

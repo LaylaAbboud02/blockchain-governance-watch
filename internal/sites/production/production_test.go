@@ -50,12 +50,13 @@ func TestRegistry(t *testing.T) {
 }
 
 // TestOnlyApprovedSitesCanBeFetched guards D-27, D-38, D-49, D-54, D-61,
-// D-72, D-75 and D-79. Exactly five sites can be fetched: bips.dev (enabled
+// D-72, D-75, D-79 and D-85. Exactly six sites can be fetched: bips.dev (enabled
 // in Checkpoint E2), forkcast.org (Site B, pilot-only, D-79) and
 // bitcointalk.org (enabled on 2026-11-30, D-75), real sites that need
 // CRAWLER_CONTACT, and the demo fixture site at exactly
-// http://fixture-server:8080 and the benchmark site at exactly
-// http://bench-server:8080, the only two sites marked Local. GovTool
+// http://fixture-server:8080, the benchmark site at exactly
+// http://bench-server:8080 and the synthetic Forkcast site at exactly
+// http://forkcast-fixture:8080, the only three sites marked Local. GovTool
 // (gov.tools, the former Site B) is not registered (D-60). Enabling any
 // other site must be a deliberate, reviewed change to this test.
 func TestOnlyApprovedSitesCanBeFetched(t *testing.T) {
@@ -73,6 +74,16 @@ func TestOnlyApprovedSitesCanBeFetched(t *testing.T) {
 			t.Errorf("benchmark site %+v must be local, enabled and rate-limited", s)
 		}
 		if isBench {
+			continue
+		}
+		isForkcastFixture := s.Name == ForkcastFixtureName && s.Scheme == "http" && s.Host == "forkcast-fixture:8080"
+		if s.Name == ForkcastFixtureName && !isForkcastFixture {
+			t.Errorf("synthetic Forkcast site has origin %s://%s, want exactly http://forkcast-fixture:8080 (D-85)", s.Scheme, s.Host)
+		}
+		if isForkcastFixture && (!s.Local || !s.FetchEnabled || s.RateInterval <= 0) {
+			t.Errorf("synthetic Forkcast site %+v must be local, enabled and rate-limited", s)
+		}
+		if isForkcastFixture {
 			continue
 		}
 		isSiteA := s.Name == bips.Name && s.Scheme == "https" && s.Host == bips.Host
@@ -246,8 +257,9 @@ func TestSiteAReadiness(t *testing.T) {
 	}
 }
 
-// TestOnlySiteBUsesTheBrowser (D-79): Forkcast is the only browser site,
-// and it carries every browser safeguard: a valid robots.txt required, a
+// TestOnlySiteBUsesTheBrowser (D-79, D-85): Forkcast and its local
+// synthetic copy are the only browser sites, and Forkcast carries every
+// browser safeguard: a valid robots.txt required, a
 // page scope and a separate resource scope, pilot-only (every request in a
 // stage's budget), a per-page request limit and a render bound.
 func TestOnlySiteBUsesTheBrowser(t *testing.T) {
@@ -256,8 +268,8 @@ func TestOnlySiteBUsesTheBrowser(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, s := range r.Sites() {
-		if (s.Method == sites.FetchBrowser) != (s.Name == forkcast.Name) {
-			t.Errorf("site %q uses fetch method %q; only Site B (forkcast) is rendered in the browser", s.Name, s.Method)
+		if (s.Method == sites.FetchBrowser) != (s.Name == forkcast.Name || s.Name == ForkcastFixtureName) {
+			t.Errorf("site %q uses fetch method %q; only Site B (forkcast) and its local copy are rendered in the browser", s.Name, s.Method)
 		}
 	}
 	b, ok := r.Lookup(forkcast.Name)
@@ -268,7 +280,7 @@ func TestOnlySiteBUsesTheBrowser(t *testing.T) {
 		t.Errorf("Site B safeguards missing: %+v", b)
 	}
 	for _, s := range r.Sites() {
-		if s.StopOnFirstServerError != (s.Name == forkcast.Name) {
+		if s.StopOnFirstServerError != (s.Name == forkcast.Name || s.Name == ForkcastFixtureName) {
 			t.Errorf("site %q: StopOnFirstServerError = %v; only Site B (D-81), Sites A and C keep D-51", s.Name, s.StopOnFirstServerError)
 		}
 	}
@@ -587,8 +599,8 @@ func TestSiteCIsPilotOnlyAndFailsClosed(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, s := range r.Sites() {
-		if s.PilotOnly != (s.Name == bitcointalk.Name || s.Name == forkcast.Name) {
-			t.Errorf("site %q: PilotOnly = %v; only bitcointalk.org and forkcast.org are pilot-only (D-77, D-79)", s.Name, s.PilotOnly)
+		if s.PilotOnly != (s.Name == bitcointalk.Name || s.Name == forkcast.Name || s.Name == ForkcastFixtureName) {
+			t.Errorf("site %q: PilotOnly = %v; only bitcointalk.org, forkcast.org and its local copy are pilot-only (D-77, D-79, D-85)", s.Name, s.PilotOnly)
 		}
 	}
 	var mu sync.Mutex
@@ -628,4 +640,52 @@ func (openStop) Authorize(context.Context, sites.Site) error { return nil }
 
 func (openStop) Observe(context.Context, sites.Site, fetch.Ticket, fetch.Response) error {
 	return errors.New("no request may be sent")
+}
+
+// TestForkcastFixtureKeepsSiteBSafeguards (D-85): the local synthetic
+// Forkcast site used to validate the browser worker container is Site B
+// with only its origin, the Local flag, the rate and the render bound
+// changed; every browser safeguard is kept, and URLs of the real site never
+// resolve to it.
+func TestForkcastFixtureKeepsSiteBSafeguards(t *testing.T) {
+	r, err := Registry()
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, ok := r.Lookup(ForkcastFixtureName)
+	if !ok {
+		t.Fatal("the synthetic Forkcast site is not registered")
+	}
+	b := SiteB()
+	if f.Method != sites.FetchBrowser || !f.FetchEnabled || !f.PilotOnly || !f.RequireRobotsTxt ||
+		!f.StopOnFirstServerError || f.InScope == nil || f.InResourceScope == nil || f.CacheableScript == nil {
+		t.Errorf("safeguards missing: %+v", f)
+	}
+	if f.RenderWait != b.RenderWait || f.RenderClick != b.RenderClick || f.RenderClickWait != b.RenderClickWait ||
+		f.RenderSettle != b.RenderSettle || f.RenderMaxRequests != b.RenderMaxRequests || f.Limits != b.Limits {
+		t.Errorf("render settings or limits differ from Site B: %+v", f)
+	}
+	if !f.Local || f.NeedsContact() || f.RateInterval != ForkcastFixtureRateInterval ||
+		f.RenderTimeout != ForkcastFixtureRenderTimeout || f.RenderTimeout > 60*time.Second {
+		t.Errorf("local %v, rate %v, render timeout %v", f.Local, f.RateInterval, f.RenderTimeout)
+	}
+	if s, norm, err := r.ForURL(ForkcastFixtureSeedURL); err != nil || s.Name != ForkcastFixtureName || norm != ForkcastFixtureSeedURL {
+		t.Errorf("ForURL(seed) = %q, %q, %v", s.Name, norm, err)
+	}
+	if !f.IsListing(ForkcastFixtureSeedURL) {
+		t.Error("the seed is not the calls listing")
+	}
+	base := ForkcastFixtureScheme + "://" + ForkcastFixtureHost
+	if _, err := f.CheckPage(base + "/calls/acde/300/"); err != nil {
+		t.Errorf("call page refused: %v", err)
+	}
+	if _, err := f.CheckPage(base + "/eips/7702/"); !errors.Is(err, sites.ErrOutOfScope) {
+		t.Errorf("CheckPage(eip) = %v, want ErrOutOfScope", err)
+	}
+	if _, err := f.CheckResource(ForkcastFixtureSeedURL); !errors.Is(err, sites.ErrOutOfScope) {
+		t.Errorf("CheckResource(page) = %v, want ErrOutOfScope", err)
+	}
+	if s, _, err := r.ForURL(forkcast.SeedURL); err != nil || s.Name != forkcast.Name {
+		t.Errorf("ForURL(forkcast.org) = %q, %v; the real site must stay Site B", s.Name, err)
+	}
 }

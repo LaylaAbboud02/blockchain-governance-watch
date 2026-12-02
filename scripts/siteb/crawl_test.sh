@@ -62,6 +62,7 @@ ps)
 	case "$*" in
 	*service=dispatcher*) [ -f "$ST/dispatcher_running" ] && echo abc123 ;;
 	*service=worker*) ;;
+	*service=browser-worker*) [ -f "$ST/browser_container" ] && echo def456 ;;
 	*"-a --filter"*) [ "$helper" != none ] && echo "$helper" ;;
 	*Names*) [ "$helper" = running ] && echo "$CTL" ;;
 	esac
@@ -117,7 +118,7 @@ out=$3
 cat >"$out" <<'BIN'
 #!/bin/sh
 # marker: this site stops on its first 429 or 5xx response
-echo '{"msg":"worker started","queue":"crawl-browser","concurrency":1}'
+echo "{\"msg\":\"worker started\",\"queue\":\"crawl-browser\",\"concurrency\":1,\"real_sites\":${BROWSER_REAL_SITES:-false}}"
 exec sleep 600
 BIN
 chmod +x "$out"
@@ -183,6 +184,7 @@ run_line=$(grep -n "run -d --name bgw-pilot-ctl" "$ST/calls" | head -1 | cut -d:
 [ -n "$rm_line" ] && [ -n "$run_line" ] && [ "$rm_line" -lt "$run_line" ] || fail "stale helper: not removed before the new one started"
 [ -f "$ST/dispatcher_running" ] && worker_alive && watchdog_alive || fail "stale helper: services not running after setup"
 grep -q "compose up -d dispatcher" "$ST/calls" || fail "stale helper: dispatcher not started"
+grep -q '"real_sites":true' "$E/browser-worker.log" || fail "stale helper: the host browser worker was not started with BROWSER_REAL_SITES=true"
 ! grep -q -- "--no-build" "$ST/calls" || fail "stale helper: --no-build used (Compose v2.2.1 rejects it)"
 ! grep -q "integer expression expected" "$ST/out" || fail "stale helper: watchdog log wait printed a shell error"
 crawl finish "$E" || fail "stale helper: finish failed: $(tail -3 "$ST/out")"
@@ -321,8 +323,18 @@ grep -q "not bound to the validated seed file" "$ST/out" || fail "unbound: wrong
 ! grep -q "up -d dispatcher" "$ST/calls" || fail "unbound: the dispatcher was started"
 all_stopped "unbound"
 
+# 17. The Compose browser worker container is running (D-85): setup refuses
+# before starting anything, so the host worker stays the only consumer.
+newcase browser-container
+touch "$ST/browser_container"
+if crawl setup pilot "$E"; then fail "browser container: setup succeeded"; fi
+grep -q "the Compose browser worker is running" "$ST/out" || fail "browser container: wrong reason: $(tail -2 "$ST/out")"
+! grep -q "up -d dispatcher" "$ST/calls" || fail "browser container: the dispatcher was started"
+! grep -q "run -d --name bgw-pilot-ctl" "$ST/calls" || fail "browser container: the helper was started"
+! worker_alive || fail "browser container: the host browser worker was started"
+
 if [ "$FAILS" -gt 0 ]; then
 	echo "$FAILS failure(s)" >&2
 	exit 1
 fi
-echo "ok: 16 cases"
+echo "ok: 17 cases"

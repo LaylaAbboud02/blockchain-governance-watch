@@ -88,6 +88,44 @@ func BenchSite() sites.Site {
 	}
 }
 
+// Local synthetic Forkcast site (D-85): the Compose "forkcast-fixture"
+// service (profile "demo") serves forkcast.SyntheticArchive, invented calls
+// with no real transcript, on the internal Docker network, so the browser
+// worker container can be exercised without any request to forkcast.org.
+// Local, and only for this exact origin.
+const (
+	ForkcastFixtureName   = "forkcast-fixtures"
+	ForkcastFixtureScheme = "http"
+	ForkcastFixtureHost   = "forkcast-fixture:8080"
+	// ForkcastFixtureSeedURL is the practice crawl's seed: the calls listing.
+	ForkcastFixtureSeedURL = ForkcastFixtureScheme + "://" + ForkcastFixtureHost + forkcast.ListPath
+	// ForkcastFixtureRateInterval allows 20 requests per second to the local server.
+	ForkcastFixtureRateInterval = 50 * time.Millisecond
+	// ForkcastFixtureRenderTimeout fits under the Compose default
+	// RENDER_TIMEOUT (60s), which Site B's own bound (D-80) does not.
+	ForkcastFixtureRenderTimeout = 30 * time.Second
+	// ForkcastFixtureTLSHandshakeTimeout scales Site B's handshake allowance
+	// (D-82) down like the rate, as the e2e practice copy does; the local
+	// server is plain HTTP, so it only enters the render-bound check.
+	ForkcastFixtureTLSHandshakeTimeout = 5 * time.Second
+)
+
+// ForkcastFixtureSite returns the local practice copy of Site B: the
+// production definition (SiteB) with every safeguard kept (browser method,
+// pilot-only budget, valid robots.txt required, page and resource scopes,
+// per-page request limit, stop on the first 429/5xx, limits). Only the
+// origin, the Local flag, the faster rate, and a render bound and handshake
+// allowance to match, differ.
+func ForkcastFixtureSite() sites.Site {
+	s := SiteB()
+	s.Name, s.Scheme, s.Host = ForkcastFixtureName, ForkcastFixtureScheme, ForkcastFixtureHost
+	s.Local = true
+	s.RateInterval = ForkcastFixtureRateInterval
+	s.RenderTimeout = ForkcastFixtureRenderTimeout
+	s.TLSHandshakeTimeout = ForkcastFixtureTLSHandshakeTimeout
+	return s
+}
+
 // SiteA returns bips.dev with fetching enabled (Checkpoint E2, D-49, D-54).
 // Only this production registry enables it: bips.Site() stays disabled, so
 // tests that use that definition can never reach bips.dev. Every request
@@ -141,7 +179,7 @@ func SiteB() sites.Site {
 
 // Registry returns the production site registry: bips.dev (SiteA),
 // Forkcast (SiteB), bitcointalk.org board 6 (SiteC), the local demo fixture
-// site and the local benchmark site.
+// site, the local benchmark site and the local synthetic Forkcast site.
 func Registry() (*sites.Registry, error) {
-	return sites.NewRegistry(SiteA(), SiteB(), SiteC(), DemoFixtureSite(), BenchSite())
+	return sites.NewRegistry(SiteA(), SiteB(), SiteC(), DemoFixtureSite(), BenchSite(), ForkcastFixtureSite())
 }

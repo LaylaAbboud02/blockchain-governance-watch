@@ -10,10 +10,12 @@ A distributed, fault-tolerant web crawler for blockchain governance proposals, i
 |---|---|---|
 | `api` | REST API (Go + chi): crawls, raw pages, documents, versions, full-text search, dead-letter queue; HTTP Basic with admin and viewer roles; public `GET /health`. See [REST API](#rest-api). | http://localhost:8080 |
 | `web` | Web UI (Go `html/template`, a little vanilla JavaScript). Gets all its data from the API. See [Web UI](#web-ui). | http://localhost:8081 |
-| `worker` | Crawl worker (Asynq server): fetches, extracts and stores pages. Stateless; scale it horizontally. | — |
+| `worker` | Crawl worker (Asynq server) for plain-HTTP sites: fetches, extracts and stores pages. Stateless; scale it horizontally. | — |
+| `browser-worker` | The same worker in browser mode, in its own image with Chromium: renders JavaScript sites from the `crawl-browser` queue, one tab per container; local test sites only (real sites refused). Every request goes through the same robots.txt, rate-limit, budget and site-stop checks; Chrome itself has no network. Non-root, read-only root filesystem, no capabilities, memory capped at 1 GB. See [Headless browser](#headless-browser-site-b). | — |
 | `dispatcher` | Moves pending crawl URLs from PostgreSQL into the queue and recovers missing or archived tasks. | — |
 | `crawlctl` | Command-line tool to submit crawls, show their status, and stop or resume a site (`tools` profile, run on demand). | — |
 | `fixture-server` | Local demo only: serves a synthetic home page and the saved BIP fixtures as `http://fixture-server:8080`, with `ETag`/`Last-Modified` and 304 responses (`demo` profile). | internal only |
+| `forkcast-fixture` | Local demo only: the same image serving a synthetic Forkcast archive (invented calls, no real transcript) as `http://forkcast-fixture:8080`, a local browser site with Site B's safeguards (`demo` profile). | internal only |
 | `bench-server` | Local benchmark and demos only: the same image in bench mode, serving 600 synthetic Site A-style pages with fixed 150-350 ms delays as `http://bench-server:8080` (`bench` profile). | internal only |
 | `migrate` | Applies database migrations once, then exits. Other services wait for it. | — |
 | `postgres` | PostgreSQL 17, data kept in the `pgdata` volume. | internal only |
@@ -42,7 +44,7 @@ curl http://localhost:8080/health
 On a Docker VM with little memory (about 2 GB), `--build` compiles all images in parallel and the Go compiler can be killed. Build one image at a time first, then start without `--build`:
 
 ```bash
-for s in migrate api web dispatcher worker; do docker compose build "$s"; done
+for s in migrate api web dispatcher worker browser-worker; do docker compose build "$s"; done
 ```
 
 No `.env` file is needed. `docker-compose.yml` contains **local-development-only** defaults. To override them (for example, to change ports or the database password), copy the example file and edit it:
@@ -72,8 +74,22 @@ docker compose up -d --no-recreate --scale worker=2
 List the worker containers:
 
 ```bash
-docker compose ps worker
+docker compose ps worker browser-worker
 ```
+
+The browser worker scales the same way (`--scale browser-worker=N`, `BROWSER_WORKER_CONCURRENCY` tabs each). Each browser container runs its own Chrome; on a Docker VM with about 2 GB, keep one.
+
+## Headless browser (Site B)
+
+JavaScript sites are rendered in headless Chromium. The `browser-worker` container (D-85) runs the browser worker as its own Compose service, started by `docker compose up` with the rest of the stack, for **local demonstration and testing**. Chrome starts on the first browser task, not at startup. The container **refuses real websites**: `BROWSER_REAL_SITES` is pinned to `false` in `docker-compose.yml`, so every non-local site, Site B included, is refused before any request. It uses `seccomp=unconfined` so that Chrome keeps its own sandbox (Docker's default filter blocks it), and that was accepted for local use only.
+
+Check the container against the local synthetic Forkcast site only (isolated project `bgw-m8`; see [Scaling benchmark and demonstrations](#scaling-benchmark-and-demonstrations-local-only)):
+
+```bash
+EVIDENCE_DIR=../bgw-m8-evidence/browser scripts/demo/browser.sh
+```
+
+**Real Site B crawls: host browser worker.** The live Site B crawls (crawls 39 to 42) ran with a browser worker on the host, using the installed Chrome, through `scripts/siteb/crawl.sh` with `COMPOSE_FILE=docker-compose.yml:docker-compose.host-browser.yml` (PostgreSQL and Redis published on 127.0.0.1). That is the authorized path for real Site B crawls: the script starts the worker with `BROWSER_REAL_SITES=true` and checks it. Forkcast is also pilot-only: without a request budget set with `crawlctl pilot-set -scope`, nothing is sent to it, and every live crawl needs its own authorization ([docs/compliance.md](docs/compliance.md)). The script refuses to start while the `browser-worker` container is running (`docker compose stop browser-worker`), so only one browser worker uses the queue.
 
 ## Run the Site A practice crawl (local fixtures only)
 
@@ -175,7 +191,7 @@ The API takes `"recheck_known": true` (incremental crawls only) and the admin cr
 
 ## Scaling benchmark and demonstrations (local only)
 
-All three run in a separate, disposable Compose project, `bgw-m8` (own containers, network and volumes, API and web UI on 127.0.0.1:18080/18081), with settings from committed env files, never your `.env`. They **delete that project's volumes** (`docker compose -p bgw-m8 down -v`) before they start, after checking by name and Compose labels that every volume and container they would remove belongs to `bgw-m8` (and only `bgw-m8` is accepted); they stop with an error, before removing anything, on any Docker error or unclear ownership, and if the development project's containers or volumes change. `scripts/lib/safety_test.sh` tests these checks. Only local containers are contacted. Evidence is written to a directory you choose, outside the repository. On a Docker VM with about 2 GB, images are built one at a time.
+All of them run in a separate, disposable Compose project, `bgw-m8` (own containers, network and volumes, API and web UI on 127.0.0.1:18080/18081), with settings from committed env files, never your `.env`. They **delete that project's volumes** (`docker compose -p bgw-m8 down -v`) before they start, after checking by name and Compose labels that every volume and container they would remove belongs to `bgw-m8` (and only `bgw-m8` is accepted); they stop with an error, before removing anything, on any Docker error or unclear ownership, and if the development project's containers or volumes change. `scripts/lib/safety_test.sh` tests these checks. Only local containers are contacted. Evidence is written to a directory you choose, outside the repository. On a Docker VM with about 2 GB, images are built one at a time.
 
 **Scaling benchmark** (BEN-1 to BEN-3, D-72): the same 600 synthetic pages, full crawl, with 1, 2 and 4 worker containers, each run on a fresh dataset, 3 repeats each. It writes one JSON file per run, queue and `docker stats` samples, the service logs, `runs.csv`, `summary.csv` and `chart.svg`:
 
@@ -190,6 +206,12 @@ EVIDENCE_DIR=../bgw-m8-evidence/faults scripts/demo/faults.sh
 ```
 
 Run single scenarios by name: `timeout`, `exhaust`, `throttle`, `dlq`, `kill`.
+
+**Browser worker container** (D-85, T1-4, T2-2): builds the images one at a time and starts the stack with the `browser-worker` container and the synthetic Forkcast site. It checks the container hardening, that the browser worker serves only the browser queue, and that it refuses real sites. With no request budget, nothing is sent. With a budget, it crawls the listing and 20 calls, rendered in the container: all 20 documents come from the rendered DOM only, and the server receives exactly the expected 144 requests, all released by the budget and all with the crawler's User-Agent. Chrome runs without a network of its own and stops with the worker:
+
+```bash
+EVIDENCE_DIR=../bgw-m8-evidence/browser scripts/demo/browser.sh
+```
 
 **Versioning and removed pages** (DED-4, T4-9, T4-10): a 20-page copy of the benchmark site. A full crawl creates version 1, an unchanged incremental crawl creates nothing (304s), a controlled edit (`BENCH_EDITED=7`) creates version 2 of page 7 with version 1 still readable in the API and UI; page 8 is then removed (`BENCH_REMOVED=8`): a targeted incremental crawl leaves it alone, an incremental crawl with `-recheck-known` marks it removed, and it is restored when it comes back. It also saves web UI screenshots (local Chrome):
 
@@ -328,8 +350,8 @@ GitHub Actions ([.github/workflows/ci.yml](.github/workflows/ci.yml)) runs on ev
 ## Project layout
 
 ```
-cmd/            entry points: api, web, worker, dispatcher, migrate, crawlctl, fixtureserver
-scripts/        bench/ scaling benchmark, demo/ fault-tolerance and versioning demos, devdb/ backup and migration rehearsal
+cmd/            entry points: api, web, worker (also the browser worker), dispatcher, migrate, crawlctl, fixtureserver
+scripts/        bench/ scaling benchmark, demo/ fault-tolerance, versioning and browser-container demos, devdb/ backup and migration rehearsal, siteb/ and sitec/ live-crawl operations
 internal/
   config/       environment-variable configuration
   server/       logger and graceful HTTP server shared by the services
@@ -358,6 +380,7 @@ internal/
   sites/        code-defined site registry and live-fetch gate
     bips/       Site A adapter (bips.dev), its saved HTML fixtures and the synthetic home page
     bitcointalk/ Site C adapter (bitcointalk.org board 6; `bitcointalk.Site()` stays disabled for tests), sanitized snapshots, synthetic fixtures and a synthetic paginated forum
-    production/ the sites the services know (bips.dev and bitcointalk.org, both enabled and needing `CRAWLER_CONTACT`, the local demo fixture and benchmark sites)
+    forkcast/   Site B adapter (forkcast.org AllCoreDevs calls, rendered in the browser), sanitized snapshots and a synthetic archive
+    production/ the sites the services know (bips.dev, forkcast.org and bitcointalk.org, enabled and needing `CRAWLER_CONTACT`; the local demo fixture, benchmark and synthetic Forkcast sites)
 docs/           architecture, requirements and compliance
 ```

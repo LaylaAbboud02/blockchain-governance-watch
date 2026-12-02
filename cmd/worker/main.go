@@ -40,13 +40,6 @@ import (
 // them to the queue for another worker.
 const shutdownTimeout = 10 * time.Second
 
-// browserRealSites lets a browser worker render real sites, each rendered
-// page checked by the site-wide stop rules (D-60). Allowed since Site B was
-// replaced by Forkcast (D-79): the only real browser site, which also
-// requires a valid robots.txt and a pilot stage for every request (D-77,
-// D-78); GovTool stays unregistered.
-const browserRealSites = true
-
 func main() {
 	if err := run(); err != nil {
 		slog.Error("worker exited with error", "error", err)
@@ -127,17 +120,7 @@ func run() error {
 	methods := fetch.Methods{sites.FetchHTTP: fetcher}
 	queueName := queue.Name
 	if cfg.BrowserWorker {
-		bf, err := browser.New(browser.Options{
-			HTTP:          fetcher,
-			ExecPath:      cfg.ChromePath,
-			MaxTabs:       cfg.WorkerConcurrency,
-			RenderTimeout: cfg.RenderTimeout,
-			MaxBytes:      cfg.FetchMaxBytes,
-			Rendered:      stops,
-			// Real sites stay refused before any network access until a
-			// reviewed change allows them (D-60).
-			AllowRealSites: browserRealSites,
-		})
+		bf, err := browser.New(browserOptions(cfg, fetcher, stops))
 		if err != nil {
 			return fmt.Errorf("creating browser fetcher: %w", err)
 		}
@@ -164,11 +147,31 @@ func run() error {
 	if err := srv.Start(mux); err != nil {
 		return fmt.Errorf("starting worker: %w", err)
 	}
-	logger.Info("worker started", "concurrency", cfg.WorkerConcurrency, "queue", queueName, "browser", cfg.BrowserWorker)
+	logger.Info("worker started", "concurrency", cfg.WorkerConcurrency, "queue", queueName, "browser", cfg.BrowserWorker,
+		"real_sites", cfg.BrowserWorker && cfg.BrowserRealSites)
 
 	<-ctx.Done()
 	logger.Info("worker stopping")
 	srv.Shutdown()
 	logger.Info("worker stopped")
 	return nil
+}
+
+// browserOptions configures a browser worker's fetcher. Real (non-local)
+// sites are rendered only with BROWSER_REAL_SITES=true, each rendered page
+// checked by the site-wide stop rules (D-60, D-85). It is off by default
+// and in the browser-worker container, so that container renders only
+// local test sites; the authorized host-browser operations for Site B
+// (scripts/siteb/crawl.sh) turn it on. Every real browser site is also
+// pilot-only, so nothing is sent without a stage (D-77, D-78).
+func browserOptions(cfg config.Config, httpFetcher *fetch.Fetcher, rendered browser.RenderedObserver) browser.Options {
+	return browser.Options{
+		HTTP:           httpFetcher,
+		ExecPath:       cfg.ChromePath,
+		MaxTabs:        cfg.WorkerConcurrency,
+		RenderTimeout:  cfg.RenderTimeout,
+		MaxBytes:       cfg.FetchMaxBytes,
+		Rendered:       rendered,
+		AllowRealSites: cfg.BrowserRealSites,
+	}
 }

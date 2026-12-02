@@ -162,6 +162,9 @@ check() {
 	docker port "$PG" 5432 | grep -qx "127.0.0.1:$HOST_PG_PORT" || die "PostgreSQL is not published on 127.0.0.1:$HOST_PG_PORT (docker-compose.host-browser.yml)"
 	docker port "$RD" 6379 | grep -qx "127.0.0.1:$HOST_RD_PORT" || die "Redis is not published on 127.0.0.1:$HOST_RD_PORT (docker-compose.host-browser.yml)"
 	[ "$(running worker)" = 0 ] || die "a Compose worker is running; stop it first"
+	# The host browser worker must be the only consumer of the browser queue
+	# (one worker, one tab): the Compose browser worker (D-85) must be stopped.
+	[ "$(running browser-worker)" = 0 ] || die "the Compose browser worker is running; stop it first (docker compose stop browser-worker)"
 	[ "$(running dispatcher)" = 0 ] || die "the dispatcher is running; stop it first"
 	! pgrep -f "bgw-siteb-browser-worker" >/dev/null || die "a Site B browser worker is already running"
 	v=$(sql "SELECT count(*) FROM crawls WHERE status = 'running'") || die "cannot read crawls"
@@ -375,7 +378,7 @@ setup() {
 	local contact
 	contact=$(sed -n 's/^CRAWLER_CONTACT=//p' .env)
 	DATABASE_URL="postgres://${POSTGRES_USER:-bgw}:${POSTGRES_PASSWORD:-bgw_local_dev}@127.0.0.1:$HOST_PG_PORT/${POSTGRES_DB:-bgw}?sslmode=disable" \
-		REDIS_ADDR="127.0.0.1:$HOST_RD_PORT" CRAWLER_CONTACT="$contact" BROWSER_WORKER=true WORKER_CONCURRENCY=1 \
+		REDIS_ADDR="127.0.0.1:$HOST_RD_PORT" CRAWLER_CONTACT="$contact" BROWSER_WORKER=true BROWSER_REAL_SITES=true WORKER_CONCURRENCY=1 \
 		RENDER_TIMEOUT=$RENDER_TIMEOUT FETCH_TIMEOUT=30s CRAWL_MAX_RETRY=0 CHROME_PATH="$CHROME" LOG_LEVEL=info \
 		nohup "$E/bin/bgw-siteb-browser-worker" >>"$E/browser-worker.log" 2>&1 &
 	echo $! >"$E/browser-worker.pid"
@@ -386,6 +389,8 @@ setup() {
 	done
 	grep '"worker started"' "$E/browser-worker.log" | grep -q '"queue":"crawl-browser"' || die "the browser worker did not start on the browser queue"
 	grep '"worker started"' "$E/browser-worker.log" | grep -q '"concurrency":1' || die "the browser worker does not run with one tab"
+	# Real sites are off by default (D-85); the authorized host worker turns them on.
+	grep '"worker started"' "$E/browser-worker.log" | grep -q '"real_sites":true' || die "the browser worker does not allow real sites (BROWSER_REAL_SITES)"
 	trap - EXIT
 	if [ "$mode" = continue ]; then
 		say "setup complete ($mode): stage set (scope, budget $BUDGET), watchdog bound to the seeds, one browser worker running; the dispatcher starts at submit, after the seed check"

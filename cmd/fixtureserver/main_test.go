@@ -11,6 +11,7 @@ import (
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/fetch"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/robots"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/sites/bips"
+	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/sites/forkcast"
 )
 
 func newHandler(t *testing.T) http.Handler {
@@ -137,5 +138,29 @@ func TestFailuresOnDemand(t *testing.T) {
 	}
 	if rec := get(h, "/9/?fail=200", nil); rec.Code != 400 {
 		t.Errorf("invalid failure: %d, want 400", rec.Code)
+	}
+}
+
+// TestForkcastModeServesTheSyntheticArchive (D-85): the forkcast mode
+// serves a plain-text robots.txt, the calls listing, call pages and their
+// artifacts from the synthetic archive, plus the health check.
+func TestForkcastModeServesTheSyntheticArchive(t *testing.T) {
+	h := forkcastHandler(slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if rec := get(h, "/healthz", nil); rec.Code != 200 {
+		t.Errorf("/healthz: %d", rec.Code)
+	}
+	rec := get(h, "/robots.txt", nil)
+	if rec.Code != 200 || !strings.HasPrefix(rec.Header().Get("Content-Type"), "text/plain") {
+		t.Errorf("/robots.txt: %d %q", rec.Code, rec.Header().Get("Content-Type"))
+	}
+	for _, path := range []string{forkcast.ListPath, forkcast.SyntheticCallPath(0), forkcast.SyntheticCallPath(forkcastCalls - 1), "/_astro/app.js"} {
+		if rec := get(h, path, nil); rec.Code != 200 {
+			t.Errorf("%s: %d", path, rec.Code)
+		}
+	}
+	for _, path := range []string{forkcast.SyntheticCallPath(forkcastCalls + 5), "/eips/7702/"} {
+		if rec := get(h, path, nil); rec.Code != 404 {
+			t.Errorf("%s: %d, want 404", path, rec.Code)
+		}
 	}
 }

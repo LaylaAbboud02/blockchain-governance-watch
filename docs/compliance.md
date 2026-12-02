@@ -183,7 +183,7 @@ The crawler **stops the site by itself** on the first three (and on 401, 407, 45
 
 ## Site B — forkcast.org, AllCoreDevs calls (selected 2026-12-01, D-79)
 
-**Status: implemented and tested on saved pages and a synthetic site; registered pilot-only. The fourth authorized pilot attempt (crawl 39, 2026-12-01) passed the pilot gate and was accepted; the three before it did not (see "Pilot attempts"). The authorized full crawl (crawl 40, 2026-12-01) stopped after 56 valid call documents on the second connection failure; the 56 documents are accepted as a partial dataset, crawl 40 is not accepted as a completed full crawl, and it was closed by hand with authorization. A continuation of the 62 calls crawl 40 never requested, with a script cache (D-84), is implemented and needs its own authorizations (see "Continuation"). Site B is stopped (stop 11).** Replaces GovTool, whose robots.txt issue (D-60) stayed unresolved; contacting operators was ruled out by the user. GovTool's record below is kept as history.
+**Status: implemented and tested on saved pages and a synthetic site; registered pilot-only. The fourth authorized pilot attempt (crawl 39, 2026-12-01) passed the pilot gate and was accepted; the three before it did not (see "Pilot attempts"). The authorized full crawl (crawl 40, 2026-12-01) stopped after 56 valid call documents on the second connection failure; the 56 documents are accepted as a partial dataset, crawl 40 is not accepted as a completed full crawl, and it was closed by hand with authorization. The continuation of the 62 calls crawl 40 never requested, with the D-84 script cache, was authorized and run in two steps on 2026-12-02: step A (crawl 41) 3 of 3 and step B (crawl 42) 59 of 59 valid call documents, 50 + 646 requests, no failure (see "Continuation results"). **Site B now holds 118 call documents** (56 + 3 + 59). Site B is stopped (stop 13).** Replaces GovTool, whose robots.txt issue (D-60) stayed unresolved; contacting operators was ruled out by the user. GovTool's record below is kept as history.
 
 Forkcast is an Ethereum upgrade tracker whose source is the `ethereum/forkcast` repository in the Ethereum GitHub organization (its analytics are the Ethereum Foundation's). Its call pages hold the AllCoreDevs meetings where client teams decide which EIPs go into network upgrades: a header (title, date, agenda link to `ethereum/pm`), an editorial summary and key decisions (recent calls), the transcript and the chat log.
 
@@ -257,8 +257,8 @@ Read on GitHub, without contacting anyone and without any request to forkcast.or
 |---|---|---|
 | Registered pilot-only, enabled; `forkcast.Site()` disabled | Implemented | `production.TestOnlyApprovedSitesCanBeFetched`, `TestOnlySiteBUsesTheBrowser`, `TestSiteBIsPilotOnlyAndFailsClosed` (no stage: page, script and robots.txt refused, no request) |
 | Contact, site-wide stop, robots.txt gate, shared limiter on every browser request | Implemented (D-50, D-51, D-59) | browser and fetch tests; `e2e.TestSiteBPracticeRun` (one User-Agent) |
-| Script cache: header-based freshness, checks before reuse, crawl-scoped, bounded (D-84) | Implemented, offline only | `browser.TestScriptCache*`, `TestCachedScriptPassesTheStopAndRobotsChecks`, `fetch.TestAuthorizeCachedChecksWithoutSending`; live check is continuation step A |
-| Continuation seed guard and hash binding, dispatcher started only after the seed check, seed-list and connection-failure watchdog rules (D-84) | Implemented | `scripts/siteb/crawl_test.sh` cases 9–16, `scripts/sitec/pilot-watchdog_test.sh` |
+| Script cache: header-based freshness, checks before reuse, crawl-scoped, bounded (D-84) | Implemented; verified live (crawls 41, 42) | `browser.TestScriptCache*`, `TestCachedScriptPassesTheStopAndRobotsChecks`, `fetch.TestAuthorizeCachedChecksWithoutSending`; live: `max-age=600` honored, 22 hits per later page, expiry waves every ~10 min |
+| Continuation seed guard and hash binding, dispatcher started only after the seed check, seed-list and connection-failure watchdog rules (D-84) | Implemented; used live (crawls 41, 42) | `scripts/siteb/crawl_test.sh` cases 9–16, `scripts/sitec/pilot-watchdog_test.sh` |
 | Valid plain-text robots.txt required | Implemented (D-80) | `robots.TestValidRobotsTxt`, `TestRequiredRobotsTxtFailsClosed`, `e2e.TestSiteBRequiresAValidRobotsTxt` |
 | Budget counts every request (robots.txt, page, scripts, data) | Implemented (D-77, D-78, D-80) | `e2e.TestSiteBPracticeRun` (released = received), `TestSiteBBudgetBoundsEveryBrowserRequest` (exactly the budget) |
 | Page scope and resource scope separate; out-of-scope resource fails the page | Implemented (D-80) | `fetch.TestResourceFetchUsesTheResourceScope`, `browser.TestPageScopeDoesNotBlockResources`, `TestOutOfScopeResourceEndsTheRender`, `forkcast.TestClassifyAndScopes` |
@@ -348,7 +348,7 @@ The browser fetcher reuses Forkcast's content-hashed scripts within one crawl, s
 - **Unchanged:** D-77's atomic budget, the shared 2 s limiter, zero retries, no redirects, the resource scope, D-51/D-81 stops, D-82 timeouts; a required resource that fails still fails the page.
 - **Offline tests:** `browser.TestScriptCacheReusesScriptsWithinACrawl` (a second page sends its HTML and data but not the scripts; releases = requests received; a data file marked immutable is fetched every time; the page rendered from cached scripts is byte-identical), `TestScriptCacheHonorsResponseDirectives`, `TestScriptCacheIsPerCrawlAndExpires`, `TestCachedScriptPassesTheStopAndRobotsChecks` (also: the failed page's statistics), `TestScriptExpiringDuringTheChecksIsFetchedLive`, `TestStorableResponses`, `TestConservativeAge`, `TestFreshness`, `TestCacheExpiryBoundsAndCrawlIsolation`, `TestRequestDirectivesBypassTheCache`; `fetch.TestAuthorizeCachedChecksWithoutSending`, `TestReleasesAreCounted`, `TestResultKeepsHeadersAndTiming`; `forkcast.TestCacheableScripts`.
 
-What Forkcast actually sends (`Cache-Control`, `Age`) was not recorded before; step A records it.
+What Forkcast sends was recorded live in steps A and B: `Cache-Control: max-age=600` on every content-hashed script, all storable. Individual `Age` and `Date` values are not logged; their effect shows in staggered expiry (see "Continuation results").
 
 ### Continuation (needs authorization for each step)
 
@@ -359,6 +359,28 @@ Approved in principle by the senior review (2026-12-02). Only the 62 calls crawl
 - **Limits:** as crawl 40: one worker and tab, 2 s, no retries or redirects, `RENDER_TIMEOUT=180s`, dispatcher `FETCH_TIMEOUT=110s`; the watchdog stops Site B at the **second connection or render failure** (`CONN_FAILED_LIMIT=2`), at once on a serious response, challenge or policy violation, and on more ordinary failures than allowed.
 - **Step A (cache check):** 3 seeds, budget 124, 0 failures allowed. **Gate:** 3 valid documents passing the crawl 40 checks; stage releases = limiter delta; the scripts' `Cache-Control` recorded and allowing reuse for longer than a page takes (`scripts_stored` > 0, freshness valid); the later pages show **meaningful savings** (most of the about 23 scripts answered from the cache, about 8–16 releases instead of 31; 23 hits is an expectation, not a requirement); extraction unchanged (transcript rows, chat exclusion, D-83, provenance). If the gate fails: stop and report; no step B.
 - **Step B:** the other 59 seeds, budget 1,000 (59 × 8 plus room for 22 full script reloads), up to 5 ordinary failures. Expected about 500–560 requests and about 30 minutes.
+
+### Continuation results (2026-12-02)
+
+Both steps authorized by the user on 2026-12-02, each separately; robots.txt and the terms re-read by the user that day. main `3a1b271` (PR #32 merged; CI green), images rebuilt one at a time. Before each step: the previous stop reviewed and Site B resumed with a note, the entry gates, a verified backup, Sites A and C fingerprints; setup without the dispatcher; submit verified the crawl held exactly its seeds, then started the dispatcher.
+
+| | Step A (crawl 41) | Step B (crawl 42) |
+|---|---|---|
+| Seeds | first 3 "not requested" URLs of crawl 40 (`acdc/177`, `acdt/077`, `acde/234`) | the other 59 |
+| Run (UTC) | 11:31–11:34, 2 min | 11:41–12:05, 24 min |
+| Result | 3 of 3 done, 0 failed | 59 of 59 done, 0 failed |
+| Requests (stage = limiter delta) | 50 of 124 (1,935 → 1,985) | 646 of 1,000 (1,985 → 2,631) |
+| Per page | first 32 (robots.txt, page, 30 live; 22 scripts stored); then 9 (22 cache hits, 8 live) | 9–32, median 10; hits + live ≤ 31 of 40 |
+| Without the cache | about 94 | about 1,830 (59 × 31): 65% fewer |
+| Page time | 76 s, then about 19 s | 18–66 s, median 21 s |
+
+- **Cache headers and freshness:** every stored script had `Cache-Control: max-age=600`; none was refused. In step B, 51 pages reused 22 scripts each; 8 pages refetched expired scripts in three waves about 10 minutes apart (2, 6 or 14 scripts at a time), staggered by each response's age: the RFC 9111 freshness rule held live. Step B used more than the 500–560 estimate because of these refreshes and 8–9 live requests per page instead of 8.
+- **Stops and failures:** none. No non-200 response, challenge, serious response, retry, redirect or connection failure; no crawl URL outside the seeds.
+- **Documents (62/62), with the crawl 40 checks:** transcript lines = the page's transcript rows (1,395 and 24,312 lines), in time order; 0 of 397 and 0 of 6,486 chat messages in the documents; no page chrome (three "Previous" matches in step B are spoken words), no empty blocks; editorial sections `[Summary]` only, no D-83 duplicates; initial HTML without a transcript; title, series, number, date, agenda and both provenance fields on all. Summaries on all 62; decisions on 49 (3 + 46); the 13 step B calls without decisions have no decisions heading on the page. Step B calls: Testing 29, Execution 16, Consensus 14, dated 2025-08-11 to 2026-03-30. Pages rendered from cached scripts extracted as completely as live ones.
+- **Isolation and preservation:** no overlap with crawl 40's collected or failed calls, nor between the steps; all Forkcast versions from before crawl 41 unchanged (58 versions, same checksum); crawl 40 and 41 rows unchanged; Sites A and C unchanged (`finish`). All 62 new documents are version 1.
+- **After `finish` (each step):** services stopped, stage cleared, helper removed, queues empty; Site B stopped (stops 12 and 13).
+
+Evidence (private, mode 700, outside the repository): `bgw-siteb-continue-20261202/` (seed files; per step the backup, operations, watchdog and worker logs, fingerprints, stored pages and documents, `acceptance.txt`).
 
 ### Monitoring, abort and success criteria
 

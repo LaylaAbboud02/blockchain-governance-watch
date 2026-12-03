@@ -2,11 +2,11 @@
 
 Per-site record of robots.txt rules, terms, content licensing and planned crawl limits (requirements COMP-1 to COMP-5; report section REP-8).
 
-**A site may only be crawled live after its section here is complete and the user has explicitly authorized it.** Enabling a site in code is its own reviewed change (D-32, D-49); since Checkpoint E2 only bips.dev is enabled, and it is fetched only with `CRAWLER_CONTACT` set and the site-wide stop in place (D-54). Enabling it does not authorize a crawl.
+**A site may only be crawled live after its section here is complete and the user has explicitly authorized it.** Enabling a site in code is its own reviewed change (D-32, D-49); all three real sites are enabled: bips.dev since Checkpoint E2 (D-54), bitcointalk.org (D-75) and forkcast.org (D-79), the last two pilot-only (every request needs a stage with a request budget). Each is fetched only with `CRAWLER_CONTACT` set and the site-wide stop in place; enabling a site does not authorize a crawl. The browser-worker container refuses real sites (D-85); real Site B crawls use the authorized host browser worker.
 
 ### Before any live crawling (all sites)
 
-A site is enabled in code (`FetchEnabled`, D-32) only once **all** of these hold, and it is crawled live only after explicit authorization. For bips.dev, items 1 to 5 are in place and fetching is enabled since Checkpoint E2 (D-54); item 6 (authorization) is still open:
+A site is enabled in code (`FetchEnabled`, D-32) only once **all** of these hold, and it is crawled live only after explicit authorization. For all three sites items 1 to 5 are in place, and every live crawl so far had its own explicit authorization (item 6):
 
 1. robots.txt is fetched and enforced for every URL (POL-1). **Implemented in Milestone 3, Checkpoint B** (D-45, D-46).
 2. The per-domain rate limit is shared by all workers through Redis (POL-2). **Implemented in Milestone 3, Checkpoint B** (D-47).
@@ -404,6 +404,27 @@ Scope:
 
 ---
 
+## Sample data export (DEL-3, D-86)
+
+**Generated 2026-12-02**, read-only, with `crawlctl export` (one REPEATABLE READ READ ONLY transaction; the development database fingerprint was compared before and after and is unchanged). **Location:** a private directory outside the repository (`../bgw-sample-export-20261202/`, mode 700, files 600). **Never committed**, and not to be published: it contains scraped content and personal data.
+
+| Site | Exported | Eligible | Excluded (rule) | Multi-version | Crawls |
+|---|---|---|---|---|---|
+| bips.dev | 100 | 217 | none | 0 | 32 |
+| forkcast.org | 100 | 118 | none | 2 (extractor corrections, D-83) | 39–42 |
+| bitcointalk.org | 100 | 528 of 535 | 6 MOVED notices, 1 encoding anomaly (topic 34028) | 8 (3 source changes, 5 extractor corrections) | 35, 36 |
+
+All 300 documents pass the schema, match their recomputed content hashes and are reproducible from their stored raw pages; `crawlctl export-verify` checks the files offline. Selection rules, exclusions, change kinds, provenance and SHA-256s are in `manifest.json`.
+
+**Content reuse and personal data (unresolved; flagged before any distribution):**
+
+- **bips.dev:** each BIP has its own licence (`license` field); some declare none, which grants no reuse.
+- **forkcast.org:** no explicit reuse terms for transcripts and summaries; summaries and decisions are AI-generated, transcripts machine-generated (fields `editorial_provenance`, `transcript_provenance`). Strictest licence found: CC BY-SA 3.0 (`ethereum/pm`).
+- **bitcointalk.org:** forum posts belong to their authors; no separate terms of service were found.
+- **Personal data:** BIP author names (the extractor drops their e-mail addresses), some e-mail addresses in BIP `discussion` fields (10 exported BIPs), forum user names and contact details some users wrote into posts (3 exported topics), and Forkcast speaker names.
+
+**Instructor clarification needed before submission:** how to hand in the export privately (a restricted upload or link rather than the repository); whether a private hand-in satisfies DEL-3 ("sample data export") for content without explicit reuse terms; and whether the report may quote short, attributed excerpts. Until then the export is kept local and shared with no one.
+
 ## Sites B and C — feasibility assessment (M5 Checkpoint A, 2026-11-29)
 
 **Desk review only. No request was sent to gov.tools, bitcointalk.org or any other site for this assessment**, and nothing here authorizes a probe or a crawl. "Verified" below means recorded in this repository from the user's earlier manual checks (2026-11-25) or established by our own code and tests; everything else is an **unverified assumption** that the user must check by hand (in a browser, not with the crawler) before the site's adapter is built. Both candidates stay **provisional**.
@@ -554,7 +575,7 @@ Evidence gathered **manually by the user in a normal browser** and reviewed by t
 | Failures | **0**; no 401/403/407/429/451/511/5xx, no challenge (the word "captcha" in 3 pages is post text about faucets and registration) |
 | Site A | **unchanged** (220 pages, 217 versions, same version checksum before and after) |
 
-**Versioning evidence (real data).** The 11 pilot-2 topics (stored 2026-11-30) were fetched again in this crawl: **8 received version 2** — 2 because the posting-date fix removed the "Last edit" note from `posted`, 2 because of new replies (1 → 2 and 3 → 5 posts), 4 because their post text changed since the pilot (3 of them also had the edit note in a reply date) — and 3 were unchanged, so no version was created. Both versions of each changed topic stay readable in the API and the web UI.
+**Versioning evidence (real data).** The 11 pilot-2 topics (stored 2026-11-30) were fetched again in this crawl: **8 received version 2** and 3 were unchanged, so no version was created. Classified by the sample export (D-86), which re-extracts both stored raw pages with the current adapter: **3 source changes** (topics 5601219 and 5601164: new replies, 3 → 5 and 1 → 2 posts; 5600972: an edited post) and **5 extractor corrections** (the posting-date fix that removed "Last edit" notes, from `posted` in 2 topics and from reply dates in 3). This corrects the first reading recorded here, which counted 3 of the date-only changes as edited post text. Both versions of each changed topic stay readable in the API and the web UI.
 
 **Limitations (documented, accepted).**
 - **Source encoding anomaly:** topic 34028 (a 2011 post) contains repeatedly double-encoded text ("Ã¢â‚¬…"): the page as served carries UTF-8 byte sequences inside a page declared ISO-8859-1. The crawler decodes the declared charset correctly and reproduces the source faithfully; the anomaly is in the source.
@@ -565,7 +586,7 @@ Evidence gathered **manually by the user in a normal browser** and reviewed by t
 1. `pilot-watchdog.sh` should handle a leftover **stopped** helper container (reuse, or refuse with a clear message) instead of failing on the name conflict; `full-crawl.sh setup` already failed safe.
 2. The `setup` wait loop prints harmless "integer expression expected" warnings while the watchdog log does not exist yet.
 
-**Site C is complete** (SITE-4, Site C part of DEL-3 data). Site C stays stopped; any further crawl needs a new authorization. **Milestone 5 stays open:** Site B (gov.tools, SITE-3) is outstanding and still blocked (D-60).
+**Site C is complete** (SITE-4, Site C part of DEL-3 data). Site C stays stopped; any further crawl needs a new authorization. Site B was later replaced by Forkcast (D-79) and completed (section above).
 
 ### Site C pilot 2 (2026-11-30) — both stages passed, 15 of 15 authorized requests
 

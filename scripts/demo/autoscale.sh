@@ -8,8 +8,10 @@
 #
 # It
 #   1. starts postgres, redis, migrate, api, dispatcher, bench-server and ONE
-#      worker container from the existing images (Compose builds an image
-#      only if it is missing) and checks that a second autoscaler for the
+#      worker container from the EXISTING images: it stops before starting
+#      anything if one is missing (Compose would build it; "--no-build" is
+#      rejected by Compose v2.2.1) and fails if any image ID changed by the
+#      end of the run; then it checks that a second autoscaler for the
 #      same project is refused;
 #   2. runs the autoscaler (one JSON line per poll: pending/active tasks,
 #      actual/demanded/target workers, decision) and samples the crawl's
@@ -74,6 +76,25 @@ grep -v PASSWORD "$ENV_FILE" | grep -v '^#' >"$OUT/settings.env"
 
 # The autoscaler runs on the host: one small static binary, no image.
 (cd "$REPO" && go build -o "$OUT/autoscaler" ./cmd/autoscaler) || fail "building the autoscaler failed"
+
+# Never build: every image Compose would use for these services (and the
+# crawlctl tool) must already exist; their IDs must not change.
+SERVICES="postgres redis migrate api dispatcher bench-server worker crawlctl"
+image_ids() {
+	local image id
+	for image in $(dc config --images $SERVICES | sort -u); do
+		id=$(docker image inspect -f '{{.Id}}' "$image" 2>/dev/null) || {
+			echo "MISSING $image"
+			continue
+		}
+		echo "$image $id"
+	done
+}
+images_before=$(image_ids) || fail "listing the Compose images failed"
+echo "$images_before" >"$OUT/images-before.txt"
+! echo "$images_before" | grep -q '^MISSING' ||
+	fail "image(s) missing, refusing to build: $(echo "$images_before" | grep '^MISSING' | tr '\n' ' ')"
+log "all $(echo "$images_before" | wc -l | tr -d ' ') images present; nothing will be built"
 
 trap cleanup EXIT
 dc up -d --scale worker=1 postgres redis migrate api dispatcher bench-server worker >/dev/null 2>"$OUT/compose-up.log" ||
@@ -249,5 +270,8 @@ trap - EXIT
 cleanup
 after=$(dev_fingerprint)
 [ "$before" = "$after" ] && pass "development project unchanged" || fail "the development project changed"
+images_after=$(image_ids)
+echo "$images_after" >"$OUT/images-after.txt"
+[ "$images_before" = "$images_after" ] && pass "no image built or replaced (image IDs unchanged)" || fail "image IDs changed during the run"
 [ -z "$(docker ps -q --filter "label=com.docker.compose.project=$PROJECT")" ] && pass "project $PROJECT stopped (volumes kept)" || fail "containers of $PROJECT still running"
 log "DONE"

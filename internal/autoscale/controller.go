@@ -15,7 +15,8 @@ type Compose interface {
 	// container, so the metrics come from the targeted project.
 	APIAddress(ctx context.Context) (string, error)
 	// ImagesPresent fails unless every image the scaling command could
-	// need already exists locally, so scaling never builds or pulls one.
+	// need already exists locally. It is a preflight check: an image
+	// deleted after it returns would still be built or pulled by Compose.
 	ImagesPresent(ctx context.Context) error
 	// ScaleWorkers sets the number of HTTP worker containers.
 	ScaleWorkers(ctx context.Context, n int) error

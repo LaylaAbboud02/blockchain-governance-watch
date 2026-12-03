@@ -11,9 +11,10 @@
 //     any crawl queue, no running task and no unfinished crawl URL;
 //   - on missing, unhealthy, malformed or inconsistent metrics it does nothing.
 //
-// It never touches another service, never builds an image and never changes
-// the crawler: workers keep their graceful shutdown, the shared rate limiter
-// and every other safeguard.
+// It never touches another service, checks before each scaling command that
+// every image exists locally (a preflight check, so Compose has nothing to
+// build), and never changes the crawler: workers keep their graceful
+// shutdown, the shared rate limiter and every other safeguard.
 package autoscale
 
 import (

@@ -106,7 +106,9 @@ func (d DockerCompose) APIAddress(ctx context.Context) (string, error) {
 // ImagesPresent lists the images Compose would use for the worker service
 // (and its dependencies: "config --images worker" includes them) and checks
 // that each exists locally. Compose builds or pulls an image only when it is
-// missing, so a scaling command after this check uses the existing images.
+// missing, so a scaling command after this check uses the existing images,
+// unless an image is deleted concurrently in between (a preflight check, not
+// an absolute guarantee).
 //
 // This replaces "up --no-build": Compose v2.2.1 rejects --no-build for a
 // service that has "build:" but no "image:" ('invalid service "worker".

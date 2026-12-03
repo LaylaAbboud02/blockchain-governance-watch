@@ -1,6 +1,6 @@
 # Blockchain Governance Watch
 
-> **Phase 1 technical report (PDF): [reports/Blockchain_Governance_Watch_Phase_1_Report.pdf](reports/Blockchain_Governance_Watch_Phase_1_Report.pdf)**. It covers the theme and the three sites, the architecture, the URL lifecycle and crash-recovery diagrams, the data model, the technology choices, fault tolerance, the scaling benchmark and compliance.
+> **Phase 1 technical report (PDF): [reports/Blockchain_Governance_Watch_Phase_1_Report.pdf](reports/Blockchain_Governance_Watch_Phase_1_Report.pdf)**. It covers the theme and the three sites, the architecture, the URL lifecycle and crash-recovery diagrams, the data model, the technology choices, fault tolerance, the scaling benchmark, compliance and the optional automatic worker scaling (§8.1).
 
 A distributed, fault-tolerant web crawler for blockchain governance proposals, improvement proposals and technical discussions, with an authenticated REST API and a server-rendered web UI. Built in Go.
 
@@ -90,6 +90,54 @@ docker compose ps worker browser-worker
 ```
 
 The browser worker scales the same way (`--scale browser-worker=N`, `BROWSER_WORKER_CONCURRENCY` tabs each). Each browser container runs its own Chrome; on a Docker VM with about 2 GB, keep one.
+
+### Automatic scaling (optional bonus, D-87)
+
+`cmd/autoscaler` is a small host-side program, not a container. It polls the project's public `GET /health` and scales the HTTP `worker` service of one Compose project to match the plain-HTTP crawl queue. Run it from the repository root next to a running stack, passing the same Compose and env files the stack was started with:
+
+```bash
+go run ./cmd/autoscaler -project blockchain-governance-watch
+```
+
+The policy:
+
+- **Demand:** `ceil(pending / 25)` worker containers, kept between 1 and 4. `pending` counts the pending tasks in the `crawl` queue only. Browser tasks, scheduled tasks and retries don't add demand.
+- **Maximum:** 4 by default, configurable up to 8 (`AUTOSCALE_MAX_WORKERS`). Keep 4 on the current hardware: in the benchmark, 8 containers were no faster than 4 (15.6 s against 14.9 s, [docs/benchmark.md](docs/benchmark.md)), and each container uses memory in the ~2 GB Docker VM. A more powerful machine can configure more.
+- **Scale-up:** polls every 2 s and allows at most one scaling command every 10 s.
+- **Scale-down:** goes back to 1 worker only after 30 s with no crawl work at all. That means no waiting, scheduled, retrying or active task in either crawl queue, no running task, and no unfinished crawl URL for the dispatcher. Any activity, and any poll without usable metrics, restarts those 30 s.
+- **Extra capacity started by hand:** if you start more workers than the maximum (for example `--scale worker=6`), they are not removed while work is active. They are scaled down to the minimum only after the same 30 s of idleness.
+- **Work arriving at scale-down:** the decision uses the last idle sample. New work can arrive between that sample and the moment Compose stops the extra workers, a window of about one poll plus the command's duration. A removed worker that picked up a task then gets the normal graceful shutdown: Asynq stops taking new tasks, waits up to 10 s for running ones and returns any unfinished task to the queue for the remaining worker. If the container is killed after its 15 s grace period, the task's lease expires and Asynq's recovery retries it (about a minute, R-6). Writes are idempotent. Such a task is delayed or run again, and it stays subject to the existing retry limit (`CRAWL_MAX_RETRY`) and dead-letter queue like any other task: if its retries run out, it ends in the DLQ rather than disappearing. The demonstration did not exercise this window.
+- **Configuration:** the thresholds and intervals come from the `AUTOSCALE_*` variables in [.env.example](.env.example), each with validated bounds.
+
+Safeguards:
+
+- **No action on bad metrics:** a degraded, missing, malformed or inconsistent `/health` response means no scaling. So does a health report of more HTTP worker processes than running containers.
+- **Right project:** the API address comes from `docker compose -p PROJECT port api 8080`, so the metrics are this project's.
+- **Real container count:** `docker ps` supplies the actual count. A failed or partial scaling command is never taken as having reached its target.
+- **Only the worker service:** scaling runs `docker compose up -d --no-deps --no-recreate -t 15 --scale worker=N worker`. It touches no other service, recreates no running worker and gives removed workers their full 15 s graceful stop.
+- **Image preflight check (no builds):** before each scaling command, the autoscaler lists the images Compose would use for the worker and its dependencies (`docker compose config --images worker`) and checks that each exists locally. If one is missing, it takes no action and logs `no_action_image_missing`. Compose builds or pulls only missing images, so when they are all present nothing is built. This is a preflight check, not an absolute guarantee: an image deleted by someone else between the check and the scaling command (for example `docker image rm` or `docker image prune`) would be missing when Compose runs, and Compose would then build or pull it. `--no-build` is not used because Compose 2.2.1 rejects it for services that have `build:` but no `image:` (`invalid service "worker". Must specify either image or build`). The demonstration script applies the same check before starting the stack and verifies at the end that no image ID changed.
+- **One instance per project:** an exclusive `flock` in the temporary directory refuses a second autoscaler for the same project.
+- **Crawler safeguards unchanged:** the rate limiter, robots.txt, site stops and request budgets work exactly as before.
+
+Stop the autoscaler with Ctrl-C. It leaves the current worker count in place. It logs one JSON line per poll: pending, scheduled, retrying and active tasks, the backlog, the actual, demanded and target worker counts, and the decision with its reason.
+
+Demonstration on the local benchmark site (isolated project `bgw-m8`, existing images; stops the project's containers at the end but keeps its volumes):
+
+```bash
+EVIDENCE_DIR=../bgw-m10-evidence/autoscaling scripts/demo/autoscale.sh
+```
+
+The script starts the stack with one worker and checks that a second autoscaler for the project is refused. It then runs one full crawl of 900 slow pages (0.8–1.2 s each; a dispatch batch of 30 so the queue fills gradually; [autoscale.env](scripts/demo/autoscale.env)). Finally it checks the crawl and the graceful stop of the removed workers. Its evidence includes the autoscaler's JSON log, `timeline.csv` and `decisions.jsonl`, the database progress every 2 s (`progress.csv`), the worker logs and `transcript.txt`. Measured on 2026-12-03 (crawl 2):
+
+| Time (UTC) | Pending HTTP tasks | Decision |
+|---|---|---|
+| 17:22:27 | 26 | scale up 1 → 2 |
+| 17:22:31–35 | 56–86 | hold: cooldown (demand 3, then 4) |
+| 17:22:37 | 101 | scale up 2 → 4 (10 s after the first) |
+| 17:23:42 | 0 | crawl finished (75.7 s) |
+| 17:24:15 | 0 | scale down 4 → 1 after 30 s idle |
+
+All 901 URLs were done and 900 documents stored. There was no failure, duplicate fetch, duplicate server request, lost job or DLQ entry, and all 3 removed workers stopped gracefully. This shows the scaling works; it is not a performance measurement, since no fixed-worker comparison was run.
 
 ## Headless browser (Site B)
 
@@ -396,17 +444,18 @@ GitHub Actions ([.github/workflows/ci.yml](.github/workflows/ci.yml)) runs on ev
 - **Site C:** only the first page of each multi-page topic is stored (D-61). Topic 34028 holds double-encoded text from its source.
 - **Low-memory Docker:** on a Docker VM with about 2 GB, build the images one at a time ([Start the system](#start-the-system)).
 - **Flaky test:** one local timing test, `internal/ratelimit` `TestRateIsSharedAcrossWorkers`, fails intermittently on a loaded machine. It is pre-existing and not a limiter regression (architecture R-10).
-- **Autoscaling bonus:** not implemented.
+- **Autoscaling bonus (D-87):** `cmd/autoscaler` runs on the host and scales the HTTP `worker` service only. Browser workers are scaled by hand. Scale-down goes straight to the minimum, and only after 30 s of observed idleness. Work that arrives just after the last idle sample can be delayed or re-run by the graceful shutdown and recovery, under the existing retry and dead-letter rules. The image check is a preflight check: it cannot stop Compose building an image that is deleted concurrently, after the check. It was demonstrated on the local benchmark site, not on real sites. The Phase 1 report describes it in §8.1.
 
 ## Project layout
 
 ```
-cmd/            entry points: api, web, worker (also the browser worker), dispatcher, migrate, crawlctl, fixtureserver
-scripts/        bench/ scaling benchmark, demo/ fault-tolerance, versioning and browser-container demos, devdb/ backup and migration rehearsal, siteb/ and sitec/ live-crawl operations
+cmd/            entry points: api, web, worker (also the browser worker), dispatcher, migrate, crawlctl, fixtureserver, autoscaler (host-side)
+scripts/        bench/ scaling benchmark, demo/ fault-tolerance, versioning, browser-container and autoscaling demos, devdb/ backup and migration rehearsal, siteb/ and sitec/ live-crawl operations
 internal/
   config/       environment-variable configuration
   server/       logger and graceful HTTP server shared by the services
   api/          REST API handlers
+  autoscale/    host-side HTTP worker autoscaler: policy, /health parsing, Compose commands, per-project lock
   webui/        web UI handlers, templates and static files
   migrations/   SQL schema migrations (goose), embedded in the binary
   store/        PostgreSQL access (pgx, hand-written SQL)

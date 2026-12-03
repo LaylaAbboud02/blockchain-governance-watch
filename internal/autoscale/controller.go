@@ -14,6 +14,9 @@ type Compose interface {
 	// APIAddress is the host address published by the project's own api
 	// container, so the metrics come from the targeted project.
 	APIAddress(ctx context.Context) (string, error)
+	// ImagesPresent fails unless every image the scaling command could
+	// need already exists locally, so scaling never builds or pulls one.
+	ImagesPresent(ctx context.Context) error
 	// ScaleWorkers sets the number of HTTP worker containers.
 	ScaleWorkers(ctx context.Context, n int) error
 }
@@ -28,6 +31,7 @@ const (
 	ActionScaleDown  = "scale_down"
 	ActionNoMetrics  = "no_action_metrics_unavailable"
 	ActionScaleError = "scale_failed"
+	ActionNoImage    = "no_action_image_missing"
 )
 
 // Controller applies the policy, one Tick per interval. It is not safe for
@@ -131,6 +135,11 @@ func (c *Controller) tick(ctx context.Context, now time.Time) Result {
 	// Tick counts the containers again instead of assuming the target.
 	// A started scaling command is not interrupted by the autoscaler's own
 	// shutdown (it has its own timeout), so Compose never stops half-way.
+	if err := c.Compose.ImagesPresent(ctx); err != nil {
+		r.Reason = "not scaling to " + strconv.Itoa(r.Target) + ": " + err.Error()
+		r.Action, r.Target = ActionNoImage, actual
+		return r
+	}
 	c.lastScale = now
 	if err := c.Compose.ScaleWorkers(context.WithoutCancel(ctx), r.Target); err != nil {
 		r.Reason = "scaling to " + strconv.Itoa(r.Target) + " failed: " + err.Error()
@@ -148,7 +157,7 @@ func (c *Controller) log(now time.Time, r Result) {
 		return
 	}
 	level := slog.LevelInfo
-	if r.Action == ActionScaleError || r.Action == ActionNoMetrics {
+	if r.Action == ActionScaleError || r.Action == ActionNoMetrics || r.Action == ActionNoImage {
 		level = slog.LevelWarn
 	}
 	m := r.Metrics

@@ -92,10 +92,13 @@ func TestParseHealth(t *testing.T) {
 		code int
 		body string
 	}{
-		"HTTP 503":  {503, string(mustJSON(t, health(0, 0, 1)))},
-		"not JSON":  {200, "<html>"},
-		"truncated": {200, `{"status":"ok"`},
-		"empty":     {200, ""},
+		"HTTP 503":            {503, string(mustJSON(t, health(0, 0, 1)))},
+		"not JSON":            {200, "<html>"},
+		"truncated":           {200, `{"status":"ok"`},
+		"empty":               {200, ""},
+		"trailing garbage":    {200, string(mustJSON(t, health(0, 0, 1))) + "garbage"},
+		"trailing JSON value": {200, string(mustJSON(t, health(0, 0, 1))) + `{"status":"ok"}`},
+		"two bodies":          {200, string(mustJSON(t, health(0, 0, 1))) + "\n" + string(mustJSON(t, health(500, 0, 1)))},
 	} {
 		t.Run(name, func(t *testing.T) {
 			if _, err := ParseHealth(tc.code, []byte(tc.body)); !errors.Is(err, ErrMetrics) {
@@ -118,6 +121,23 @@ func TestFetchHealth(t *testing.T) {
 	if err != nil || m.Pending != 30 {
 		t.Fatalf("got %+v, %v", m, err)
 	}
+
+	// A redirect, even to a healthy /health elsewhere, is not followed.
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(health(500, 0, 1))
+	}))
+	defer other.Close()
+	redirect := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, other.URL+"/health", http.StatusFound)
+	}))
+	defer redirect.Close()
+	if _, err := FetchHealth(context.Background(), redirect.Client(), strings.TrimPrefix(redirect.URL, "http://")); !errors.Is(err, ErrMetrics) {
+		t.Fatalf("redirect: got %v, want ErrMetrics", err)
+	}
+	if redirect.Client().CheckRedirect != nil {
+		t.Fatal("FetchHealth changed the caller's client")
+	}
+
 	srv.Close()
 	if _, err := FetchHealth(context.Background(), srv.Client(), strings.TrimPrefix(srv.URL, "http://")); !errors.Is(err, ErrMetrics) {
 		t.Fatalf("unreachable API: got %v, want ErrMetrics", err)
@@ -178,8 +198,11 @@ type fakeCompose struct {
 	addr     string
 	addrErr  error
 	scaleErr error
+	imageErr error
 	scales   []int
 }
+
+func (f *fakeCompose) ImagesPresent(context.Context) error { return f.imageErr }
 
 func (f *fakeCompose) RunningWorkers(context.Context) (int, error) { return f.running, f.countErr }
 func (f *fakeCompose) APIAddress(context.Context) (string, error) {
@@ -414,6 +437,37 @@ func (p *partialCompose) ScaleWorkers(_ context.Context, n int) error {
 	return nil
 }
 
+func TestManualExcessCapacityIsNotRemovedWhileBusy(t *testing.T) {
+	// Six workers started by hand, above the maximum of four: kept while
+	// work is active, scaled down to the minimum only after sustained idleness.
+	h := newHarness(t, 6)
+	for i := 0; i < 30; i++ {
+		h.set(200, 16)
+		h.expect(h.step(2*time.Second), ActionHold, 6)
+	}
+	h.set(0, 0)
+	h.expect(h.step(2*time.Second), ActionHold, 6)
+	h.expect(h.step(30*time.Second), ActionScaleDown, 1)
+}
+
+func TestNoScalingWhenAnImageIsMissing(t *testing.T) {
+	h := newHarness(t, 1)
+	h.set(100, 4)
+	h.compose.imageErr = errors.New("image(s) not present locally, build them first: bgw-m8_worker")
+	for i := 0; i < 5; i++ {
+		r := h.step(2 * time.Second)
+		h.expect(r, ActionNoImage, 1)
+		if r.Target != 1 {
+			t.Fatalf("target %d, want the actual count", r.Target)
+		}
+	}
+	if len(h.compose.scales) != 0 {
+		t.Fatalf("scaled without the images: %v", h.compose.scales)
+	}
+	h.compose.imageErr = nil // built by a person: scaling resumes at once
+	h.expect(h.step(2*time.Second), ActionScaleUp, 4)
+}
+
 func TestScaleUpFromZeroWorkers(t *testing.T) {
 	h := newHarness(t, 0)
 	h.set(0, 0)
@@ -430,6 +484,8 @@ func TestDockerComposeCommands(t *testing.T) {
 				return "0.0.0.0:18080\n", nil
 			case args[0] == "ps":
 				return "aaa\nbbb\n", nil
+			case slices.Contains(args, "--images"):
+				return "redis:7-alpine\nbgw-m8_migrate\npostgres:17-alpine\nbgw-m8_worker\n", nil
 			}
 			return "", nil
 		}}
@@ -440,13 +496,23 @@ func TestDockerComposeCommands(t *testing.T) {
 	if a, err := d.APIAddress(ctx); err != nil || a != "127.0.0.1:18080" {
 		t.Fatalf("APIAddress = %q, %v", a, err)
 	}
+	if err := d.ImagesPresent(ctx); err != nil {
+		t.Fatal(err)
+	}
 	if err := d.ScaleWorkers(ctx, 3); err != nil {
 		t.Fatal(err)
 	}
 	want := []string{
 		"docker ps -q --no-trunc --filter label=com.docker.compose.project=bgw-m8 --filter label=com.docker.compose.service=worker --filter status=running",
 		"docker compose -p bgw-m8 --env-file bench.env -f docker-compose.yml port api 8080",
-		// Only the worker service; no other service started or recreated, no build flag.
+		// The images Compose would use for the worker (and its dependencies), each checked locally.
+		"docker compose -p bgw-m8 --env-file bench.env -f docker-compose.yml config --images worker",
+		"docker image inspect -f {{.Id}} redis:7-alpine",
+		"docker image inspect -f {{.Id}} bgw-m8_migrate",
+		"docker image inspect -f {{.Id}} postgres:17-alpine",
+		"docker image inspect -f {{.Id}} bgw-m8_worker",
+		// Only the worker service; no other service started or recreated. No
+		// --no-build: Compose v2.2.1 rejects it for build-only services.
 		"docker compose -p bgw-m8 --env-file bench.env -f docker-compose.yml up -d --no-deps --no-recreate -t 15 --scale worker=3 worker",
 	}
 	if !slices.Equal(calls, want) {
@@ -467,6 +533,27 @@ func TestDockerComposeCommands(t *testing.T) {
 	d.Run = func(context.Context, string, ...string) (string, error) { return "", errors.New("exit status 1") }
 	if err := d.ScaleWorkers(ctx, 2); err == nil {
 		t.Error("a failed compose command was not reported")
+	}
+	if err := d.ImagesPresent(ctx); err == nil {
+		t.Error("a failed config --images was not reported")
+	}
+
+	// One image missing: refused, naming it.
+	d.Run = func(_ context.Context, _ string, args ...string) (string, error) {
+		switch {
+		case slices.Contains(args, "--images"):
+			return "postgres:17-alpine\nbgw-m8_worker\n", nil
+		case slices.Contains(args, "bgw-m8_worker"):
+			return "", errors.New("Error: No such image: bgw-m8_worker")
+		}
+		return "sha256:abc\n", nil
+	}
+	if err := d.ImagesPresent(ctx); err == nil || !strings.Contains(err.Error(), "bgw-m8_worker") || strings.Contains(err.Error(), "postgres") {
+		t.Errorf("missing worker image: %v", err)
+	}
+	d.Run = func(context.Context, string, ...string) (string, error) { return "\n", nil }
+	if err := d.ImagesPresent(ctx); err == nil {
+		t.Error("an empty image list was accepted")
 	}
 }
 

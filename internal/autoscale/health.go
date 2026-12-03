@@ -87,6 +87,11 @@ func ParseHealth(statusCode int, body []byte) (Metrics, error) {
 	if err := dec.Decode(&h); err != nil {
 		return Metrics{}, metricsErr("malformed JSON: %v", err)
 	}
+	// Exactly one JSON value: anything after it, even valid JSON, is a
+	// malformed response.
+	if err := dec.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
+		return Metrics{}, metricsErr("unexpected data after the JSON body")
+	}
 	if h.Status != "ok" || h.Postgres.Status != "ok" || h.Redis.Status != "ok" {
 		return Metrics{}, metricsErr("unhealthy: status %q, postgres %q, redis %q", h.Status, h.Postgres.Status, h.Redis.Status)
 	}
@@ -145,8 +150,13 @@ func nonNegative(vs ...int) bool {
 	return true
 }
 
-// FetchHealth reads GET http://ADDR/health.
+// FetchHealth reads GET http://ADDR/health. Redirects are not followed:
+// the metrics must come from the project's own /health, so a 3xx answer
+// is rejected like any other non-200 status.
 func FetchHealth(ctx context.Context, client *http.Client, addr string) (Metrics, error) {
+	noRedirect := *client
+	noRedirect.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	client = &noRedirect
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+addr+"/health", nil)

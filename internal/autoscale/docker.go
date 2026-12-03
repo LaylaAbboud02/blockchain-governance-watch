@@ -103,10 +103,44 @@ func (d DockerCompose) APIAddress(ctx context.Context) (string, error) {
 	return net.JoinHostPort(host, port), nil
 }
 
+// ImagesPresent lists the images Compose would use for the worker service
+// (and its dependencies: "config --images worker" includes them) and checks
+// that each exists locally. Compose builds or pulls an image only when it is
+// missing, so a scaling command after this check uses the existing images.
+//
+// This replaces "up --no-build": Compose v2.2.1 rejects --no-build for a
+// service that has "build:" but no "image:" ('invalid service "worker".
+// Must specify either image or build'), which every service built from
+// this repository is.
+func (d DockerCompose) ImagesPresent(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, commandTimeout)
+	defer cancel()
+	out, err := d.Run(ctx, "docker", d.compose("config", "--images", WorkerService)...)
+	if err != nil {
+		return err
+	}
+	images := strings.Fields(out)
+	if len(images) == 0 {
+		return fmt.Errorf("compose listed no image for %s", WorkerService)
+	}
+	var missing []string
+	for _, image := range images {
+		// Any error, not only "No such image", fails closed.
+		if _, err := d.Run(ctx, "docker", "image", "inspect", "-f", "{{.Id}}", image); err != nil {
+			missing = append(missing, image)
+		}
+	}
+	if len(missing) > 0 {
+		return fmt.Errorf("image(s) not confirmed present locally (build them first): %s", strings.Join(missing, ", "))
+	}
+	return nil
+}
+
 // ScaleWorkers runs "docker compose up" for the worker service only:
 // --no-deps starts no other service, --no-recreate keeps the running
-// workers, existing images are used (Compose builds only a missing image),
-// and -t 15 gives a removed worker its full stop grace period (D-56).
+// workers, and -t 15 gives a removed worker its full stop grace period
+// (D-56). Call ImagesPresent first: with every image present, Compose
+// neither builds nor pulls.
 func (d DockerCompose) ScaleWorkers(ctx context.Context, n int) error {
 	ctx, cancel := context.WithTimeout(ctx, commandTimeout)
 	defer cancel()

@@ -157,7 +157,7 @@ func FetchHealth(ctx context.Context, client *http.Client, addr string) (Metrics
 	if err != nil {
 		return Metrics{}, metricsErr("GET /health: %v", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }() // read-only body: a close error changes nothing
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxHealthBytes))
 	if err != nil {
 		return Metrics{}, metricsErr("reading /health: %v", err)

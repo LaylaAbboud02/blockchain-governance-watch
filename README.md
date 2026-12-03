@@ -102,8 +102,11 @@ go run ./cmd/autoscaler -project blockchain-governance-watch
 The policy:
 
 - **Demand:** `ceil(pending / 25)` worker containers, kept between 1 and 4. `pending` counts the pending tasks in the `crawl` queue only. Browser tasks, scheduled tasks and retries don't add demand.
+- **Maximum:** 4 by default, configurable up to 8 (`AUTOSCALE_MAX_WORKERS`). Keep 4 on the current hardware: in the benchmark, 8 containers were no faster than 4 (15.6 s against 14.9 s, [docs/benchmark.md](docs/benchmark.md)), and each container uses memory in the ~2 GB Docker VM. A more powerful machine can configure more.
 - **Scale-up:** polls every 2 s and allows at most one scaling command every 10 s.
 - **Scale-down:** goes back to 1 worker only after 30 s with no crawl work at all. That means no waiting, scheduled, retrying or active task in either crawl queue, no running task, and no unfinished crawl URL for the dispatcher. Any activity, and any poll without usable metrics, restarts those 30 s.
+- **Extra capacity started by hand:** if you start more workers than the maximum (for example `--scale worker=6`), they are not removed while work is active. They are scaled down to the minimum only after the same 30 s of idleness.
+- **Work arriving at scale-down:** the decision uses the last idle sample. New work can arrive between that sample and the moment Compose stops the extra workers, a window of about one poll plus the command's duration. A removed worker that picked up a task then gets the normal graceful shutdown: Asynq stops taking new tasks, waits up to 10 s for running ones and returns any unfinished task to the queue for the remaining worker. If the container is killed after its 15 s grace period, the task's lease expires and Asynq's recovery retries it (about a minute, R-6). Writes are idempotent. So a task can be delayed or run again, but not lost. The demonstration did not exercise this window.
 - **Configuration:** the thresholds and intervals come from the `AUTOSCALE_*` variables in [.env.example](.env.example), each with validated bounds.
 
 Safeguards:
@@ -111,7 +114,8 @@ Safeguards:
 - **No action on bad metrics:** a degraded, missing, malformed or inconsistent `/health` response means no scaling. So does a health report of more HTTP worker processes than running containers.
 - **Right project:** the API address comes from `docker compose -p PROJECT port api 8080`, so the metrics are this project's.
 - **Real container count:** `docker ps` supplies the actual count. A failed or partial scaling command is never taken as having reached its target.
-- **Only the worker service:** scaling runs `docker compose up -d --no-deps --no-recreate -t 15 --scale worker=N worker`. It touches no other service, recreates no running worker, uses the existing image and gives removed workers their full 15 s graceful stop.
+- **Only the worker service:** scaling runs `docker compose up -d --no-deps --no-recreate -t 15 --scale worker=N worker`. It touches no other service, recreates no running worker and gives removed workers their full 15 s graceful stop.
+- **Never builds:** before each scaling command, the autoscaler lists the images Compose would use for the worker and its dependencies (`docker compose config --images worker`) and checks that each exists locally. If one is missing, it takes no action and logs `no_action_image_missing`. Compose builds or pulls only missing images, so with all of them present nothing is built. `--no-build` is not used because Compose 2.2.1 rejects it for services that have `build:` but no `image:` (`invalid service "worker". Must specify either image or build`). The demonstration script applies the same check before starting the stack and verifies at the end that no image ID changed.
 - **One instance per project:** an exclusive `flock` in the temporary directory refuses a second autoscaler for the same project.
 - **Crawler safeguards unchanged:** the rate limiter, robots.txt, site stops and request budgets work exactly as before.
 
@@ -440,7 +444,7 @@ GitHub Actions ([.github/workflows/ci.yml](.github/workflows/ci.yml)) runs on ev
 - **Site C:** only the first page of each multi-page topic is stored (D-61). Topic 34028 holds double-encoded text from its source.
 - **Low-memory Docker:** on a Docker VM with about 2 GB, build the images one at a time ([Start the system](#start-the-system)).
 - **Flaky test:** one local timing test, `internal/ratelimit` `TestRateIsSharedAcrossWorkers`, fails intermittently on a loaded machine. It is pre-existing and not a limiter regression (architecture R-10).
-- **Autoscaling bonus (D-87):** `cmd/autoscaler` runs on the host and scales the HTTP `worker` service only. Browser workers are scaled by hand. Scale-down goes straight to the minimum, and only after 30 s of complete idleness. It was demonstrated on the local benchmark site, not on real sites. The Phase 1 report PDF predates it.
+- **Autoscaling bonus (D-87):** `cmd/autoscaler` runs on the host and scales the HTTP `worker` service only. Browser workers are scaled by hand. Scale-down goes straight to the minimum, and only after 30 s of observed idleness. Work that arrives just after the last idle sample can be delayed or re-run by the graceful shutdown and recovery, but not lost. It was demonstrated on the local benchmark site, not on real sites. The Phase 1 report PDF predates it.
 
 ## Project layout
 

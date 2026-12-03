@@ -1,5 +1,7 @@
 # Blockchain Governance Watch
 
+> **Phase 1 technical report (PDF): [reports/Blockchain_Governance_Watch_Phase_1_Report.pdf](reports/Blockchain_Governance_Watch_Phase_1_Report.pdf)**. It covers the theme and the three sites, the architecture, the URL lifecycle and crash-recovery diagrams, the data model, the technology choices, fault tolerance, the scaling benchmark and compliance.
+
 A distributed, fault-tolerant web crawler for blockchain governance proposals, improvement proposals and technical discussions, with an authenticated REST API and a server-rendered web UI. Built in Go.
 
 > **Status: Phase 1 complete (M9, 2026-12-02).** Crawl runs flow from the API (`POST /crawls`, local test sites) or `crawlctl` through the dispatcher, the Asynq queues and scalable worker containers into PostgreSQL. Along the way: link discovery within crawl limits, robots.txt on every request, a per-domain rate limit shared by all workers, conditional (incremental) re-crawls, versioning, removed-page tracking, and a site-wide stop on 403s, bot challenges or repeated throttling. Plain-HTTP sites go to the `worker` containers, JavaScript sites to the `browser-worker` container (headless Chromium). The authenticated REST API (admin and viewer roles) and the web UI serve crawl progress, raw pages, documents and versions, full-text search with highlighted snippets, and the dead-letter queue with admin retry.
@@ -384,9 +386,9 @@ GitHub Actions ([.github/workflows/ci.yml](.github/workflows/ci.yml)) runs on ev
 
 ## Deliverables and known limitations
 
-- **Report:** the technical report (PDF) is prepared separately from this repository.
+- **Report:** [reports/Blockchain_Governance_Watch_Phase_1_Report.pdf](reports/Blockchain_Governance_Watch_Phase_1_Report.pdf) (PDF, in this repository).
 - **Video:** deferred by the instructor until after Phase 2. The demonstrations are scripted (`scripts/demo/`, `scripts/bench/`).
-- **Sample data export:** generated privately with `crawlctl export` and handed in privately, never committed ([Sample data export](#sample-data-export)).
+- **Sample data export:** generated privately with `crawlctl export` and kept outside Git, never committed. The instructor requires only the repository link; the export is available on request ([Sample data export](#sample-data-export)).
 - **Browser container security:** `browser-worker` runs with `seccomp=unconfined` so that Chrome keeps its own sandbox. That was accepted for local demonstration and testing only, so the container refuses real sites (`BROWSER_REAL_SITES` pinned to `false`, D-85).
 - **Real Site B crawls:** these use the authorized host browser worker (`scripts/siteb/crawl.sh`, [Headless browser](#headless-browser-site-b)).
 - **API and UI crawls:** limited to local test sites by design (D-68). Real sites are crawled only through `crawlctl` with their own authorization.
@@ -433,4 +435,5 @@ internal/
     forkcast/   Site B adapter (forkcast.org AllCoreDevs calls, rendered in the browser), sanitized snapshots and a synthetic archive
     production/ the sites the services know (bips.dev, forkcast.org and bitcointalk.org, enabled and needing `CRAWLER_CONTACT`; the local demo fixture, benchmark and synthetic Forkcast sites)
 docs/           architecture, requirements, compliance and the scaling benchmark
+reports/        the Phase 1 technical report (PDF)
 ```

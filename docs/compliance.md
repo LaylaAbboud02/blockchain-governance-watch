@@ -423,7 +423,7 @@ All 300 documents pass the schema, match their recomputed content hashes and are
 - **bitcointalk.org:** forum posts belong to their authors; no separate terms of service were found.
 - **Personal data:** BIP author names (the extractor drops their e-mail addresses), some e-mail addresses in BIP `discussion` fields (10 exported BIPs), forum user names and contact details some users wrote into posts (3 exported topics), and Forkcast speaker names.
 
-**Instructor clarification needed before submission:** how to hand in the export privately (a restricted upload or link rather than the repository); whether a private hand-in satisfies DEL-3 ("sample data export") for content without explicit reuse terms; and whether the report may quote short, attributed excerpts. Until then the export is kept local and shared with no one.
+**Submission (2026-12-03):** the instructor requires only the GitHub repository link, with the report in the repository. The export is therefore not handed in: it stays private outside Git and is available on request. The report quotes no scraped content beyond summary numbers, and its screenshots show synthetic test data only. Anyone who later asks for the export must be given the reuse and personal-data notes above.
 
 ## Sites B and C — feasibility assessment (M5 Checkpoint A, 2026-11-29)
 

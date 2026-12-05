@@ -60,7 +60,12 @@ func TestCorpusMeasurements(t *testing.T) {
 				s = &stat{flags: map[string]int{}}
 				bySite[d.Site] = s
 			}
+			samples := 0
 			for _, c := range Split(d, cfg) {
+				if os.Getenv("BGW_CHUNK_SAMPLES") != "" && cfg.Name == "A" && samples < 1 && slices.Contains(c.Flags, FlagForcedSplit) {
+					samples++
+					fmt.Printf("FORCED %s %s ord=%d tokens=%d path=%v: %.160q\n", d.Site, d.URL, c.Ord, c.Tokens, c.HeadingPath, c.Evidence)
+				}
 				if err := Verify(d, c); err != nil {
 					t.Fatalf("%s %s chunk %d: %v", cfg.Name, d.URL, c.Ord, err)
 				}

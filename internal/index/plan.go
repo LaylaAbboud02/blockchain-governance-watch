@@ -22,6 +22,9 @@ type Scope struct {
 	Configs    []string // "A", "B"
 	VersionIDs []int64  // empty: every eligible version; else only these (still eligible ones)
 	Limit      int      // at most this many versions per site (0: no limit)
+	// Sample picks the Limit versions per site in a deterministic,
+	// URL-hash order instead of page order: a spread, reproducible subset.
+	Sample bool
 }
 
 // PlanRow sums one site and configuration.
@@ -92,7 +95,8 @@ func BuildPlan(ctx context.Context, pool *pgxpool.Pool, cfg ai.Config, s Scope) 
 		return plan, err
 	}
 	rows, err := pool.Query(ctx, `SELECT v.id, p.site, p.url, v.title, v.blocks, v.fields
-		FROM document_versions v JOIN pages p ON p.id = v.page_id WHERE v.id = ANY($1) ORDER BY p.site, p.id`, ids)
+		FROM document_versions v JOIN pages p ON p.id = v.page_id WHERE v.id = ANY($1)
+		ORDER BY p.site, CASE WHEN $2 THEN md5(p.url) END, p.id`, ids, s.Sample)
 	if err != nil {
 		return plan, err
 	}

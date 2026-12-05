@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -249,7 +250,81 @@ func (ix *Indexer) IndexVersion(ctx context.Context, jobID int64, p Payload, pro
 		batch = append(batch, m)
 		batchTokens += m.tokens
 	}
-	return res, flush()
+	if err := flush(); err != nil {
+		return res, err
+	}
+	// Texts skipped because another job was embedding them: wait briefly,
+	// then retry the job later if they are still missing.
+	for wait := 0; ; wait++ {
+		left, _, err := ix.missingEmbeddings(ctx, v.ID, cfg.Name, p.Space)
+		if err != nil {
+			return res, err
+		}
+		n := 0
+		for _, m := range left {
+			if m.tokens <= ix.Cfg.EmbedMaxTokens*9/10 {
+				n++
+			}
+		}
+		if n == 0 {
+			return res, nil
+		}
+		if wait == 30 {
+			return res, &ai.Error{Class: ai.ClassRetryable, Message: fmt.Sprintf("%d texts are still being embedded by another job", n)}
+		}
+		select {
+		case <-ctx.Done():
+			return res, ctx.Err()
+		case <-time.After(time.Second):
+		}
+	}
+}
+
+// claimTTL bounds how long a claim blocks other jobs if its job crashed.
+const claimTTL = 5 * time.Minute
+
+// claim returns the texts of batch this job now holds: new claims and
+// expired ones (a crashed job's).
+func (ix *Indexer) claim(ctx context.Context, space string, batch []pending) ([]pending, error) {
+	hashes := make([]string, len(batch))
+	for i, b := range batch {
+		hashes[i] = b.hash
+	}
+	rows, err := ix.Pool.Query(ctx, `
+		INSERT INTO embedding_claims (space, text_hash, claimed_until)
+		SELECT $1, h, now() + $3::interval FROM unnest($2::text[]) h
+		ON CONFLICT (space, text_hash) DO UPDATE SET claimed_until = EXCLUDED.claimed_until
+		WHERE embedding_claims.claimed_until < now()
+		RETURNING text_hash`, space, hashes, claimTTL.String())
+	if err != nil {
+		return nil, err
+	}
+	got, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, err
+	}
+	mine := make(map[string]bool, len(got))
+	for _, h := range got {
+		mine[h] = true
+	}
+	out := batch[:0:0]
+	for _, b := range batch {
+		if mine[b.hash] {
+			out = append(out, b)
+		}
+	}
+	return out, nil
+}
+
+// release drops this job's claims (after the vectors were stored or the call failed).
+func (ix *Indexer) release(ctx context.Context, space string, batch []pending) {
+	hashes := make([]string, len(batch))
+	for i, b := range batch {
+		hashes[i] = b.hash
+	}
+	if _, err := ix.Pool.Exec(ctx, `DELETE FROM embedding_claims WHERE space = $1 AND text_hash = ANY($2)`, space, hashes); err != nil {
+		ix.Logger.Warn("releasing embedding claims failed; they expire on their own", "error", err)
+	}
 }
 
 func emit(ctx context.Context, prog *aijobs.Progress, kind string, data any) {
@@ -261,8 +336,14 @@ func emit(ctx context.Context, prog *aijobs.Progress, kind string, data any) {
 // embedBatch reserves the estimated cost, embeds a batch, validates and
 // stores the vectors, and settles the usage.
 func (ix *Indexer) embedBatch(ctx context.Context, jobID int64, space string, batch []pending) (n, tokens int, cost float64, err error) {
-	// Another job may have embedded some of these texts since this job
-	// started: never pay for them twice.
+	// Claim the texts first (embedding_claims): a text another job is
+	// embedding right now is skipped, and this job waits for it at the end.
+	// After claiming, the cache is checked again, so concurrent jobs never
+	// pay for the same text twice. No connection is held during the call.
+	if batch, err = ix.claim(ctx, space, batch); err != nil || len(batch) == 0 {
+		return 0, 0, 0, err
+	}
+	defer ix.release(context.WithoutCancel(ctx), space, batch)
 	if batch, err = ix.stillMissing(ctx, space, batch); err != nil || len(batch) == 0 {
 		return 0, 0, 0, err
 	}

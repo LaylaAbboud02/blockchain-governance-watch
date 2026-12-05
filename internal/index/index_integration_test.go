@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -204,4 +205,52 @@ func TestIndexingRejectsWrongDimensions(t *testing.T) {
 	if ai.ClassOf(err) != ai.ClassInvalid {
 		t.Errorf("other space: %v", err)
 	}
+}
+
+// TestConcurrentIndexingNeverEmbedsTwice runs both configurations of many
+// versions at once, all sharing texts (the worst case of Batch A's
+// duplicate-embedding finding): every distinct text is embedded exactly once.
+func TestConcurrentIndexingNeverEmbedsTwice(t *testing.T) {
+	f := newFixture(t, 1)
+	var ids []int64
+	for i := range 12 {
+		v := f.page(t, "bips", "https://bips.dev/"+string(rune('a'+i))+"/", sharedDoc("Unique text "+string(rune('a'+i))+" about deployments."))
+		ids = append(ids, v[0])
+	}
+	var wg sync.WaitGroup
+	errs := make(chan error, len(ids)*2)
+	for _, id := range ids {
+		for _, c := range []string{"A", "B"} {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				_, err := f.ix.IndexVersion(context.Background(), 0, Payload{VersionID: id, Config: c, Space: f.ix.Cfg.EmbeddingSpace()}, nil)
+				errs <- err
+			}()
+		}
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	var distinct, stored int
+	if err := f.pool.QueryRow(context.Background(), `SELECT count(DISTINCT embedding_hash), (SELECT count(*) FROM embeddings) FROM chunks`).Scan(&distinct, &stored); err != nil {
+		t.Fatal(err)
+	}
+	if stored != distinct {
+		t.Errorf("%d vectors stored for %d distinct texts", stored, distinct)
+	}
+	t.Logf("distinct texts %d, embedded inputs %d", distinct, f.prov.inputs.Load())
+	if got := f.prov.inputs.Load(); got != int64(distinct) {
+		t.Errorf("embedded %d inputs for %d distinct texts", got, distinct)
+	}
+}
+
+func sharedDoc(unique string) document.Document {
+	return document.Document{Title: "BIP", Fields: map[string]any{}, Blocks: []document.Block{
+		{Type: document.BlockParagraph, Text: "Shared paragraph about soft forks."},
+		{Type: document.BlockParagraph, Text: unique}}}
 }

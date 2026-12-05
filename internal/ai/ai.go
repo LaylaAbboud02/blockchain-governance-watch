@@ -1,0 +1,93 @@
+// Package ai is the provider-independent interface to embedding and language
+// models (D-90). Every model call in the system goes through a Provider, so
+// the model or provider can be swapped by configuration. Calls run only in
+// the ai-worker service, never in an HTTP handler (D-91).
+package ai
+
+import (
+	"context"
+	"encoding/json"
+)
+
+// Provider runs embedding and chat (LLM) requests.
+type Provider interface {
+	// Name identifies the provider in usage records ("mock", "openrouter").
+	Name() string
+	// Embed returns one vector per input, in input order.
+	Embed(ctx context.Context, req EmbedRequest) (EmbedResponse, error)
+	// Chat runs one chat completion, optionally constrained to a JSON schema.
+	Chat(ctx context.Context, req ChatRequest) (ChatResponse, error)
+}
+
+// Route restricts where a request may run (strict ZDR, D-92).
+type Route struct {
+	// Providers lists the only upstream providers allowed (for example
+	// "azure"); fallbacks to any other provider are disabled.
+	Providers []string
+	// MaxPromptPerMTok and MaxCompletionPerMTok cap the price in USD per
+	// million tokens; zero means no cap is sent.
+	MaxPromptPerMTok     float64
+	MaxCompletionPerMTok float64
+}
+
+// EmbedRequest asks for embeddings of Inputs.
+type EmbedRequest struct {
+	Model      string
+	Route      Route
+	Inputs     []string
+	Dimensions int // expected and requested dimensions
+}
+
+// EmbedResponse holds the vectors and the usage of one request.
+type EmbedResponse struct {
+	Vectors  [][]float32
+	Usage    Usage
+	Provider string // upstream provider that served the request
+	Model    string
+}
+
+// Message is one chat message.
+type Message struct {
+	Role    string `json:"role"` // "system", "user" or "assistant"
+	Content string `json:"content"`
+}
+
+// JSONSchema constrains a chat response to strict JSON.
+type JSONSchema struct {
+	Name   string
+	Schema json.RawMessage
+}
+
+// ChatRequest is one chat completion.
+type ChatRequest struct {
+	Model    string
+	Route    Route
+	Messages []Message
+	Schema   *JSONSchema
+	// Reasoning is the reasoning effort ("none", "low", ...); empty leaves
+	// the model default.
+	Reasoning   string
+	MaxTokens   int
+	Temperature *float64
+	Seed        *int
+}
+
+// ChatResponse is the model's reply.
+type ChatResponse struct {
+	Content      string
+	FinishReason string
+	Usage        Usage
+	Provider     string
+	Model        string
+}
+
+// Usage is what one request consumed, as the provider reported it.
+type Usage struct {
+	InputTokens     int
+	OutputTokens    int
+	ReasoningTokens int
+	// CostUSD is the cost the provider reported; CostReported is false when
+	// it reported none (the caller then estimates it from prices).
+	CostUSD      float64
+	CostReported bool
+}

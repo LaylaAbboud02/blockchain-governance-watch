@@ -15,6 +15,9 @@ import (
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/queue"
 )
 
+// DefaultTimeouts bound one task run per queue.
+var DefaultTimeouts = map[string]time.Duration{QueueIndex: 30 * time.Minute, QueueQuery: 2 * time.Minute}
+
 // TaskType is the Asynq task type of every AI job; the payload is the job ID.
 const TaskType = "ai:job"
 
@@ -252,4 +255,12 @@ func (r *Runner) RunReconciler(ctx context.Context, interval, staleAfter time.Du
 		case <-t.C:
 		}
 	}
+}
+
+// Get returns a job (with Submit and Events, the API's view of jobs).
+func (r *Runner) Get(ctx context.Context, id int64) (Job, error) { return r.Store.Get(ctx, id) }
+
+// Events returns a job's events after seq.
+func (r *Runner) Events(ctx context.Context, id int64, after int) ([]Event, error) {
+	return r.Store.Events(ctx, id, after)
 }

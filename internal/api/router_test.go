@@ -221,7 +221,7 @@ func newTestAPI(t *testing.T, creds *Credentials) *testAPI {
 	}}}
 	a.handler = NewRouter(Deps{Store: a.store, Inspector: a.inspector, Enqueuer: noEnqueue{},
 		RedisPing: func(context.Context) error { return a.redisErr }, Registry: registry, Accounts: accounts,
-		MaxRetry: 3, TaskTimeouts: queue.NewTaskTimeouts(30*time.Second, time.Minute)})
+		MaxRetry: 3, TaskTimeouts: queue.NewTaskTimeouts(30*time.Second, time.Minute), AI: finishedAI(creds)})
 	return a
 }
 
@@ -285,6 +285,11 @@ var routes = []route{
 	{"GET", "/documents/{id}/versions", "/documents/1/versions", "", RoleViewer},
 	{"GET", "/documents/{id}/versions/{version}", "/documents/1/versions/1", "", RoleViewer},
 	{"GET", "/search", "/search?q=bip", "", RoleViewer},
+	{"GET", "/search/hybrid", "/search/hybrid?q=bip&wait=0", "", RoleViewer},
+	{"GET", "/search/hybrid/{id}", "/search/hybrid/2", "", RoleViewer},
+	{"POST", "/ask", "/ask", `{"question":"Who wrote BIP 341?"}`, RoleViewer},
+	{"GET", "/ask/{id}", "/ask/1", "", RoleViewer},
+	{"GET", "/ask/{id}/events", "/ask/1/events", "", RoleViewer},
 	{"GET", "/dlq", "/dlq", "", RoleAdmin},
 	{"POST", "/dlq/{id}/retry", "/dlq/5/retry", "", RoleAdmin},
 }

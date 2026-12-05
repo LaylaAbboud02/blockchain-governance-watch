@@ -26,6 +26,7 @@ import (
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/config"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/index"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/queue"
+	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/rag"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/server"
 )
 
@@ -77,10 +78,14 @@ func run() error {
 	runner := &aijobs.Runner{
 		Store: aijobs.NewStore(pool), Client: client, Inspector: inspector, Logger: logger,
 		Policy:   queue.RetryPolicy{Base: aiCfg.RetryBaseDelay},
-		Timeouts: map[string]time.Duration{aijobs.QueueIndex: 30 * time.Minute, aijobs.QueueQuery: 2 * time.Minute},
+		Timeouts: aijobs.DefaultTimeouts,
 	}
 	ix := &index.Indexer{Pool: pool, Provider: provider, Ledger: aijobs.NewLedger(pool, aiCfg.BudgetUSD), Cfg: aiCfg, Logger: logger}
 	runner.Register(index.JobKind, ix.Handler())
+	if m, ok := provider.(*ai.Mock); ok {
+		m.Respond = rag.ExtractiveMock // answers without a model: the pipeline runs end to end offline
+	}
+	(&rag.Service{Pool: pool, Provider: provider, Ledger: ix.Ledger, Cfg: aiCfg, MaxAttempts: 2}).Register(runner)
 
 	mux := asynq.NewServeMux()
 	mux.Handle(aijobs.TaskType, runner)

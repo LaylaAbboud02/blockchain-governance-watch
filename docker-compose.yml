@@ -139,6 +139,8 @@ services:
       API_ADMIN_PASSWORD: ${API_ADMIN_PASSWORD:-}
       API_VIEWER_USER: ${API_VIEWER_USER:-}
       API_VIEWER_PASSWORD: ${API_VIEWER_PASSWORD:-}
+      # Active chunk configuration for search and questions (D-94).
+      AI_QUERY_CHUNK_CONFIG: ${AI_QUERY_CHUNK_CONFIG:-A}
     ports:
       # Localhost only: the API is for this machine (and the web UI over the
       # Compose network); Basic credentials need HTTPS beyond it (D-65).

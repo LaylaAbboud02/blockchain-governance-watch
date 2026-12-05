@@ -45,6 +45,27 @@ x-crawl-env: &crawl-env
   # browser queue (D-63, D-85).
   RENDER_TIMEOUT: ${RENDER_TIMEOUT:-60s}
 
+# AI settings (D-90 to D-95, see .env.example). The default provider is the
+# offline mock; real calls need AI_PROVIDER=openrouter and
+# AI_EXTERNAL_CALLS=authorized. Empty values mean the approved defaults.
+x-ai-env: &ai-env
+  LOG_LEVEL: ${LOG_LEVEL:-info}
+  DATABASE_URL: *database-url
+  REDIS_ADDR: redis:6379
+  AI_PROVIDER: ${AI_PROVIDER:-mock}
+  AI_EXTERNAL_CALLS: ${AI_EXTERNAL_CALLS:-}
+  AI_BUDGET_USD: ${AI_BUDGET_USD:-10}
+  AI_EMBED_MODEL: ${AI_EMBED_MODEL:-}
+  AI_EMBED_PROVIDERS: ${AI_EMBED_PROVIDERS:-}
+  AI_EMBED_DIMS: ${AI_EMBED_DIMS:-}
+  AI_EMBED_PRICE_IN: ${AI_EMBED_PRICE_IN:-}
+  AI_EXTRACT_MODEL: ${AI_EXTRACT_MODEL:-}
+  AI_EXTRACT_PROVIDERS: ${AI_EXTRACT_PROVIDERS:-}
+  AI_ANSWER_MODEL: ${AI_ANSWER_MODEL:-}
+  AI_ANSWER_PROVIDERS: ${AI_ANSWER_PROVIDERS:-}
+  AI_INDEX_CONCURRENCY: ${AI_INDEX_CONCURRENCY:-}
+  AI_QUERY_CONCURRENCY: ${AI_QUERY_CONCURRENCY:-}
+
 # Services that use the database start only after migrations succeed (D-21).
 x-depends-on-stores: &depends-on-stores
   postgres:
@@ -238,6 +259,32 @@ services:
         condition: service_healthy
       migrate:
         condition: service_completed_successfully
+
+  # Every embedding and LLM call runs here, never in the API (D-91). Queues
+  # ai-query and ai-index have separate concurrency. Only this service gets
+  # the OpenRouter key. No published port.
+  ai-worker:
+    build:
+      context: .
+      args:
+        SERVICE: aiworker
+    environment:
+      <<: *ai-env
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+    depends_on: *depends-on-stores
+    stop_grace_period: 40s
+    init: true
+
+  # Indexing operator tool: dry-run plans and job submission, never a model
+  # call (aictl index, aictl status). Run on demand (tools profile).
+  aictl:
+    build:
+      context: .
+      args:
+        SERVICE: aictl
+    profiles: ["tools"]
+    environment: *ai-env
+    depends_on: *depends-on-stores
 
   # Local demo only (D-38): serves a synthetic home page, the saved, licensed
   # BIP fixtures and bips.dev's recorded robots.txt, with ETag/Last-Modified

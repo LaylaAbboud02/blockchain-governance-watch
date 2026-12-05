@@ -261,6 +261,11 @@ func emit(ctx context.Context, prog *aijobs.Progress, kind string, data any) {
 // embedBatch reserves the estimated cost, embeds a batch, validates and
 // stores the vectors, and settles the usage.
 func (ix *Indexer) embedBatch(ctx context.Context, jobID int64, space string, batch []pending) (n, tokens int, cost float64, err error) {
+	// Another job may have embedded some of these texts since this job
+	// started: never pay for them twice.
+	if batch, err = ix.stillMissing(ctx, space, batch); err != nil || len(batch) == 0 {
+		return 0, 0, 0, err
+	}
 	inputs := make([]string, len(batch))
 	est := 0
 	for i, b := range batch {
@@ -327,4 +332,31 @@ func (ix *Indexer) Handler() aijobs.Handler {
 // DedupeKey identifies one indexing job.
 func DedupeKey(p Payload) string {
 	return fmt.Sprintf("%s:v%d:%s:c%d:%s", JobKind, p.VersionID, p.Config, chunk.Version, p.Space)
+}
+
+// stillMissing drops the texts that now have a vector in space.
+func (ix *Indexer) stillMissing(ctx context.Context, space string, batch []pending) ([]pending, error) {
+	hashes := make([]string, len(batch))
+	for i, b := range batch {
+		hashes[i] = b.hash
+	}
+	rows, err := ix.Pool.Query(ctx, `SELECT text_hash FROM embeddings WHERE space = $1 AND text_hash = ANY($2)`, space, hashes)
+	if err != nil {
+		return nil, err
+	}
+	have, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, err
+	}
+	done := make(map[string]bool, len(have))
+	for _, h := range have {
+		done[h] = true
+	}
+	out := batch[:0:0]
+	for _, b := range batch {
+		if !done[b.hash] {
+			out = append(out, b)
+		}
+	}
+	return out, nil
 }

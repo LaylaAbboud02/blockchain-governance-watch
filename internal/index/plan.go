@@ -190,6 +190,10 @@ func BuildPlan(ctx context.Context, pool *pgxpool.Pool, cfg ai.Config, s Scope) 
 			}
 		}
 	}
+	// All jobs of one configuration first: jobs of both configurations for
+	// the same version, run concurrently, would embed their shared texts
+	// twice before either is cached.
+	sort.SliceStable(plan.Payloads, func(i, j int) bool { return plan.Payloads[i].Config < plan.Payloads[j].Config })
 	sort.Slice(plan.Rows, func(i, j int) bool {
 		if plan.Rows[i].Config != plan.Rows[j].Config {
 			return plan.Rows[i].Config < plan.Rows[j].Config

@@ -97,10 +97,10 @@ func TestEmbeddingSpacesIsolateProvidersAndSettings(t *testing.T) {
 		return c
 	}
 	mock := load(nil)
-	real := load(map[string]string{"AI_PROVIDER": "openrouter", "AI_EXTERNAL_CALLS": "authorized", "OPENROUTER_API_KEY": "k"})
+	live := load(map[string]string{"AI_PROVIDER": "openrouter", "AI_EXTERNAL_CALLS": "authorized", "OPENROUTER_API_KEY": "k"})
 	spaces := map[string]string{
 		"mock":        mock.EmbeddingSpace(),
-		"openrouter":  real.EmbeddingSpace(),
+		"openrouter":  live.EmbeddingSpace(),
 		"other dims":  load(map[string]string{"AI_EMBED_DIMS": "512"}).EmbeddingSpace(),
 		"other model": load(map[string]string{"AI_EMBED_MODEL": "openai/text-embedding-3-large"}).EmbeddingSpace(),
 		"other route": load(map[string]string{"AI_EMBED_PROVIDERS": "openai"}).EmbeddingSpace(),

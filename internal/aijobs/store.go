@@ -307,3 +307,19 @@ func (s *Store) FailLost(ctx context.Context, id int64, reason string) error {
 		finished_at = now(), updated_at = now() WHERE id = $1 AND state IN ('pending', 'queued', 'running', 'retrying')`, id, reason)
 	return err
 }
+
+// Reset makes a failed or canceled job runnable again (pending, attempts
+// and error cleared), for an operator who resubmits the same work. It
+// returns false for a job in any other state.
+func (s *Store) Reset(ctx context.Context, id int64) (bool, error) {
+	tag, err := s.pool.Exec(ctx, `UPDATE ai_jobs SET state = 'pending', attempts = 0, error = NULL, error_class = NULL,
+		cancel_requested = false, result = NULL, started_at = NULL, finished_at = NULL, updated_at = now()
+		WHERE id = $1 AND state IN ('failed', 'canceled')`, id)
+	if err != nil {
+		return false, err
+	}
+	if tag.RowsAffected() == 0 {
+		return false, nil
+	}
+	return true, s.Event(ctx, id, "resubmitted", nil)
+}

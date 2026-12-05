@@ -98,10 +98,12 @@ func indexCmd(ctx context.Context, args []string, out io.Writer, pool *pgxpool.P
 	if err != nil {
 		return err
 	}
-	printPlan(out, plan, aiCfg)
+	report, err := formatPlan(plan, aiCfg)
+	if err != nil {
+		return err
+	}
 	if !*execute {
-		fmt.Fprintln(out, "\nDry run: nothing was submitted. Add -execute to submit the jobs.")
-		return nil
+		return write(out, report+"\nDry run: nothing was submitted. Add -execute to submit the jobs.\n")
 	}
 	if aiCfg.Provider != "mock" {
 		ledger := aijobs.NewLedger(pool, aiCfg.BudgetUSD)
@@ -133,9 +135,29 @@ func indexCmd(ctx context.Context, args []string, out io.Writer, pool *pgxpool.P
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(out, "\nSubmitted %d new indexing jobs, resubmitted %d failed or canceled ones (%d already queued or done).\n",
-		created, reset, len(plan.Payloads)-created-reset)
-	return nil
+	return write(out, report+fmt.Sprintf("\nSubmitted %d new indexing jobs, resubmitted %d failed or canceled ones (%d already queued or done).\n",
+		created, reset, len(plan.Payloads)-created-reset))
+}
+
+// write writes s, reporting a failed write (for example a closed pipe).
+func write(out io.Writer, s string) error {
+	_, err := io.WriteString(out, s)
+	return err
+}
+
+// table aligns rows into columns.
+func table(rows [][]string, flags uint) (string, error) {
+	var b strings.Builder
+	w := tabwriter.NewWriter(&b, 0, 0, 2, ' ', flags)
+	for _, r := range rows {
+		if _, err := io.WriteString(w, strings.Join(r, "\t")+"\t\n"); err != nil {
+			return "", err
+		}
+	}
+	if err := w.Flush(); err != nil {
+		return "", err
+	}
+	return b.String(), nil
 }
 
 func split(s string) []string {
@@ -148,18 +170,24 @@ func split(s string) []string {
 	return out
 }
 
-func printPlan(out io.Writer, plan index.Plan, aiCfg ai.Config) {
-	fmt.Fprintf(out, "Embedding space: %s (price $%.4f per million input tokens)\n\n", plan.Space, aiCfg.Embed.PriceInPerMTok)
-	w := tabwriter.NewWriter(out, 0, 0, 2, ' ', tabwriter.AlignRight)
-	fmt.Fprintln(w, "config\tsite\tdocuments\tto index\tchunks\tchunk tokens\tmax chunk\tuncached texts\tuncached tokens\test. USD\tunembeddable\t")
-	rows := append(plan.Rows, plan.Total)
-	for _, r := range rows {
-		fmt.Fprintf(w, "%s\t%s\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%.4f\t%d\t\n", r.Config, r.Site, r.Documents, r.ToIndex, r.Chunks,
-			r.ChunkTokens, r.MaxChunkTokens, r.UncachedTexts, r.UncachedTokens, r.EstimatedUSD, r.Unembeddable)
+func formatPlan(plan index.Plan, aiCfg ai.Config) (string, error) {
+	var b strings.Builder
+	fmt.Fprintf(&b, "Embedding space: %s (price $%.4f per million input tokens)\n\n", plan.Space, aiCfg.Embed.PriceInPerMTok)
+	rows := [][]string{{"config", "site", "documents", "to index", "chunks", "chunk tokens", "max chunk",
+		"uncached texts", "uncached tokens", "est. USD", "unembeddable"}}
+	for _, r := range append(plan.Rows, plan.Total) {
+		rows = append(rows, []string{r.Config, r.Site, strconv.Itoa(r.Documents), strconv.Itoa(r.ToIndex), strconv.Itoa(r.Chunks),
+			strconv.Itoa(r.ChunkTokens), strconv.Itoa(r.MaxChunkTokens), strconv.Itoa(r.UncachedTexts),
+			strconv.Itoa(r.UncachedTokens), fmt.Sprintf("%.4f", r.EstimatedUSD), strconv.Itoa(r.Unembeddable)})
 	}
-	_ = w.Flush()
-	fmt.Fprintf(out, "\nFlags: %s\nProvenance: %s\nTokens are estimates; the embedding cache is shared by both configurations.\n",
+	t, err := table(rows, tabwriter.AlignRight)
+	if err != nil {
+		return "", err
+	}
+	b.WriteString(t)
+	fmt.Fprintf(&b, "\nFlags: %s\nProvenance: %s\nTokens are estimates; the embedding cache is shared by both configurations.\n",
 		counts(plan.Total.Flags), counts(plan.Total.ProvenanceCount))
+	return b.String(), nil
 }
 
 func counts(m map[string]int) string {
@@ -179,30 +207,35 @@ func counts(m map[string]int) string {
 }
 
 func status(ctx context.Context, out io.Writer, pool *pgxpool.Pool, aiCfg ai.Config) error {
-	fmt.Fprintf(out, "Provider: %s; embedding space: %s\n\nJobs:\n", aiCfg.Provider, aiCfg.EmbeddingSpace())
+	var b strings.Builder
+	fmt.Fprintf(&b, "Provider: %s; embedding space: %s\n\nJobs:\n", aiCfg.Provider, aiCfg.EmbeddingSpace())
 	rows, err := pool.Query(ctx, `SELECT kind, state, count(*) FROM ai_jobs GROUP BY 1, 2 ORDER BY 1, 2`)
 	if err != nil {
 		return err
 	}
-	w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
+	var jobs [][]string
 	for rows.Next() {
 		var kind, state string
 		var n int
 		if err := rows.Scan(&kind, &state, &n); err != nil {
 			return err
 		}
-		fmt.Fprintf(w, "  %s\t%s\t%d\n", kind, state, n)
+		jobs = append(jobs, []string{"  " + kind, state, strconv.Itoa(n)})
 	}
 	if err := rows.Err(); err != nil {
 		return err
 	}
-	_ = w.Flush()
+	t, err := table(jobs, 0)
+	if err != nil {
+		return err
+	}
+	b.WriteString(t)
 	var chunks, vectors int
 	if err := pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM chunks), (SELECT count(*) FROM embeddings WHERE space = $1)`,
 		aiCfg.EmbeddingSpace()).Scan(&chunks, &vectors); err != nil {
 		return err
 	}
-	fmt.Fprintf(out, "\nStored chunks: %d; vectors in this space: %d\n\nUsage:\n", chunks, vectors)
+	fmt.Fprintf(&b, "\nStored chunks: %d; vectors in this space: %d\n\nUsage:\n", chunks, vectors)
 	rows, err = pool.Query(ctx, `SELECT operation, provider, model, count(*), coalesce(sum(input_tokens), 0),
 		coalesce(sum(output_tokens), 0), coalesce(sum(reasoning_tokens), 0), coalesce(sum(cost_usd), 0)::float8,
 		count(*) FILTER (WHERE state = 'reserved'), bool_and(cost_reported OR state <> 'settled')
@@ -210,8 +243,7 @@ func status(ctx context.Context, out io.Writer, pool *pgxpool.Pool, aiCfg ai.Con
 	if err != nil {
 		return err
 	}
-	w = tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(w, "  operation\tprovider\tmodel\trecords\tinput\toutput\treasoning\tcost USD\topen\tall costs reported")
+	usage := [][]string{{"  operation", "provider", "model", "records", "input", "output", "reasoning", "cost USD", "open", "all costs reported"}}
 	for rows.Next() {
 		var op, prov, model string
 		var n, in, outTok, reason, open int
@@ -220,16 +252,20 @@ func status(ctx context.Context, out io.Writer, pool *pgxpool.Pool, aiCfg ai.Con
 		if err := rows.Scan(&op, &prov, &model, &n, &in, &outTok, &reason, &cost, &open, &reported); err != nil {
 			return err
 		}
-		fmt.Fprintf(w, "  %s\t%s\t%s\t%d\t%d\t%d\t%d\t%.6f\t%d\t%v\n", op, prov, model, n, in, outTok, reason, cost, open, reported)
+		usage = append(usage, []string{"  " + op, prov, model, strconv.Itoa(n), strconv.Itoa(in), strconv.Itoa(outTok),
+			strconv.Itoa(reason), fmt.Sprintf("%.6f", cost), strconv.Itoa(open), strconv.FormatBool(reported)})
 	}
 	if err := rows.Err(); err != nil {
 		return err
 	}
-	_ = w.Flush()
+	if t, err = table(usage, 0); err != nil {
+		return err
+	}
+	b.WriteString(t)
 	spent, err := aijobs.NewLedger(pool, aiCfg.BudgetUSD).Spent(ctx)
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(out, "\nBudget: $%.6f spent or reserved of $%.2f\n", spent, aiCfg.BudgetUSD)
-	return nil
+	fmt.Fprintf(&b, "\nBudget: $%.6f spent or reserved of $%.2f\n", spent, aiCfg.BudgetUSD)
+	return write(out, b.String())
 }

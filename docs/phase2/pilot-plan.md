@@ -25,7 +25,11 @@ Account (to be done by the project owner in the OpenRouter settings, then confir
 - [ ] A dedicated API key with a **credit limit of $1** for the pilot (later raised for full indexing within $10), and a workspace budget if available.
 - [ ] The key stored only in `.env.phase2` (Git-ignored, mode 600), passed only to `ai-worker`.
 
-**Open verification (blocker if it fails):** OpenRouter documents the `provider` routing object for chat, responses and messages, not explicitly for `/embeddings`. Before any corpus text: one embedding request with a synthetic sentence, checking that the response names Azure and that the account-level ZDR enforcement applies. If strict ZDR cannot be shown for embeddings, stop and report.
+**Strict-ZDR verification before any corpus content (all three are required; a synthetic request alone is not evidence):**
+
+1. *Endpoint policy:* re-read OpenRouter's ZDR endpoint list and model endpoints on the day of the pilot: the exact model IDs, the Azure endpoints with `safety_retention: false`, prices, retirement dates and supported parameters (structured outputs and reasoning for GPT-6 Luna; `dimensions` only if text-embedding-3-large is used). Save the responses with the pilot evidence.
+2. *Account enforcement:* the project owner confirms the account and key settings above (ZDR enforced, "ZDR only", no training, no logging, key limit), with screenshots kept privately.
+3. *Observed routing:* synthetic, non-corpus requests to each endpoint (one embedding, one structured chat) whose responses report the Azure provider and the requested model, and whose generation records in the OpenRouter activity log show the same provider. OpenRouter documents the `provider` object for chat, responses and messages but not explicitly for `/embeddings`: if routing cannot be shown for embeddings by the request itself **and** by the account-level enforcement, stop and report; no corpus text is sent.
 
 ## 3. Input data and sample sizes
 

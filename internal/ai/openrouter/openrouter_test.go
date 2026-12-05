@@ -1,0 +1,173 @@
+package openrouter
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
+
+	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/ai"
+)
+
+var azure = ai.Route{Providers: []string{"azure"}, MaxPromptPerMTok: 0.02}
+
+// fake is a local stand-in for OpenRouter: it records the last request body
+// and answers with status and body.
+func fake(t *testing.T, status int, body string, header map[string]string) (*Client, *map[string]any) {
+	t.Helper()
+	var got map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer test-key" {
+			t.Errorf("Authorization header %q", r.Header.Get("Authorization"))
+		}
+		if err := json.NewDecoder(r.Body).Decode(&got); err != nil {
+			t.Errorf("request body: %v", err)
+		}
+		for k, v := range header {
+			w.Header().Set(k, v)
+		}
+		w.WriteHeader(status)
+		_, _ = w.Write([]byte(body))
+	}))
+	t.Cleanup(srv.Close)
+	return New(srv.URL, "test-key"), &got
+}
+
+func TestEmbedSendsStrictRoutingAndValidatesVectors(t *testing.T) {
+	c, got := fake(t, 200, `{"model":"openai/text-embedding-3-small","provider":"Azure",
+		"data":[{"index":1,"embedding":[0,1,0]},{"index":0,"embedding":[1,0,0]}],
+		"usage":{"prompt_tokens":12,"cost":0.00000024}}`, nil)
+	resp, err := c.Embed(context.Background(), ai.EmbedRequest{Model: "openai/text-embedding-3-small", Route: azure,
+		Inputs: []string{"a", "b"}, Dimensions: 3})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.Vectors[0][0] != 1 || resp.Vectors[1][1] != 1 {
+		t.Errorf("vectors not in input order: %v", resp.Vectors)
+	}
+	if resp.Usage.InputTokens != 12 || !resp.Usage.CostReported || resp.Usage.CostUSD != 0.00000024 {
+		t.Errorf("usage %+v", resp.Usage)
+	}
+	p := (*got)["provider"].(map[string]any)
+	if p["allow_fallbacks"] != false || p["require_parameters"] != true || p["data_collection"] != "deny" || p["zdr"] != true {
+		t.Errorf("routing %v", p)
+	}
+	if only := p["only"].([]any); len(only) != 1 || only[0] != "azure" {
+		t.Errorf("only %v", only)
+	}
+	if mp := p["max_price"].(map[string]any); mp["prompt"] != 0.02 {
+		t.Errorf("max_price %v", mp)
+	}
+	if _, ok := (*got)["dimensions"]; ok {
+		t.Error("dimensions sent although not requested")
+	}
+	if _, ok := (*got)["models"]; ok {
+		t.Error("a model fallback list must never be sent")
+	}
+}
+
+func TestEmbedRejectsBadResponses(t *testing.T) {
+	cases := map[string]struct {
+		body string
+		want ai.Class
+	}{
+		"wrong dimensions": {`{"provider":"Azure","data":[{"index":0,"embedding":[1,0]}]}`, ai.ClassBadResponse},
+		"missing vector":   {`{"provider":"Azure","data":[]}`, ai.ClassBadResponse},
+		"other provider":   {`{"provider":"OpenAI","data":[{"index":0,"embedding":[1,0,0]}]}`, ai.ClassPolicy},
+		"other model":      {`{"provider":"Azure","model":"openai/text-embedding-3-large","data":[{"index":0,"embedding":[1,0,0]}]}`, ai.ClassPolicy},
+		"undecodable":      {`{"data":`, ai.ClassBadResponse},
+		"error inside 200": {`{"error":{"code":402,"message":"Insufficient credits"}}`, ai.ClassCredits},
+		"repeated index":   {`{"provider":"Azure","data":[{"index":0,"embedding":[1,0,0]},{"index":0,"embedding":[1,0,0]}]}`, ai.ClassBadResponse},
+	}
+	for name, tc := range cases {
+		c, _ := fake(t, 200, tc.body, nil)
+		inputs := []string{"a"}
+		if name == "repeated index" {
+			inputs = []string{"a", "b"}
+		}
+		_, err := c.Embed(context.Background(), ai.EmbedRequest{Model: "openai/text-embedding-3-small", Route: azure, Inputs: inputs, Dimensions: 3})
+		if ai.ClassOf(err) != tc.want {
+			t.Errorf("%s: %v, want class %s", name, err, tc.want)
+		}
+	}
+}
+
+func TestErrorClassification(t *testing.T) {
+	cases := []struct {
+		status    int
+		header    map[string]string
+		want      ai.Class
+		wantAfter time.Duration
+	}{
+		{401, nil, ai.ClassAuth, 0},
+		{402, nil, ai.ClassCredits, 0},
+		{400, nil, ai.ClassInvalid, 0},
+		{404, nil, ai.ClassInvalid, 0}, // no endpoint satisfies the strict routing
+		{429, map[string]string{"Retry-After": "17"}, ai.ClassRateLimited, 17 * time.Second},
+		{502, nil, ai.ClassRetryable, 0},
+		{503, map[string]string{"Retry-After": "3"}, ai.ClassRetryable, 3 * time.Second},
+	}
+	for _, tc := range cases {
+		c, _ := fake(t, tc.status, `{"error":{"code":0,"message":"x"}}`, tc.header)
+		_, err := c.Chat(context.Background(), ai.ChatRequest{Model: "openai/gpt-6-luna", Route: azure})
+		var e *ai.Error
+		if !errors.As(err, &e) || e.Class != tc.want || e.Status != tc.status || e.RetryAfter != tc.wantAfter {
+			t.Errorf("HTTP %d: %v, want %s after %v", tc.status, err, tc.want, tc.wantAfter)
+		}
+	}
+}
+
+func TestChatSendsSchemaAndReasoning(t *testing.T) {
+	c, got := fake(t, 200, `{"model":"openai/gpt-6-luna","provider":"Azure","choices":[{"message":{"content":"{\"answer\":\"x\"}"},"finish_reason":"stop"}],
+		"usage":{"prompt_tokens":100,"completion_tokens":20,"completion_tokens_details":{"reasoning_tokens":5},"cost":0.00002}}`, nil)
+	temp := 0.0
+	resp, err := c.Chat(context.Background(), ai.ChatRequest{Model: "openai/gpt-6-luna", Route: azure, Reasoning: "none",
+		Messages: []ai.Message{{Role: "user", Content: "q"}}, Temperature: &temp,
+		Schema: &ai.JSONSchema{Name: "answer", Schema: json.RawMessage(`{"type":"object"}`)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.Content != `{"answer":"x"}` || resp.Usage.ReasoningTokens != 5 || resp.Usage.OutputTokens != 20 {
+		t.Errorf("response %+v", resp)
+	}
+	rf := (*got)["response_format"].(map[string]any)
+	js := rf["json_schema"].(map[string]any)
+	if rf["type"] != "json_schema" || js["strict"] != true || js["name"] != "answer" {
+		t.Errorf("response_format %v", rf)
+	}
+	if r := (*got)["reasoning"].(map[string]any); r["effort"] != "none" {
+		t.Errorf("reasoning %v", r)
+	}
+}
+
+func TestRetryAfterDate(t *testing.T) {
+	now := time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC)
+	if got := retryAfter(now.Add(90*time.Second).Format(http.TimeFormat), now); got != 90*time.Second {
+		t.Errorf("date Retry-After: %v", got)
+	}
+	if retryAfter("soon", now) != 0 {
+		t.Error("garbage Retry-After")
+	}
+}
+
+func TestProviderNeedsAuthorization(t *testing.T) {
+	cfg, err := ai.LoadConfig(func(k string) string {
+		return map[string]string{"AI_PROVIDER": "openrouter", "OPENROUTER_API_KEY": "k"}[k]
+	})
+	if err == nil {
+		t.Fatal("openrouter accepted without AI_EXTERNAL_CALLS=authorized")
+	}
+	if _, err := NewProvider(cfg); !errors.Is(err, ErrNotAuthorized) {
+		t.Errorf("NewProvider: %v", err)
+	}
+	cfg, err = ai.LoadConfig(func(string) string { return "" })
+	if err != nil || cfg.Provider != "mock" || cfg.EmbeddingSpace() != "mock:openai/text-embedding-3-small@azure/d1536" {
+		t.Errorf("default config %v, %v", cfg.EmbeddingSpace(), err)
+	}
+	if cfg.Answer.Route.MaxCompletionPerMTok != 0.5 || cfg.Extract.Reasoning != "none" || cfg.Answer.Reasoning != "low" {
+		t.Errorf("model defaults %+v %+v", cfg.Answer, cfg.Extract)
+	}
+}

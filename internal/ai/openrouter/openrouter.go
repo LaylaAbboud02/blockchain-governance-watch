@@ -1,0 +1,303 @@
+// Package openrouter implements ai.Provider with the OpenRouter HTTP API
+// (D-90, D-92). Every request carries strict routing: only the configured
+// providers, no fallbacks, ZDR endpoints only, no data collection, all
+// parameters supported, and a price cap. A response served by any other
+// provider is rejected as a policy violation.
+//
+// Tests use a local fake server (BaseURL); real calls need the user's
+// explicit authorization (ai.LoadConfig).
+package openrouter
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/ai"
+)
+
+// maxResponseBytes bounds a response body (64 embeddings of 3072 floats fit easily).
+const maxResponseBytes = 32 << 20
+
+// Client calls OpenRouter.
+type Client struct {
+	BaseURL    string // e.g. https://openrouter.ai/api/v1
+	APIKey     string
+	HTTPClient *http.Client
+	// RequestDimensions sends "dimensions" with embedding requests (needed
+	// only for a reduced-dimension model such as text-embedding-3-large).
+	RequestDimensions bool
+}
+
+// New returns a client with a bounded HTTP timeout.
+func New(baseURL, apiKey string) *Client {
+	return &Client{BaseURL: strings.TrimRight(baseURL, "/"), APIKey: apiKey, HTTPClient: &http.Client{Timeout: 2 * time.Minute}}
+}
+
+// Name implements ai.Provider.
+func (c *Client) Name() string { return "openrouter" }
+
+type providerPrefs struct {
+	Only              []string  `json:"only"`
+	AllowFallbacks    bool      `json:"allow_fallbacks"`
+	RequireParameters bool      `json:"require_parameters"`
+	DataCollection    string    `json:"data_collection"`
+	ZDR               bool      `json:"zdr"`
+	MaxPrice          *maxPrice `json:"max_price,omitempty"`
+}
+
+type maxPrice struct {
+	Prompt     float64 `json:"prompt,omitempty"`
+	Completion float64 `json:"completion,omitempty"`
+}
+
+// strictRouting builds the provider object of every request (D-92).
+func strictRouting(r ai.Route) (providerPrefs, error) {
+	if len(r.Providers) == 0 {
+		return providerPrefs{}, &ai.Error{Class: ai.ClassInvalid, Message: "strict routing needs at least one allowed provider"}
+	}
+	p := providerPrefs{Only: r.Providers, AllowFallbacks: false, RequireParameters: true, DataCollection: "deny", ZDR: true}
+	if r.MaxPromptPerMTok > 0 || r.MaxCompletionPerMTok > 0 {
+		p.MaxPrice = &maxPrice{Prompt: r.MaxPromptPerMTok, Completion: r.MaxCompletionPerMTok}
+	}
+	return p, nil
+}
+
+type usageJSON struct {
+	PromptTokens            int      `json:"prompt_tokens"`
+	CompletionTokens        int      `json:"completion_tokens"`
+	Cost                    *float64 `json:"cost"`
+	CompletionTokensDetails struct {
+		ReasoningTokens int `json:"reasoning_tokens"`
+	} `json:"completion_tokens_details"`
+}
+
+func (u usageJSON) usage() ai.Usage {
+	out := ai.Usage{InputTokens: u.PromptTokens, OutputTokens: u.CompletionTokens, ReasoningTokens: u.CompletionTokensDetails.ReasoningTokens}
+	if u.Cost != nil {
+		out.CostUSD, out.CostReported = *u.Cost, true
+	}
+	return out
+}
+
+type errorJSON struct {
+	Error *struct {
+		Code    any    `json:"code"`
+		Message string `json:"message"`
+	} `json:"error"`
+}
+
+// Embed implements ai.Provider.
+func (c *Client) Embed(ctx context.Context, req ai.EmbedRequest) (ai.EmbedResponse, error) {
+	prefs, err := strictRouting(req.Route)
+	if err != nil {
+		return ai.EmbedResponse{}, err
+	}
+	body := map[string]any{"model": req.Model, "input": req.Inputs, "encoding_format": "float", "provider": prefs}
+	if c.RequestDimensions {
+		body["dimensions"] = req.Dimensions
+	}
+	var resp struct {
+		Data []struct {
+			Embedding []float32 `json:"embedding"`
+			Index     int       `json:"index"`
+		} `json:"data"`
+		Model    string    `json:"model"`
+		Provider string    `json:"provider"`
+		Usage    usageJSON `json:"usage"`
+	}
+	if err := c.post(ctx, "/embeddings", body, &resp); err != nil {
+		return ai.EmbedResponse{}, err
+	}
+	if err := checkServed(resp.Provider, resp.Model, req.Route, req.Model); err != nil {
+		return ai.EmbedResponse{}, err
+	}
+	if len(resp.Data) != len(req.Inputs) {
+		return ai.EmbedResponse{}, &ai.Error{Class: ai.ClassBadResponse, Err: ai.ErrNoVectors,
+			Message: fmt.Sprintf("%d vectors for %d inputs", len(resp.Data), len(req.Inputs))}
+	}
+	out := ai.EmbedResponse{Vectors: make([][]float32, len(req.Inputs)), Usage: resp.Usage.usage(), Provider: resp.Provider, Model: resp.Model}
+	for _, d := range resp.Data {
+		if d.Index < 0 || d.Index >= len(out.Vectors) || out.Vectors[d.Index] != nil {
+			return ai.EmbedResponse{}, &ai.Error{Class: ai.ClassBadResponse, Message: fmt.Sprintf("bad or repeated vector index %d", d.Index)}
+		}
+		if _, err := ai.FormatVector(d.Embedding, req.Dimensions); err != nil {
+			return ai.EmbedResponse{}, &ai.Error{Class: ai.ClassBadResponse, Err: err}
+		}
+		out.Vectors[d.Index] = d.Embedding
+	}
+	return out, nil
+}
+
+// Chat implements ai.Provider.
+func (c *Client) Chat(ctx context.Context, req ai.ChatRequest) (ai.ChatResponse, error) {
+	prefs, err := strictRouting(req.Route)
+	if err != nil {
+		return ai.ChatResponse{}, err
+	}
+	body := map[string]any{"model": req.Model, "messages": req.Messages, "provider": prefs, "usage": map[string]bool{"include": true}}
+	if req.Schema != nil {
+		body["response_format"] = map[string]any{"type": "json_schema",
+			"json_schema": map[string]any{"name": req.Schema.Name, "strict": true, "schema": req.Schema.Schema}}
+	}
+	if req.Reasoning != "" {
+		body["reasoning"] = map[string]string{"effort": req.Reasoning}
+	}
+	if req.MaxTokens > 0 {
+		body["max_tokens"] = req.MaxTokens
+	}
+	if req.Temperature != nil {
+		body["temperature"] = *req.Temperature
+	}
+	if req.Seed != nil {
+		body["seed"] = *req.Seed
+	}
+	var resp struct {
+		Choices []struct {
+			Message struct {
+				Content string `json:"content"`
+			} `json:"message"`
+			FinishReason string `json:"finish_reason"`
+		} `json:"choices"`
+		Model    string    `json:"model"`
+		Provider string    `json:"provider"`
+		Usage    usageJSON `json:"usage"`
+	}
+	if err := c.post(ctx, "/chat/completions", body, &resp); err != nil {
+		return ai.ChatResponse{}, err
+	}
+	if err := checkServed(resp.Provider, resp.Model, req.Route, req.Model); err != nil {
+		return ai.ChatResponse{}, err
+	}
+	if len(resp.Choices) == 0 {
+		return ai.ChatResponse{}, &ai.Error{Class: ai.ClassBadResponse, Message: "no choices in the response"}
+	}
+	ch := resp.Choices[0]
+	return ai.ChatResponse{Content: ch.Message.Content, FinishReason: ch.FinishReason, Usage: resp.Usage.usage(),
+		Provider: resp.Provider, Model: resp.Model}, nil
+}
+
+// checkServed rejects a response from a provider or model the route does not
+// allow. An empty provider field is accepted (the request itself was
+// restricted); the pilot verifies what OpenRouter reports.
+func checkServed(provider, model string, r ai.Route, wantModel string) error {
+	if provider != "" {
+		ok := false
+		for _, p := range r.Providers {
+			slug, _, _ := strings.Cut(p, "/")
+			if strings.EqualFold(provider, slug) || strings.EqualFold(provider, p) {
+				ok = true
+				break
+			}
+		}
+		if !ok {
+			return &ai.Error{Class: ai.ClassPolicy, Message: fmt.Sprintf("served by provider %q, allowed %v", provider, r.Providers)}
+		}
+	}
+	if model != "" && !strings.HasPrefix(model, wantModel) {
+		return &ai.Error{Class: ai.ClassPolicy, Message: fmt.Sprintf("served by model %q, requested %q", model, wantModel)}
+	}
+	return nil
+}
+
+func (c *Client) post(ctx context.Context, path string, body any, out any) error {
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return &ai.Error{Class: ai.ClassInvalid, Err: err}
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.BaseURL+path, bytes.NewReader(buf))
+	if err != nil {
+		return &ai.Error{Class: ai.ClassInvalid, Err: err}
+	}
+	req.Header.Set("Authorization", "Bearer "+c.APIKey)
+	req.Header.Set("Content-Type", "application/json")
+	res, err := c.HTTPClient.Do(req)
+	if err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return &ai.Error{Class: ai.ClassRetryable, Err: err}
+	}
+	defer func() { _ = res.Body.Close() }()
+	data, err := io.ReadAll(io.LimitReader(res.Body, maxResponseBytes+1))
+	if err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return &ai.Error{Class: ai.ClassRetryable, Status: res.StatusCode, Err: err}
+	}
+	if len(data) > maxResponseBytes {
+		return &ai.Error{Class: ai.ClassBadResponse, Status: res.StatusCode, Message: "response too large"}
+	}
+	var e errorJSON
+	_ = json.Unmarshal(data, &e) // an error body is optional
+	if res.StatusCode != http.StatusOK || e.Error != nil {
+		status := res.StatusCode
+		msg := ""
+		if e.Error != nil {
+			msg = e.Error.Message
+			if code, ok := e.Error.Code.(float64); ok && status == http.StatusOK {
+				status = int(code) // an error reported inside a 200 response
+			}
+		}
+		return &ai.Error{Class: classify(status), Status: status, RetryAfter: retryAfter(res.Header.Get("Retry-After"), time.Now()), Message: msg}
+	}
+	if err := json.Unmarshal(data, out); err != nil {
+		return &ai.Error{Class: ai.ClassBadResponse, Status: res.StatusCode, Err: fmt.Errorf("decoding the response: %w", err)}
+	}
+	return nil
+}
+
+// classify maps an HTTP status to an error class.
+func classify(status int) ai.Class {
+	switch {
+	case status == http.StatusUnauthorized || status == http.StatusForbidden:
+		return ai.ClassAuth
+	case status == http.StatusPaymentRequired:
+		return ai.ClassCredits
+	case status == http.StatusTooManyRequests:
+		return ai.ClassRateLimited
+	case status == http.StatusRequestTimeout || status >= 500:
+		return ai.ClassRetryable
+	default: // 400, 404 (no endpoint satisfies the routing), 413, 422, ...
+		return ai.ClassInvalid
+	}
+}
+
+// retryAfter parses a Retry-After header: seconds or an HTTP date.
+func retryAfter(v string, now time.Time) time.Duration {
+	if v == "" {
+		return 0
+	}
+	if s, err := strconv.Atoi(strings.TrimSpace(v)); err == nil && s > 0 {
+		return time.Duration(s) * time.Second
+	}
+	if t, err := http.ParseTime(v); err == nil && t.After(now) {
+		return t.Sub(now)
+	}
+	return 0
+}
+
+// ErrNotAuthorized is returned when a real provider is built without authorization.
+var ErrNotAuthorized = errors.New("real model calls are not authorized (AI_EXTERNAL_CALLS)")
+
+// NewProvider builds the provider selected by cfg.
+func NewProvider(cfg ai.Config) (ai.Provider, error) {
+	switch cfg.Provider {
+	case "mock":
+		return &ai.Mock{}, nil
+	case "openrouter":
+		if cfg.ExternalCalls != ai.ExternalCallsAuthorized {
+			return nil, ErrNotAuthorized
+		}
+		return New(cfg.OpenRouterURL, cfg.OpenRouterKey), nil
+	}
+	return nil, fmt.Errorf("unknown AI provider %q", cfg.Provider)
+}

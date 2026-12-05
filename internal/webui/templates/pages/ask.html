@@ -1,0 +1,66 @@
+{{define "content"}}
+<div class="page-head"><h1>Ask</h1></div>
+<form method="post" action="/ask" class="card ask-form">
+  <input type="hidden" name="csrf" value="{{.Data.CSRF}}">
+  <div class="field field-grow">
+    <label for="question">Question</label>
+    <textarea id="question" name="question" rows="3" maxlength="1000" required placeholder="e.g. Which BIPs does BIP 341 depend on, and who authored them?" {{if not .Data.Job}}autofocus{{end}}>{{.Data.Question}}</textarea>
+  </div>
+  <div class="field">
+    <label for="site">Sources</label>
+    <select id="site" name="site">
+      <option value="">All sites</option>
+      {{range .Data.Sites}}<option value="{{.}}" {{if eq . $.Data.Site}}selected{{end}}>{{.}}</option>{{end}}
+    </select>
+  </div>
+  <div class="field">
+    <label for="config">Chunking</label>
+    <select id="config" name="config">
+      <option value="">Default</option>
+      <option value="A" {{if eq .Data.Config "A"}}selected{{end}}>A (400 tokens)</option>
+      <option value="B" {{if eq .Data.Config "B"}}selected{{end}}>B (800 tokens)</option>
+    </select>
+  </div>
+  <button type="submit" class="btn btn-primary">Ask</button>
+</form>
+<p class="hint">Answers use only the indexed sources and cite them; if the sources do not contain the answer, the system says so. Mode: RAG (GraphRAG arrives later).</p>
+
+{{with .Data.Error}}<div class="banner banner-error" role="alert">{{.}}</div>{{end}}
+
+{{with .Data.Job}}
+<section class="card ask-job" aria-live="polite">
+  {{if not $.Data.Finished}}
+  <h2>Working on question {{.JobID}}…</h2>
+  <ol class="ask-progress" data-ask-events="/ask/{{.JobID}}/events">
+    <li>Status: {{.Status}}</li>
+  </ol>
+  <p class="muted" data-ask-note>This page updates when the answer is ready. <a href="/ask/{{.JobID}}">Reload</a> to check now.</p>
+  {{else if eq .Status "succeeded"}}{{with .Result}}
+  <h2 class="ask-question">{{.Question}}</h2>
+  {{if .Answer.Answerable}}
+  <div class="ask-answer">
+    {{range .Answer.Claims}}<p>{{.Text}} {{range .Citations}}<a class="cite" href="#cite-{{.}}" aria-label="source {{.}}">[{{.}}]</a>{{end}}</p>{{end}}
+  </div>
+  {{with .Answer.Reason}}<p class="muted">Note: {{.}}</p>{{end}}
+  <h3>Sources</h3>
+  <ol class="citations">
+    {{range .Answer.Citations}}
+    <li id="cite-{{.N}}" class="citation">
+      <span class="cite-n">[{{.N}}]</span>
+      <a href="{{safeURL .URL}}" rel="noopener noreferrer" target="_blank">{{.Title}}</a>
+      <span class="muted">· {{.Site}}{{with .HeadingPath}} · {{joinPath .}}{{end}} · {{provenance .Provenance}}</span>
+      <blockquote class="snippet">{{.Snippet}}</blockquote>
+      <a class="muted" href="/documents/{{.DocumentID}}/versions/{{.Version}}">Stored version {{.Version}}</a>
+    </li>
+    {{end}}
+  </ol>
+  {{else}}
+  <div class="banner banner-warn" role="status"><b>{{.Answer.Text}}</b>{{with .Answer.Reason}} ({{.}}){{end}}</div>
+  {{end}}
+  <p class="muted">Chunking configuration {{.Config}} · {{len .Retrieval.Hits}} candidates retrieved.</p>
+  {{end}}{{else}}
+  <div class="banner banner-error" role="alert">The question could not be answered ({{.Status}}{{with .ErrorClass}}: {{.}}{{end}}). Try again later.</div>
+  {{end}}
+</section>
+{{end}}
+{{end}}

@@ -43,6 +43,9 @@ type fakeAPI struct {
 	searchTot  int
 	document   map[string]any
 	stopped    bool
+	askJob     map[string]any // GET /ask/{id}
+	askEvents  string         // GET /ask/{id}/events body
+	lastEvent  string         // Last-Event-ID the stream received
 }
 
 func newFakeAPI(t *testing.T) (*fakeAPI, *httptest.Server) {
@@ -151,6 +154,22 @@ func (f *fakeAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeJSONT(w, 200, map[string]any{"crawl_url_id": 3, "crawl_id": 7, "url": "http://fixture-server:8080/404/", "site": "bips-fixtures", "state": "queued"})
 	case r.URL.Path == "/dlq/9/retry":
 		apiErr(w, 409, "not_eligible", "crawl URL 9 belongs to bips, a real site")
+	case r.URL.Path == "/ask" && r.Method == "POST":
+		var b map[string]string
+		_ = json.Unmarshal(body, &b)
+		if b["mode"] != "rag" || b["question"] == "" {
+			apiErr(w, 400, "invalid_request", "bad question")
+			return
+		}
+		writeJSONT(w, 202, map[string]any{"job_id": 5, "kind": "ask", "status": "queued", "status_url": "/ask/5", "events_url": "/ask/5/events"})
+	case r.URL.Path == "/ask/5/events":
+		f.mu.Lock()
+		f.lastEvent = r.Header.Get("Last-Event-ID")
+		f.mu.Unlock()
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(w, f.askEvents)
+	case r.URL.Path == "/ask/5":
+		writeJSONT(w, 200, f.askJob)
 	case r.URL.Path == "/search":
 		if r.URL.Query().Get("q") == "bad(" {
 			apiErr(w, 400, "invalid_request", "q must not contain a NUL character")

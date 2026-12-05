@@ -16,6 +16,7 @@
       <nav class="main-nav" aria-label="Main">
         <a href="/" {{if eq .Nav "dashboard"}}aria-current="page"{{end}}>Dashboard</a>
         <a href="/search" {{if eq .Nav "search"}}aria-current="page"{{end}}>Search</a>
+        <a href="/ask" {{if eq .Nav "ask"}}aria-current="page"{{end}}>Ask</a>
         {{if .Session.IsAdmin}}<a href="/dlq" {{if eq .Nav "dlq"}}aria-current="page"{{end}}>Failed jobs</a>{{end}}
       </nav>
       <div class="user-box">

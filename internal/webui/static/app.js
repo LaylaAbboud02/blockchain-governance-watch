@@ -69,3 +69,44 @@
   var live = document.querySelectorAll('[data-live-src]');
   for (var i = 0; i < live.length; i++) { start(live[i]); }
 })();
+
+// Ask progress (Phase 2): the question page follows its job over
+// server-sent events from the web service (same origin, session cookie) and
+// reloads once the job has ended, so the final answer is rendered by the
+// server's escaped templates. EventSource reconnects by itself with
+// Last-Event-ID; nothing is recomputed on reconnection.
+(function () {
+  'use strict';
+  var list = document.querySelector('[data-ask-events]');
+  if (!list || !window.EventSource) { return; }
+  var labels = {
+    queued: 'Queued', started: 'Started', retrieving: 'Searching the sources…', retrieved: 'Sources selected',
+    generating: 'Writing a cited answer…', validating: 'Checking the citations…', retrying: 'Retrying after a temporary error…',
+    succeeded: 'Done', failed: 'Failed', canceled: 'Canceled'
+  };
+  var es = new EventSource(list.getAttribute('data-ask-events'));
+  function add(text) {
+    var li = document.createElement('li');
+    li.textContent = text;
+    list.appendChild(li);
+  }
+  Object.keys(labels).forEach(function (kind) {
+    es.addEventListener(kind, function (e) {
+      var text = labels[kind];
+      try {
+        var d = JSON.parse(e.data || '{}');
+        if (kind === 'retrieved' && d.context_chunks !== undefined) { text += ' (' + d.context_chunks + ' passages)'; }
+        if (kind === 'generating' && d.attempt > 1) { text += ' attempt ' + d.attempt; }
+      } catch (err) { /* progress text only */ }
+      add(text);
+      if (kind === 'succeeded' || kind === 'failed' || kind === 'canceled') {
+        es.close();
+        window.location.reload();
+      }
+    });
+  });
+  es.onerror = function () {
+    var note = document.querySelector('[data-ask-note]');
+    if (note && es.readyState === EventSource.CLOSED) { note.textContent = 'Live progress stopped. Reload the page to see the answer.'; }
+  };
+})();

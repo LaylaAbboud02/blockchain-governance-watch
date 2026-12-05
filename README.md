@@ -2,6 +2,8 @@
 
 > **Phase 1 technical report (PDF): [reports/Blockchain_Governance_Watch_Phase_1_Report.pdf](reports/Blockchain_Governance_Watch_Phase_1_Report.pdf)**. It covers the theme and the three sites, the architecture, the URL lifecycle and crash-recovery diagrams, the data model, the technology choices, fault tolerance, the scaling benchmark, compliance and the optional automatic worker scaling (§8.1).
 
+> **Phase 2 track: Track 1 — GraphRAG.** Phase 2 (RAG and GraphRAG) follows Track 1, GraphRAG, as defined in the Phase 2 assignment. Phase 2 work is in progress and will be developed on a separate `phase-2` branch; `main` holds the completed Phase 1 submission (tags `phase1-baseline` and `phase1-final`) and contains no Phase 2 functionality yet.
+
 A distributed, fault-tolerant web crawler for blockchain governance proposals, improvement proposals and technical discussions, with an authenticated REST API and a server-rendered web UI. Built in Go.
 
 > **Status: Phase 1 complete (M9, 2026-12-02).** Crawl runs flow from the API (`POST /crawls`, local test sites) or `crawlctl` through the dispatcher, the Asynq queues and scalable worker containers into PostgreSQL. Along the way: link discovery within crawl limits, robots.txt on every request, a per-domain rate limit shared by all workers, conditional (incremental) re-crawls, versioning, removed-page tracking, and a site-wide stop on 403s, bot challenges or repeated throttling. Plain-HTTP sites go to the `worker` containers, JavaScript sites to the `browser-worker` container (headless Chromium). The authenticated REST API (admin and viewer roles) and the web UI serve crawl progress, raw pages, documents and versions, full-text search with highlighted snippets, and the dead-letter queue with admin retry.

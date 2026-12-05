@@ -296,7 +296,7 @@ Source: `docs/assignment/Distributed Web Scraper — Phase 2 RAG and GraphRAG.pd
 | ID | Requirement | Source | Status |
 |---|---|---|---|
 | P2-GR-1 | Ontology in `graph/ontology.md` before coding: 4–8 node types with properties, 5–10 edge types with allowed source and target types, identity rules; only these types are allowed. | PDF p.3 | DONE — 6 node types, 8 edge types, identity and provenance rules (D-96). |
-| P2-GR-2 | Extraction per chunk as queued jobs, JSON matching the ontology, every response validated (invalid output rejected and logged); reuse Phase 1 fields; provenance per node and edge (chunk, version, URL, supporting text). | PDF p.3 | NOT STARTED — Milestone 2 (pilot prepared). |
+| P2-GR-2 | Extraction per chunk as queued jobs, JSON matching the ontology, every response validated (invalid output rejected and logged); reuse Phase 1 fields; provenance per node and edge (chunk, version, URL, supporting text). | PDF p.3 | IN PROGRESS — isolated pilot harness done (mock): queued jobs, strict schema, per-edge validation with reasons, evidence found in the stored chunk, deterministic edges from Phase 1 fields; graph storage and production extraction in Milestone 2. |
 | P2-GR-3 | Entity resolution with identity rules, aliases kept; hand-check 20 merges. | PDF p.3 | NOT STARTED — Milestone 2. |
 | P2-GR-4 | Plain PostgreSQL tables for nodes, edges, aliases and evidence; traversal with WITH RECURSIVE. | PDF p.3 | NOT STARTED — Milestone 2. |
 | P2-GR-5 | Updates: remove old-version evidence, re-extract, delete unsupported edges. | PDF p.3 | NOT STARTED — Milestone 2. |

@@ -18,7 +18,9 @@ Ready, all tested with the mock provider (CI green on `feat/phase2-m1-rag`): str
 | Persistent database | the pilot runs on the isolated Phase 2 database, which needs migrations 8 to 11 applied: **approval needed** (rehearsed on the restored backup; dumps stay restorable) |
 | Expected spend | ≈ $0.15; hard limits $1 (key) and $1 (application) |
 
-**Still to build before the extraction part of the pilot (first task of Batch C, mock-tested, no calls):** the extraction prompt and strict JSON schema from `graph/ontology.md`, output validation (types, endpoints, spans in the stored chunk), the pilot sample selection and the scoring of expected versus extracted edges. Embedding and answer pilots need nothing new.
+**Extraction pilot harness: built (mock-tested).** `aictl extract-sample` / `extract-run` / `extract-score`; prompt `internal/extract/prompts/extract_v1.md`; strict schema; per-edge validation against the ontology and the stored chunk; scoring with raw counts. Draft sample: 40 chunks (20 per configuration; BIP text 12, Forkcast summaries 8 and transcripts 8, forum posts 8, forum quotations 4) with 77 draft expected edges (DISCUSSES 49, TARGETS 18, SPECIFIES 5, REFERENCES 4, DEPENDS_ON 1; 22 chunks with none), kept privately outside Git (`../bgw-phase2-pilot-20261205/`) for the owner's review. Mock run: 40 of 40 jobs, 40 schema-valid, recall 0 of 77 for an all-empty answer (empty output cannot pass). Measured input: about 895 tokens per call (about 640 of instructions and schema), so the 40 calls cost at most $0.02.
+
+**Free models for a connectivity test (checked 2026-12-05):** the only free strict-ZDR endpoints are rerankers, image models, a tool-call router and Perplexity "decider" models; none offers chat with structured outputs or embeddings, and none is on Azure. They could show only that the key works, not that our routes are strict ZDR, so they are not proposed. The intended endpoints are unchanged: Azure, `safety_retention: false`, for both models. A synthetic test of the intended models costs under $0.001 but needs a small credit purchase.
 
 ## 1. Models and endpoints (verified on OpenRouter's public API, 2026-12-05; re-verify immediately before the pilot)
 
@@ -100,7 +102,7 @@ Update (chunker version 2, overlap within a source boundary, 2026-12-05): config
 
 **Deterministic, no model call:** the 870 metadata chunks per configuration (BIP authors, requires, replaces and proposed replacements, status; Forkcast call series, number and date; BitcoinTalk topics, starters and post dates), transcript speakers (PARTICIPATED_IN from `[time] Speaker:` prefixes) and forum posters (from `Post N by X` headings).
 
-**LLM extraction:** one call per content chunk of the chosen configuration (GPT-6 Luna on Azure, $0.10 / $0.50 per million tokens, reasoning off). Assumptions to verify in the extraction pilot: about 1,500 tokens of instructions and schema per call, about 250 output tokens on average (many chunks have few or no relations).
+**LLM extraction:** one call per content chunk of the chosen configuration (GPT-6 Luna on Azure, $0.10 / $0.50 per million tokens, reasoning off). Assumptions to verify in the extraction pilot: about 1,500 tokens of instructions and schema per call, about 250 output tokens on average (many chunks have few or no relations). Update: the built prompt measures about 640 tokens of instructions and schema, which lowers the estimates below to about $3.17 (A) and $2.27 (B); output size is still to be measured.
 
 | | Config A | Config B |
 |---|---:|---:|

@@ -246,3 +246,58 @@ func TestMigration8MakesDumpsRestorable(t *testing.T) {
 		t.Errorf("bgw_search_vector settings after reverting: %q, %v", config.String, err)
 	}
 }
+
+// TestMigrations9And10AddAISchema applies and reverts the Phase 2 chunk,
+// embedding and AI job tables (D-94, D-95, D-91, D-93) and checks the
+// constraints that protect vector compatibility and the budget ledger.
+func TestMigrations9And10AddAISchema(t *testing.T) {
+	testenv.ResetDatabase(t)
+	ctx := context.Background()
+	db, err := sql.Open("pgx", testenv.DatabaseURL(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	provider, err := migrations.NewProvider(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if _, err := provider.Up(ctx); err != nil {
+			t.Errorf("restoring latest schema: %v", err)
+		}
+	})
+	if _, err := provider.DownTo(ctx, 8); err != nil {
+		t.Fatalf("reverting to version 8: %v", err)
+	}
+	var tables int
+	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM information_schema.tables
+		WHERE table_name IN ('chunks', 'embeddings', 'ai_jobs', 'ai_job_events', 'ai_usage')`).Scan(&tables); err != nil || tables != 0 {
+		t.Fatalf("after reverting: %d Phase 2 tables, %v", tables, err)
+	}
+	if _, err := provider.UpTo(ctx, 10); err != nil {
+		t.Fatalf("applying migrations 9 and 10: %v", err)
+	}
+
+	// A vector must have the declared number of dimensions.
+	if _, err := db.ExecContext(ctx, `INSERT INTO embeddings (space, text_hash, dims, embedding)
+		VALUES ('s', 'h1', 3, '[1,0,0]'::vector)`); err != nil {
+		t.Fatalf("valid embedding: %v", err)
+	}
+	if _, err := db.ExecContext(ctx, `INSERT INTO embeddings (space, text_hash, dims, embedding)
+		VALUES ('s', 'h2', 3, '[1,0]'::vector)`); err == nil {
+		t.Error("an embedding with the wrong number of dimensions was accepted")
+	}
+	var distance float64
+	if err := db.QueryRowContext(ctx, `SELECT embedding <=> '[0,1,0]'::vector FROM embeddings WHERE text_hash = 'h1'`).Scan(&distance); err != nil || distance != 1 {
+		t.Errorf("cosine distance: %v, %v; want 1", distance, err)
+	}
+	// A settled usage row needs a cost; a reserved one must not have one.
+	if _, err := db.ExecContext(ctx, `INSERT INTO ai_usage (operation, provider, model, state, reserved_usd)
+		VALUES ('embed', 'mock', 'm', 'settled', 0.01)`); err == nil {
+		t.Error("a settled usage row without a cost was accepted")
+	}
+	if _, err := db.ExecContext(ctx, `INSERT INTO ai_jobs (kind, queue, payload, max_attempts) VALUES ('x', 'other', '{}', 1)`); err == nil {
+		t.Error("a job on an unknown queue was accepted")
+	}
+}

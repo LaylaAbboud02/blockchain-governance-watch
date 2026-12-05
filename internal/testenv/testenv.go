@@ -142,7 +142,8 @@ func ResetDatabase(t testing.TB) *pgxpool.Pool {
 	}
 	t.Cleanup(pool.Close)
 	if _, err := pool.Exec(ctx,
-		`TRUNCATE site_stops, page_links, document_versions, fetches, pages, crawl_urls, crawls RESTART IDENTITY CASCADE`); err != nil {
+		`TRUNCATE site_stops, page_links, document_versions, fetches, pages, crawl_urls, crawls,
+			chunks, embeddings, ai_usage, ai_job_events, ai_jobs RESTART IDENTITY CASCADE`); err != nil {
 		t.Fatalf("truncating: %v", err)
 	}
 	return pool

@@ -12,10 +12,12 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/ai"
+	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/ai/openrouter"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/aijobs"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/chunk"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/document"
@@ -261,4 +263,58 @@ func sharedDoc(unique string) document.Document {
 	return document.Document{Title: "BIP", Fields: map[string]any{}, Blocks: []document.Block{
 		{Type: document.BlockParagraph, Text: "Shared paragraph about soft forks."},
 		{Type: document.BlockParagraph, Text: unique}}}
+}
+
+// TestClaimsSurviveCrashesAndLongCalls: an expired claim (its job crashed)
+// is taken over; a live claim makes the job retry no sooner than its expiry,
+// so a crashed job's claims never exhaust another job's attempts; and the
+// claim lifetime exceeds the longest provider call.
+func TestClaimsSurviveCrashesAndLongCalls(t *testing.T) {
+	if claimTTL <= openrouter.RequestTimeout+30*time.Second {
+		t.Fatalf("claim lifetime %s must exceed the provider request timeout %s with a margin", claimTTL, openrouter.RequestTimeout)
+	}
+	f := newFixture(t, 1)
+	ctx := context.Background()
+	id := f.page(t, "bips", "https://bips.dev/341/", bipDoc(""))
+	payload := Payload{Chunker: chunk.Version, VersionID: id[0], Config: "A", Space: f.ix.Cfg.EmbeddingSpace()}
+	// Chunk the version, then put claims on two of its texts: one expired
+	// (a crashed job's), one live for 3 s (a job still running or just crashed).
+	plan, err := BuildPlan(ctx, f.pool, f.ix.Cfg, Scope{Configs: []string{"A"}})
+	if err != nil || len(plan.Payloads) != 1 {
+		t.Fatal(err)
+	}
+	v, err := f.ix.loadVersion(ctx, id[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	chunks := chunk.Split(v.Doc, chunk.ConfigA)
+	if _, err := f.ix.writeChunks(ctx, v, chunk.ConfigA, chunks); err != nil {
+		t.Fatal(err)
+	}
+	space := f.ix.Cfg.EmbeddingSpace()
+	expired, live := chunks[0].EmbeddingHash(), chunks[1].EmbeddingHash()
+	if _, err := f.pool.Exec(ctx, `INSERT INTO embedding_claims (space, text_hash, claimed_until) VALUES
+		($1, $2, now() - interval '1 minute'), ($1, $3, now() + interval '3 seconds')`, space, expired, live); err != nil {
+		t.Fatal(err)
+	}
+	f.ix.ClaimWait = time.Second
+	_, err = f.ix.IndexVersion(ctx, 0, payload, nil)
+	after := ai.RetryAfterOf(err)
+	if ai.ClassOf(err) != ai.ClassRetryable || after < time.Second || after > 5*time.Second {
+		t.Fatalf("waiting on a live claim: %v (Retry-After %s)", err, after)
+	}
+	var have bool
+	if err := f.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM embeddings WHERE space = $1 AND text_hash = $2)`, space, expired).Scan(&have); err != nil || !have {
+		t.Errorf("the expired claim was not taken over: %v", err)
+	}
+	time.Sleep(after)
+	if _, err := f.ix.IndexVersion(ctx, 0, payload, nil); err != nil {
+		t.Fatalf("after the live claim expired: %v", err)
+	}
+	var claims, missing int
+	if err := f.pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM embedding_claims),
+		(SELECT count(*) FROM chunks c LEFT JOIN embeddings e ON e.space = $1 AND e.text_hash = c.embedding_hash WHERE e.text_hash IS NULL)`,
+		space).Scan(&claims, &missing); err != nil || claims != 0 || missing != 0 {
+		t.Errorf("%d claims left, %d chunks without a vector, %v", claims, missing, err)
+	}
 }

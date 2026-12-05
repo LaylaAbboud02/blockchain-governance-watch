@@ -59,6 +59,9 @@ type Indexer struct {
 	Ledger   *aijobs.Ledger
 	Cfg      ai.Config
 	Logger   *slog.Logger
+	// ClaimWait is how long a job waits for texts another job is embedding
+	// before it retries later (default 30 s).
+	ClaimWait time.Duration
 }
 
 // Version is one stored document version with its page.
@@ -262,23 +265,36 @@ func (ix *Indexer) IndexVersion(ctx context.Context, jobID int64, p Payload, pro
 		return res, err
 	}
 	// Texts skipped because another job was embedding them: wait briefly,
-	// then retry the job later if they are still missing.
-	for wait := 0; ; wait++ {
+	// then retry the job after the other job's claims expire at the latest
+	// (a crashed job's claims block for at most claimTTL).
+	wait := ix.ClaimWait
+	if wait <= 0 {
+		wait = 30 * time.Second
+	}
+	deadline := time.Now().Add(wait)
+	for {
 		left, _, err := ix.missingEmbeddings(ctx, v.ID, cfg.Name, p.Space)
 		if err != nil {
 			return res, err
 		}
-		n := 0
+		var hashes []string
 		for _, m := range left {
 			if m.tokens <= ix.Cfg.EmbedMaxTokens*9/10 {
-				n++
+				hashes = append(hashes, m.hash)
 			}
 		}
-		if n == 0 {
+		if len(hashes) == 0 {
 			return res, nil
 		}
-		if wait == 30 {
-			return res, &ai.Error{Class: ai.ClassRetryable, Message: fmt.Sprintf("%d texts are still being embedded by another job", n)}
+		if time.Now().After(deadline) {
+			var secs float64
+			if err := ix.Pool.QueryRow(ctx, `SELECT coalesce(extract(epoch FROM max(claimed_until) - now()), 0)::float8
+				FROM embedding_claims WHERE space = $1 AND text_hash = ANY($2)`, p.Space, hashes).Scan(&secs); err != nil {
+				return res, err
+			}
+			remaining := time.Duration(secs * float64(time.Second))
+			return res, &ai.Error{Class: ai.ClassRetryable, RetryAfter: max(remaining, 0) + time.Second,
+				Message: fmt.Sprintf("%d texts are being embedded by another job (claims expire within %s)", len(hashes), remaining.Round(time.Second))}
 		}
 		select {
 		case <-ctx.Done():
@@ -288,7 +304,9 @@ func (ix *Indexer) IndexVersion(ctx context.Context, jobID int64, p Payload, pro
 	}
 }
 
-// claimTTL bounds how long a claim blocks other jobs if its job crashed.
+// claimTTL bounds how long a claim blocks other jobs if its job crashed. It
+// must exceed the longest provider call (openrouter.RequestTimeout, 2 min),
+// so a live call never loses its claim; a test enforces it.
 const claimTTL = 5 * time.Minute
 
 // claim returns the texts of batch this job now holds: new claims and

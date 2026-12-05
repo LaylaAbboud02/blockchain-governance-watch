@@ -36,9 +36,13 @@ type Client struct {
 	RequestDimensions bool
 }
 
+// RequestTimeout bounds one HTTP request, including reading the response.
+// Embedding claims must outlive it (index.claimTTL).
+const RequestTimeout = 2 * time.Minute
+
 // New returns a client with a bounded HTTP timeout.
 func New(baseURL, apiKey string) *Client {
-	return &Client{BaseURL: strings.TrimRight(baseURL, "/"), APIKey: apiKey, HTTPClient: &http.Client{Timeout: 2 * time.Minute}}
+	return &Client{BaseURL: strings.TrimRight(baseURL, "/"), APIKey: apiKey, HTTPClient: &http.Client{Timeout: RequestTimeout}}
 }
 
 // Name implements ai.Provider.

@@ -11,6 +11,13 @@
 # Every ${VAR:-default} below is a LOCAL-DEVELOPMENT-ONLY default so the stack
 # starts from a clean checkout with one command. Override any of them in a
 # .env file (see .env.example). Never use these defaults outside local development.
+#
+# Phase 2 (D-89): PostgreSQL runs the pinned pgvector image, which a Phase 1
+# data volume (postgres:17-alpine) must never be opened with. BGW_DATA_ENV is
+# therefore REQUIRED: every Compose command fails until it is set, and a
+# Phase 1 .env does not set it. Phase 2 runs as the isolated project bgw-p2
+# through scripts/phase2/compose.sh (.env.phase2); the scripted demonstrations
+# set BGW_DATA_ENV in their own env files.
 
 x-database-url: &database-url "postgres://${POSTGRES_USER:-bgw}:${POSTGRES_PASSWORD:-bgw_local_dev}@postgres:5432/${POSTGRES_DB:-bgw}?sslmode=disable"
 
@@ -49,11 +56,19 @@ x-depends-on-stores: &depends-on-stores
 
 services:
   postgres:
-    image: postgres:17-alpine
+    # PostgreSQL 17.12 with pgvector 0.8.7 (Debian), pinned by digest.
+    image: pgvector/pgvector:0.8.7-pg17-bookworm@sha256:b513c48566e4777cd3370451400000c78eda6a08131d68f4c31d4a76f27bd8fd
+    labels:
+      bgw.data-environment: ${BGW_DATA_ENV:?BGW_DATA_ENV is not set; Phase 2 runs through scripts/phase2/compose.sh, see .env.example}
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-bgw}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-bgw_local_dev}
       POSTGRES_DB: ${POSTGRES_DB:-bgw}
+      # A new data directory gets the built-in C.UTF-8 locale: code-point
+      # ordering, which matches the Phase 1 Alpine database exactly (text
+      # ORDER BY, case mapping and every search vector were compared, D-89).
+      # It has no effect on an existing data directory.
+      POSTGRES_INITDB_ARGS: "--locale-provider=builtin --builtin-locale=C.UTF-8"
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:

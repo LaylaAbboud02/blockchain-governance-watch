@@ -26,8 +26,10 @@ profile.cov
 go.work
 go.work.sum
 
-# env file
+# env files (credentials): .env and .env.phase2 (Phase 2, D-89); the example is committed
 .env
+.env.*
+!.env.example
 
 # Editor/IDE
 # .idea/

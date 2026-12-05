@@ -33,6 +33,18 @@ A distributed, fault-tolerant web crawler for blockchain governance proposals, i
 | `postgres` | PostgreSQL 17, data kept in the `pgdata` volume. | internal only |
 | `redis` | Redis 7 with append-only persistence in the `redisdata` volume. | internal only |
 
+## Phase 2 environment (isolated)
+
+Phase 2 runs as its own Compose project, `bgw-p2`, so the Phase 1 data and containers stay untouched (D-89). PostgreSQL uses the pinned `pgvector/pgvector` PostgreSQL 17 image with the built-in `C.UTF-8` locale. `docker-compose.yml` requires `BGW_DATA_ENV`, which a Phase 1 `.env` does not set, so a plain `docker compose` command fails on this branch. Use the wrapper, configured by the Git-ignored `.env.phase2` (see the Phase 2 section of `.env.example`):
+
+```bash
+scripts/phase2/compose.sh check          # isolation checks only
+scripts/phase2/compose.sh stop-phase1    # stop (never remove) running Phase 1 containers
+scripts/phase2/compose.sh up -d postgres redis
+scripts/phase2/compose.sh stop
+scripts/phase2/compose.sh start-phase1   # start the stopped Phase 1 containers again
+```
+
 ## Requirements
 
 - Docker with Docker Compose v2 (`docker compose`)

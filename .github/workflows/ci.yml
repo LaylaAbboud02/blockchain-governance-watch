@@ -96,10 +96,16 @@ jobs:
   build:
     name: Container builds
     runs-on: ubuntu-latest
+    env:
+      # Required by docker-compose.yml (D-89); a throwaway value for CI.
+      BGW_DATA_ENV: ci
     steps:
       - uses: actions/checkout@v7
       - name: Validate docker-compose.yml
         run: docker compose config --quiet
+      - name: Phase 2 environment isolation checks (D-89)
+        # Runs only "docker compose config": no container is started.
+        run: scripts/phase2/compose_test.sh
       - name: CRAWLER_CONTACT reaches the workers, dispatcher and crawlctl
         # A dummy, non-routable address; Compose itself sets no default (D-54).
         env:

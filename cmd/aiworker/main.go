@@ -24,6 +24,7 @@ import (
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/ai/openrouter"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/aijobs"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/config"
+	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/extract"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/index"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/migrations"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/queue"
@@ -87,9 +88,17 @@ func run() error {
 	ix := &index.Indexer{Pool: pool, Provider: provider, Ledger: aijobs.NewLedger(pool, aiCfg.BudgetUSD), Cfg: aiCfg, Logger: logger}
 	runner.Register(index.JobKind, ix.Handler())
 	if m, ok := provider.(*ai.Mock); ok {
-		m.Respond = rag.ExtractiveMock // answers without a model: the pipeline runs end to end offline
+		// Offline stand-ins so the pipeline runs end to end without a model:
+		// extractive answers, and no extracted edges.
+		m.Respond = func(req ai.ChatRequest) (string, error) {
+			if req.Schema != nil && req.Schema.Name == extract.Schema().Name {
+				return `{"edges":[]}`, nil
+			}
+			return rag.ExtractiveMock(req)
+		}
 	}
 	(&rag.Service{Pool: pool, Provider: provider, Ledger: ix.Ledger, Cfg: aiCfg, MaxAttempts: 2}).Register(runner)
+	runner.Register(extract.JobKind, (&extract.Pilot{Pool: pool, Provider: provider, Ledger: ix.Ledger, Cfg: aiCfg}).Handler())
 
 	mux := asynq.NewServeMux()
 	mux.Handle(aijobs.TaskType, runner)

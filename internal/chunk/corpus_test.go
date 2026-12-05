@@ -50,6 +50,7 @@ func TestCorpusMeasurements(t *testing.T) {
 	for _, cfg := range []Config{ConfigA, ConfigB} {
 		type stat struct {
 			chunks, tokens int
+			meta, metaTok  int
 			sizes          []int
 			flags          map[string]int
 		}
@@ -74,6 +75,10 @@ func TestCorpusMeasurements(t *testing.T) {
 				}
 				s.chunks++
 				s.tokens += c.Tokens
+				if c.Kind == "metadata" {
+					s.meta++
+					s.metaTok += c.Tokens
+				}
 				s.sizes = append(s.sizes, c.Tokens)
 				for _, fl := range c.Flags {
 					s.flags[fl]++
@@ -89,8 +94,8 @@ func TestCorpusMeasurements(t *testing.T) {
 			s := bySite[site]
 			slices.Sort(s.sizes)
 			pct := func(p float64) int { return s.sizes[int(p*float64(len(s.sizes)-1))] }
-			fmt.Printf("config %s %-11s chunks %6d tokens %8d  p50 %4d p90 %4d p99 %5d max %5d  flags %v\n",
-				cfg.Name, site, s.chunks, s.tokens, pct(0.5), pct(0.9), pct(0.99), s.sizes[len(s.sizes)-1], s.flags)
+			fmt.Printf("config %s %-11s chunks %6d tokens %8d  p50 %4d p90 %4d p99 %5d max %5d  metadata %d (%d tokens)  flags %v\n",
+				cfg.Name, site, s.chunks, s.tokens, pct(0.5), pct(0.9), pct(0.99), s.sizes[len(s.sizes)-1], s.meta, s.metaTok, s.flags)
 		}
 	}
 }

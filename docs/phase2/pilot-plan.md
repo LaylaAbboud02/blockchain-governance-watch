@@ -71,3 +71,23 @@ Distinct embedding inputs: 19,197 (7,315,597 tokens), because identical texts (m
 Mock indexing run (`aictl index -execute`, one local ai-worker, index concurrency 4): 1,740 jobs succeeded in 83 s, 0 failures, 25,214 chunks and 19,197 vectors stored, 1,550 embedding batches, 7,315,597 input tokens recorded (exactly the distinct-text estimate after the duplicate-embedding fix; the first run recorded 8,565,296). Rerunning the plan afterwards finds nothing to do.
 
 Pilot sample, `aictl index -limit 20 -sample`: 120 document×config pairs, 2,176 chunks, 863,448 estimated chunk tokens (upper bound ≈ $0.017).
+
+Update (chunker version 2, overlap within a source boundary, 2026-12-05): config A 15,276 chunks (4,553,846 tokens), config B 10,512 chunks (4,460,680 tokens); 870 metadata chunks per configuration (72,162 tokens). Every span verified again.
+
+## 7. Projected budget for graph extraction (Milestone 2), from the measured chunks
+
+**Deterministic, no model call:** the 870 metadata chunks per configuration (BIP authors, requires, replaces and proposed replacements, status; Forkcast call series, number and date; BitcoinTalk topics, starters and post dates), transcript speakers (PARTICIPATED_IN from `[time] Speaker:` prefixes) and forum posters (from `Post N by X` headings).
+
+**LLM extraction:** one call per content chunk of the chosen configuration (GPT-6 Luna on Azure, $0.10 / $0.50 per million tokens, reasoning off). Assumptions to verify in the extraction pilot: about 1,500 tokens of instructions and schema per call, about 250 output tokens on average (many chunks have few or no relations).
+
+| | Config A | Config B |
+|---|---:|---:|
+| Content chunks (LLM calls) | 14,406 | 9,642 |
+| Chunk tokens (average) | 4,481,684 (311) | 4,388,518 (455) |
+| Input tokens with instructions | 26.1M | 18.9M |
+| Output tokens | 3.6M | 2.4M |
+| **Estimated cost** | **$4.41** | **$3.09** |
+| With 25% headroom | $5.51 | $3.86 |
+| If output averages 400 tokens | +$1.08 | +$0.72 |
+
+Whole Phase 2 at these rates: embeddings ≈ $0.15, pilot ≤ $1 (expected ≈ $0.15), 60 RAG and 30 GraphRAG evaluation answers ≈ $0.15, extraction as above: **≈ $4.5–5.2 with config B, ≈ $5.8–6.9 with config A**, within the $10 budget. Prompt caching of the fixed instructions could lower the input cost further but is not counted. The extraction pilot measures the real instruction and output sizes before full extraction is authorized; skipping chunks without extractable content (for example short quote-only forum posts) is a Milestone 2 option, not assumed here.

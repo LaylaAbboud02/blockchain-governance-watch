@@ -20,7 +20,7 @@ import (
 )
 
 // Version changes whenever the chunking of an existing document changes.
-const Version = 1
+const Version = 2 // 2: overlap between chunks within one source boundary
 
 // Config sizes chunks in estimated tokens (ai.EstimateTokens).
 type Config struct {
@@ -85,6 +85,7 @@ const (
 	FlagHeaderRepeated  = "header_repeated"  // a table header repeated for a group of rows
 	FlagPrefixRepeated  = "prefix_repeated"  // a speaker prefix repeated in the embedding text only
 	FlagSplitUnit       = "split_unit"       // one piece of a split block
+	FlagOverlap         = "overlap"          // starts with the end of the previous chunk (same source boundary)
 )
 
 // Chunk is one retrieval unit.
@@ -157,7 +158,7 @@ func Split(d Doc, cfg Config) []Chunk {
 	for _, u := range units {
 		sized = append(sized, splitUnit(u, cfg, p)...)
 	}
-	for _, group := range pack(sized, cfg) {
+	for _, group := range pack(sized, cfg, p) {
 		out = append(out, makeChunk(d, p, group))
 	}
 	for i := range out {
@@ -247,8 +248,11 @@ func blockSegments(i int, b document.Block) []segment {
 // while the chunk is still small; never across a hard boundary or a
 // provenance change; sibling sections only when they share the parent of
 // the section the chunk started in. A chunk never ends with a heading
-// whose content went to the next chunk.
-func pack(units []unit, cfg Config) [][]unit {
+// whose content went to the next chunk. When a chunk ends only because of
+// its size inside one section (or one transcript, or one post), the next
+// chunk starts with an overlap of the previous one's last whole units
+// (turns, paragraphs, items) or, failing that, its last sentences.
+func pack(units []unit, cfg Config, p policy) [][]unit {
 	var groups [][]unit
 	var cur []unit
 	tokens := 0
@@ -262,8 +266,13 @@ func pack(units []unit, cfg Config) [][]unit {
 		t := u.tokens()
 		if len(cur) > 0 {
 			fits := tokens+t <= cfg.Target || (tokens < cfg.Target/2 && tokens+t <= cfg.Max)
-			split := slices.Contains(u.flags, FlagSplitUnit) || slices.Contains(cur[len(cur)-1].flags, FlagSplitUnit)
+			last := cur[len(cur)-1]
+			split := slices.Contains(u.flags, FlagSplitUnit) || slices.Contains(last.flags, FlagSplitUnit)
 			if u.boundary || !fits || split || u.provenance != cur[0].provenance || !siblingOK(cur[0].path, u.path) {
+				// Overlap only when the chunk ends for its size within one
+				// source boundary: same section, same provenance.
+				overlap := !fits && !u.boundary && !split && !u.heading && !last.heading &&
+					u.provenance == last.provenance && slices.Equal(u.path, last.path)
 				// Move trailing headings to the next chunk with their content.
 				var carry []unit
 				for len(cur) > 0 && cur[len(cur)-1].heading {
@@ -279,6 +288,12 @@ func pack(units []unit, cfg Config) [][]unit {
 					cur = append(cur, c)
 					tokens += c.tokens()
 				}
+				if overlap && len(carry) == 0 && cfg.Overlap > 0 {
+					for _, o := range overlapTail(groups[len(groups)-1], cfg, p) {
+						cur = append(cur, o)
+						tokens += o.tokens()
+					}
+				}
 			}
 		}
 		cur = append(cur, u)
@@ -286,6 +301,53 @@ func pack(units []unit, cfg Config) [][]unit {
 	}
 	flush()
 	return groups
+}
+
+// overlapTail is the overlap a chunk passes to the next: its last whole
+// units up to cfg.Overlap tokens, or else the last sentences of its last
+// text unit (a transcript turn's speaker prefix is then repeated in the
+// embedding text only). Headings, code, tables and split pieces are never
+// repeated. The repeated text is the stored text, mapped to its source.
+func overlapTail(prev []unit, cfg Config, p policy) []unit {
+	budget := cfg.Overlap
+	var out []unit
+	for i := len(prev) - 1; i >= 0; i-- {
+		x := prev[i]
+		if x.heading || x.code || x.prefix != "" || slices.Contains(x.flags, FlagSplitUnit) || slices.Contains(x.flags, FlagOverlap) {
+			break
+		}
+		if t := x.tokens(); t <= budget {
+			o := x
+			o.flags = append(append([]string(nil), x.flags...), FlagOverlap)
+			o.boundary = false
+			out = append([]unit{o}, out...)
+			budget -= t
+			continue
+		}
+		if len(out) == 0 && len(x.segs) == 1 && x.segs[0].span.Part == "text" {
+			seg := x.segs[0]
+			ranges := sentenceRanges(seg.text)
+			start := -1
+			for k := len(ranges) - 1; k > 0; k-- { // never the whole unit (it did not fit)
+				if ai.EstimateTokens(seg.text[ranges[k][0]:ranges[len(ranges)-1][1]]) > budget {
+					break
+				}
+				start = k
+			}
+			if start > 0 {
+				o := x
+				o.segs = []segment{subSegment(seg, ranges[start][0], ranges[len(ranges)-1][1])}
+				o.flags = append(append([]string(nil), x.flags...), FlagOverlap)
+				o.boundary = false
+				if o.prefix = p.continuationPrefix(x); o.prefix != "" {
+					o.flags = append(o.flags, FlagPrefixRepeated)
+				}
+				out = []unit{o}
+			}
+		}
+		break
+	}
+	return out
 }
 
 // siblingOK reports whether a unit at path may join a chunk that started at

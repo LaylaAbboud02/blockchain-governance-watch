@@ -281,3 +281,56 @@ func TestBitcoinTalkPostsAndQuotes(t *testing.T) {
 		t.Errorf("a post that only quotes has provenance %s", posts[2].Provenance)
 	}
 }
+
+func TestTranscriptChunksOverlapByWholeTurns(t *testing.T) {
+	d := Doc{Site: "forkcast", Title: "ACDE #200", Blocks: []document.Block{h(2, "Transcript")}}
+	for i := range 150 {
+		speaker := []string{"Tim Beiko", "Ansgar", "lightclient"}[i%3]
+		d.Blocks = append(d.Blocks, para(fmt.Sprintf("[00:%02d:%02d] %s: Point %d about the fork.", i/60, i%60, speaker, i)))
+	}
+	chunks := content(Split(d, ConfigA))
+	mustVerify(t, d, chunks)
+	if len(chunks) < 3 {
+		t.Fatalf("%d chunks", len(chunks))
+	}
+	for i := 1; i < len(chunks); i++ {
+		prev, cur := chunks[i-1].Evidence, chunks[i].Evidence
+		first := cur[:strings.IndexByte(cur, '\n')]
+		if !slices.Contains(chunks[i].Flags, FlagOverlap) || !strings.HasSuffix(prev, first) && !strings.Contains(prev, first+"\n") {
+			t.Errorf("chunk %d does not start with a whole turn of chunk %d: %q", i, i-1, first)
+		}
+		if !strings.HasPrefix(first, "[00:") {
+			t.Errorf("overlap is not a whole turn: %q", first)
+		}
+	}
+}
+
+func TestLongTurnsOverlapBySentencesWithTheSpeakerInTheEmbeddingOnly(t *testing.T) {
+	d := Doc{Site: "forkcast", Title: "ACDE #200", Blocks: []document.Block{h(2, "Transcript")}}
+	for i := range 12 {
+		d.Blocks = append(d.Blocks, para(fmt.Sprintf("[00:%02d:00] Speaker %d: ", i, i)+sentences(fmt.Sprintf("Turn%d", i), 6)))
+	}
+	chunks := content(Split(d, ConfigA))
+	mustVerify(t, d, chunks)
+	var partial int
+	for _, c := range chunks {
+		if slices.Contains(c.Flags, FlagOverlap) && slices.Contains(c.Flags, FlagPrefixRepeated) {
+			partial++
+			if strings.HasPrefix(c.Evidence, "[00:") || !strings.Contains(c.Embedding, "(continued): ") {
+				t.Errorf("partial-turn overlap: evidence %q embedding %q", c.Evidence[:30], c.Embedding[:60])
+			}
+		}
+	}
+	if partial == 0 {
+		t.Error("no sentence-level overlap of a long turn")
+	}
+}
+
+func TestNoOverlapAcrossPostsOrSections(t *testing.T) {
+	d := Doc{Site: "bips", Title: "T", Blocks: []document.Block{h(2, "One"), para(sentences("One", 40)), h(2, "Two"), para("Short second section.")}}
+	for _, c := range content(Split(d, ConfigA)) {
+		if slices.Contains(c.HeadingPath, "Two") && slices.Contains(c.Flags, FlagOverlap) {
+			t.Errorf("overlap into another section: %q", c.Evidence)
+		}
+	}
+}

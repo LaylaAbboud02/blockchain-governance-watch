@@ -2,6 +2,24 @@
 
 Status: **PREPARED, NOT AUTHORIZED.** No real model call has been made and no corpus content has been sent anywhere. Nothing below runs until the project owner authorizes it explicitly (D-92).
 
+## 0. Batch C readiness (2026-12-05)
+
+Ready, all tested with the mock provider (CI green on `feat/phase2-m1-rag`): strict-routing client, budget ledger, AI jobs, chunking (version 2), indexing with exactly-once embedding claims, hybrid retrieval, cited answers, API with SSE, Ask page, evaluation runner.
+
+**Authorization requested for the pilot (no call before it):**
+
+| Item | Proposal |
+|---|---|
+| Models | `openai/text-embedding-3-small` (1536 dimensions); `openai/gpt-6-luna` (extraction: reasoning `none`; answers: reasoning `low`) |
+| Routing | every request: `provider.only: ["azure"]`, `allow_fallbacks: false`, `zdr: true`, `data_collection: "deny"`, `require_parameters: true`, `max_price` = list price; no model fallback list; any other provider or model in a response is rejected |
+| Account (owner) | §2 checklist: ZDR enforced for OpenAI and other models with "ZDR only"; no training (paid and free); input/output logging off; OpenRouter use of inputs off; dedicated key with a **$1 credit limit**; key only in `.env.phase2` |
+| Application limit | `AI_BUDGET_USD=1` for the pilot; `aictl index -execute -max-usd 0.10` for the embedding sample |
+| Inputs | (1) synthetic routing checks (no corpus); (2) embedding sample `aictl index -limit 20 -sample` on both configurations: 120 document×configuration pairs, 2,272 chunks, 0.91M estimated tokens, at most ≈ $0.02; (3) 8 development questions (`dev-questions.draft.json`, none from the evaluation set) in both configurations: 16 answers; (4) extraction pilot: 40 chunks per configuration from the embedded sample, stratified by provenance, with hand-prepared expected entities and edges |
+| Persistent database | the pilot runs on the isolated Phase 2 database, which needs migrations 8 to 11 applied: **approval needed** (rehearsed on the restored backup; dumps stay restorable) |
+| Expected spend | ≈ $0.15; hard limits $1 (key) and $1 (application) |
+
+**Still to build before the extraction part of the pilot (first task of Batch C, mock-tested, no calls):** the extraction prompt and strict JSON schema from `graph/ontology.md`, output validation (types, endpoints, spans in the stored chunk), the pilot sample selection and the scoring of expected versus extracted edges. Embedding and answer pilots need nothing new.
+
 ## 1. Models and endpoints (verified on OpenRouter's public API, 2026-12-05; re-verify immediately before the pilot)
 
 | Operation | Model ID | Strict-ZDR endpoint | Price (USD per 1M tokens) | Notes |

@@ -37,12 +37,19 @@ type Progress struct {
 }
 
 // Emit records a progress event (also a liveness signal for reconciliation).
+// A nil Progress (a handler run outside a job) records nothing.
 func (p *Progress) Emit(ctx context.Context, kind string, data any) error {
+	if p == nil {
+		return nil
+	}
 	return p.store.Event(ctx, p.jobID, kind, data)
 }
 
 // CheckCanceled returns ErrCanceled when cancellation was requested.
 func (p *Progress) CheckCanceled(ctx context.Context) error {
+	if p == nil {
+		return nil
+	}
 	c, err := p.store.CancelRequested(ctx, p.jobID)
 	if err != nil {
 		return err

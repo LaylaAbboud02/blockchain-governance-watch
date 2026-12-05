@@ -1,0 +1,285 @@
+package rag
+
+import (
+	"bytes"
+	_ "embed"
+	"encoding/json"
+	"fmt"
+	"regexp"
+	"slices"
+	"sort"
+	"strconv"
+	"strings"
+
+	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/ai"
+)
+
+// PromptVersion identifies the answer prompt and schema (in usage records
+// and results).
+const PromptVersion = "answer_v1"
+
+//go:embed prompts/answer_v1.md
+var answerInstructions string
+
+// answerSchema is the strict JSON schema of an answer.
+var answerSchema = json.RawMessage(`{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["answerable", "claims", "reason"],
+  "properties": {
+    "answerable": {"type": "boolean"},
+    "claims": {"type": "array", "items": {
+      "type": "object", "additionalProperties": false, "required": ["text", "citations"],
+      "properties": {
+        "text": {"type": "string"},
+        "citations": {"type": "array", "items": {"type": "string"}}
+      }}},
+    "reason": {"type": "string"}
+  }
+}`)
+
+// evidenceID is the stable identifier of the i-th context chunk.
+func evidenceID(i int) string { return "E" + strconv.Itoa(i+1) }
+
+// BuildMessages builds the answer request: application-controlled
+// instructions, then the question and the evidence as delimited data. Every
+// model input is redacted (no e-mail addresses).
+func BuildMessages(question string, ctx []Hit) []ai.Message {
+	var b strings.Builder
+	fmt.Fprintf(&b, "Question: %s\n\nEvidence (%d items):\n", ai.Redact(question), len(ctx))
+	for i, h := range ctx {
+		fmt.Fprintf(&b, "\n<evidence id=%q source_kind=%q site=%q url=%q>\n", evidenceID(i), h.Provenance, h.Site, h.URL)
+		fmt.Fprintf(&b, "Document: %s\n", ai.Redact(h.Title))
+		if len(h.HeadingPath) > 0 {
+			fmt.Fprintf(&b, "Section: %s\n", ai.Redact(strings.Join(h.HeadingPath, " > ")))
+		}
+		b.WriteString(ai.Redact(h.Evidence))
+		b.WriteString("\n</evidence>\n")
+	}
+	return []ai.Message{{Role: "system", Content: answerInstructions}, {Role: "user", Content: b.String()}}
+}
+
+// modelAnswer is what the model returns.
+type modelAnswer struct {
+	Answerable bool `json:"answerable"`
+	Claims     []struct {
+		Text      string   `json:"text"`
+		Citations []string `json:"citations"`
+	} `json:"claims"`
+	Reason string `json:"reason"`
+}
+
+// Citation is one numbered source of an answer.
+type Citation struct {
+	N           int      `json:"n"`
+	EvidenceID  string   `json:"evidence_id"`
+	ChunkID     int64    `json:"chunk_id"`
+	VersionID   int64    `json:"document_version_id"`
+	DocumentID  int64    `json:"document_id"`
+	Version     int      `json:"version"`
+	URL         string   `json:"url"`
+	Title       string   `json:"title"`
+	Site        string   `json:"site"`
+	HeadingPath []string `json:"heading_path"`
+	Provenance  string   `json:"provenance"`
+	Snippet     string   `json:"snippet"`
+}
+
+// Claim is one cited statement of an answer.
+type Claim struct {
+	Text      string `json:"text"`
+	Citations []int  `json:"citations"` // citation numbers
+}
+
+// Answer is a validated answer.
+type Answer struct {
+	Mode              string     `json:"mode"`
+	Answerable        bool       `json:"answerable"`
+	Text              string     `json:"answer"`
+	Claims            []Claim    `json:"claims"`
+	Citations         []Citation `json:"citations"`
+	Reason            string     `json:"reason,omitempty"`
+	RemovedCitations  int        `json:"removed_citations"`
+	UnsupportedClaims int        `json:"unsupported_claims"`
+	Attempts          int        `json:"generation_attempts"`
+	PromptVersion     string     `json:"prompt_version"`
+}
+
+// InsufficientEvidence is the refusal shown when the sources do not
+// contain the answer.
+const InsufficientEvidence = "The indexed sources do not contain enough evidence to answer this question."
+
+// validation is the outcome of checking one model response.
+type validation struct {
+	answer      Answer
+	unsupported []string // claims left without any valid citation
+}
+
+// Validate parses a model response and keeps only citations to evidence
+// that was actually provided (E1..En of ctx); a claim without any valid
+// citation is unsupported. It never trusts IDs or URLs from the model: the
+// citation's URL and snippet come from the stored chunk.
+func Validate(raw string, question string, ctx []Hit) (validation, error) {
+	var m modelAnswer
+	dec := json.NewDecoder(bytes.NewReader([]byte(strings.TrimSpace(raw))))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&m); err != nil {
+		return validation{}, &ai.Error{Class: ai.ClassBadResponse, Err: fmt.Errorf("answer is not valid JSON for the schema: %w", err)}
+	}
+	v := validation{answer: Answer{Mode: "rag", Reason: strings.TrimSpace(m.Reason), PromptVersion: PromptVersion}}
+	num := map[string]int{} // evidence ID -> citation number
+	for _, c := range m.Claims {
+		text := strings.TrimSpace(c.Text)
+		if text == "" {
+			continue
+		}
+		claim := Claim{Text: text}
+		for _, id := range c.Citations {
+			id = strings.ToUpper(strings.TrimSpace(id))
+			i, ok := evidenceIndex(id, len(ctx))
+			if !ok {
+				v.answer.RemovedCitations++
+				continue
+			}
+			n, seen := num[id]
+			if !seen {
+				n = len(v.answer.Citations) + 1
+				num[id] = n
+				h := ctx[i]
+				v.answer.Citations = append(v.answer.Citations, Citation{N: n, EvidenceID: id, ChunkID: h.ChunkID, VersionID: h.VersionID,
+					DocumentID: h.PageID, Version: h.Version, URL: h.URL, Title: h.Title, Site: h.Site, HeadingPath: h.HeadingPath,
+					Provenance: h.Provenance, Snippet: supportingSnippet(h.Evidence, text)})
+			}
+			if !slices.Contains(claim.Citations, n) {
+				claim.Citations = append(claim.Citations, n)
+			}
+		}
+		if len(claim.Citations) == 0 {
+			v.unsupported = append(v.unsupported, text)
+			continue
+		}
+		sort.Ints(claim.Citations)
+		v.answer.Claims = append(v.answer.Claims, claim)
+	}
+	v.answer.UnsupportedClaims = len(v.unsupported)
+	v.answer.Answerable = m.Answerable && len(v.answer.Claims) > 0
+	v.answer.finish()
+	return v, nil
+}
+
+func evidenceIndex(id string, n int) (int, bool) {
+	if !strings.HasPrefix(id, "E") {
+		return 0, false
+	}
+	i, err := strconv.Atoi(id[1:])
+	if err != nil || i < 1 || i > n {
+		return 0, false
+	}
+	return i - 1, true
+}
+
+// finish sets the display text and, for a refusal, drops citations.
+func (a *Answer) finish() {
+	if !a.Answerable {
+		a.Claims, a.Citations = nil, nil
+		a.Text = InsufficientEvidence
+		return
+	}
+	var parts []string
+	for _, c := range a.Claims {
+		refs := make([]string, len(c.Citations))
+		for i, n := range c.Citations {
+			refs[i] = strconv.Itoa(n)
+		}
+		parts = append(parts, c.Text+" ["+strings.Join(refs, ", ")+"]")
+	}
+	a.Text = strings.Join(parts, " ")
+}
+
+var wordRe = regexp.MustCompile(`[\p{L}\p{N}]+`)
+
+// supportingSnippet is the sentence of the evidence that shares the most
+// words with the claim (stored text, never generated), shortened.
+func supportingSnippet(evidence, claim string) string {
+	words := map[string]bool{}
+	for _, w := range wordRe.FindAllString(strings.ToLower(claim), -1) {
+		if len(w) > 2 {
+			words[w] = true
+		}
+	}
+	best, bestScore := "", -1
+	for _, line := range strings.Split(evidence, "\n") {
+		for _, s := range splitSentencesPlain(line) {
+			score := 0
+			for _, w := range wordRe.FindAllString(strings.ToLower(s), -1) {
+				if words[w] {
+					score++
+				}
+			}
+			if score > bestScore {
+				best, bestScore = s, score
+			}
+		}
+	}
+	return snippet(best, 280)
+}
+
+func splitSentencesPlain(s string) []string {
+	var out []string
+	start := 0
+	for i := 0; i < len(s); i++ {
+		if (s[i] == '.' || s[i] == '!' || s[i] == '?') && (i+1 == len(s) || s[i+1] == ' ') {
+			if t := strings.TrimSpace(s[start : i+1]); t != "" {
+				out = append(out, t)
+			}
+			start = i + 1
+		}
+	}
+	if t := strings.TrimSpace(s[start:]); t != "" {
+		out = append(out, t)
+	}
+	return out
+}
+
+// ExtractiveMock answers like a careful model without one: it cites the
+// first sentence of the first two evidence items. The ai-worker uses it
+// with the mock provider, so the whole pipeline (API, SSE, UI, evaluation
+// runner) runs end to end without any real model call.
+func ExtractiveMock(req ai.ChatRequest) (string, error) {
+	if len(req.Messages) < 2 {
+		return `{"answerable":false,"claims":[],"reason":"no evidence"}`, nil
+	}
+	user := req.Messages[len(req.Messages)-1].Content
+	type claim struct {
+		Text      string   `json:"text"`
+		Citations []string `json:"citations"`
+	}
+	var claims []claim
+	for _, block := range strings.Split(user, "<evidence id=")[1:] {
+		sp, open, end := strings.IndexByte(block, ' '), strings.Index(block, ">\n"), strings.Index(block, "\n</evidence>")
+		if sp < 0 || open < 0 || end < open+2 {
+			continue
+		}
+		id, err := strconv.Unquote(block[:sp])
+		if err != nil {
+			continue
+		}
+		lines := strings.Split(block[open+2:end], "\n")
+		text := lines[len(lines)-1]
+		for _, l := range lines { // the first real sentence, not a heading
+			if !strings.HasPrefix(l, "Document: ") && !strings.HasPrefix(l, "Section: ") && len(l) > 20 && strings.ContainsAny(l, ".!?") {
+				text = l
+				break
+			}
+		}
+		if s := splitSentencesPlain(text); len(s) > 0 {
+			claims = append(claims, claim{Text: s[0], Citations: []string{id}})
+		}
+		if len(claims) == 2 {
+			break
+		}
+	}
+	out, err := json.Marshal(map[string]any{"answerable": len(claims) > 0, "claims": claims,
+		"reason": map[bool]string{true: "", false: "no evidence"}[len(claims) > 0]})
+	return string(out), err
+}

@@ -162,7 +162,7 @@ func BuildPlan(ctx context.Context, pool *pgxpool.Pool, cfg ai.Config, s Scope) 
 			}
 			if needs {
 				r.ToIndex++
-				plan.Payloads = append(plan.Payloads, Payload{VersionID: id, Config: c.Name, Space: plan.Space})
+				plan.Payloads = append(plan.Payloads, Payload{VersionID: id, Config: c.Name, Space: plan.Space, Chunker: chunk.Version})
 			}
 		}
 	}

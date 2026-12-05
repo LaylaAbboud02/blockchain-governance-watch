@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/ai"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/aijobs"
+	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/chunk"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/document"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/testenv"
 )
@@ -100,7 +102,7 @@ func bipDoc(extra string) document.Document {
 
 func (f fixture) run(t *testing.T, id int64, cfg string) Result {
 	t.Helper()
-	res, err := f.ix.IndexVersion(context.Background(), 0, Payload{VersionID: id, Config: cfg, Space: f.ix.Cfg.EmbeddingSpace()}, nil)
+	res, err := f.ix.IndexVersion(context.Background(), 0, Payload{Chunker: chunk.Version, VersionID: id, Config: cfg, Space: f.ix.Cfg.EmbeddingSpace()}, nil)
 	if err != nil {
 		t.Fatalf("IndexVersion %d %s: %v", id, cfg, err)
 	}
@@ -182,7 +184,7 @@ func TestIndexingStopsAtTheBudget(t *testing.T) {
 	f := newFixture(t, 0.000001)
 	f.ix.Cfg.Embed.PriceInPerMTok = 1000 // make any batch exceed the budget
 	id := f.page(t, "bips", "https://bips.dev/341/", bipDoc(""))
-	_, err := f.ix.IndexVersion(context.Background(), 0, Payload{VersionID: id[0], Config: "A", Space: f.ix.Cfg.EmbeddingSpace()}, nil)
+	_, err := f.ix.IndexVersion(context.Background(), 0, Payload{Chunker: chunk.Version, VersionID: id[0], Config: "A", Space: f.ix.Cfg.EmbeddingSpace()}, nil)
 	if ai.ClassOf(err) != ai.ClassBudget || f.prov.inputs.Load() != 0 {
 		t.Errorf("over budget: %v, %d inputs sent", err, f.prov.inputs.Load())
 	}
@@ -192,7 +194,7 @@ func TestIndexingRejectsWrongDimensions(t *testing.T) {
 	f := newFixture(t, 1)
 	f.prov.dims = 32 // the provider returns 32 dimensions instead of 64
 	id := f.page(t, "bips", "https://bips.dev/341/", bipDoc(""))
-	_, err := f.ix.IndexVersion(context.Background(), 0, Payload{VersionID: id[0], Config: "A", Space: f.ix.Cfg.EmbeddingSpace()}, nil)
+	_, err := f.ix.IndexVersion(context.Background(), 0, Payload{Chunker: chunk.Version, VersionID: id[0], Config: "A", Space: f.ix.Cfg.EmbeddingSpace()}, nil)
 	if ai.ClassOf(err) != ai.ClassBadResponse {
 		t.Errorf("wrong dimensions: %v", err)
 	}
@@ -200,8 +202,14 @@ func TestIndexingRejectsWrongDimensions(t *testing.T) {
 	if err := f.pool.QueryRow(context.Background(), `SELECT count(*) FROM embeddings`).Scan(&vectors); err != nil || vectors != 0 {
 		t.Errorf("%d vectors stored from a bad response", vectors)
 	}
+	// A job planned for another chunker version is refused (an old or new
+	// worker must never index with different chunks and report success).
+	_, err = f.ix.IndexVersion(context.Background(), 0, Payload{Chunker: chunk.Version - 1, VersionID: id[0], Config: "A", Space: f.ix.Cfg.EmbeddingSpace()}, nil)
+	if ai.ClassOf(err) != ai.ClassInvalid || !strings.Contains(err.Error(), "chunker version") {
+		t.Errorf("other chunker version: %v", err)
+	}
 	// A job for another embedding space is refused before any call.
-	_, err = f.ix.IndexVersion(context.Background(), 0, Payload{VersionID: id[0], Config: "A", Space: "other"}, nil)
+	_, err = f.ix.IndexVersion(context.Background(), 0, Payload{Chunker: chunk.Version, VersionID: id[0], Config: "A", Space: "other"}, nil)
 	if ai.ClassOf(err) != ai.ClassInvalid {
 		t.Errorf("other space: %v", err)
 	}
@@ -224,7 +232,7 @@ func TestConcurrentIndexingNeverEmbedsTwice(t *testing.T) {
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
-				_, err := f.ix.IndexVersion(context.Background(), 0, Payload{VersionID: id, Config: c, Space: f.ix.Cfg.EmbeddingSpace()}, nil)
+				_, err := f.ix.IndexVersion(context.Background(), 0, Payload{Chunker: chunk.Version, VersionID: id, Config: c, Space: f.ix.Cfg.EmbeddingSpace()}, nil)
 				errs <- err
 			}()
 		}

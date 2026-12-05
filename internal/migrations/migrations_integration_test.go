@@ -301,3 +301,28 @@ func TestMigrations9And10AddAISchema(t *testing.T) {
 		t.Error("a job on an unknown queue was accepted")
 	}
 }
+
+func TestRequireCurrent(t *testing.T) {
+	pool := testenv.ResetDatabase(t)
+	ctx := context.Background()
+	if err := migrations.RequireCurrent(ctx, pool); err != nil {
+		t.Fatalf("at the latest version: %v", err)
+	}
+	db, err := sql.Open("pgx", testenv.DatabaseURL(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	provider, err := migrations.NewProvider(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = provider.Up(ctx) })
+	latest, _ := migrations.LatestVersion()
+	if _, err := provider.DownTo(ctx, latest-1); err != nil {
+		t.Fatal(err)
+	}
+	if err := migrations.RequireCurrent(ctx, pool); err == nil || !strings.Contains(err.Error(), "run the migrate service") {
+		t.Errorf("one migration behind: %v", err)
+	}
+}

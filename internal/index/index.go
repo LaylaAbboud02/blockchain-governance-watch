@@ -34,6 +34,10 @@ type Payload struct {
 	VersionID int64  `json:"version_id"`
 	Config    string `json:"config"`
 	Space     string `json:"space"`
+	// Chunker is the chunker version the job was planned for; a worker
+	// running another chunker refuses the job instead of indexing it with
+	// different chunks and reporting success.
+	Chunker int `json:"chunker_version"`
 }
 
 // Result is what one indexing job did.
@@ -189,6 +193,10 @@ func (ix *Indexer) IndexVersion(ctx context.Context, jobID int64, p Payload, pro
 	cfg, ok := chunk.ConfigByName(p.Config)
 	if !ok {
 		return res, &ai.Error{Class: ai.ClassInvalid, Message: fmt.Sprintf("unknown chunk configuration %q", p.Config)}
+	}
+	if p.Chunker != chunk.Version {
+		return res, &ai.Error{Class: ai.ClassInvalid,
+			Message: fmt.Sprintf("job is for chunker version %d, this worker runs version %d: deploy one version and resubmit", p.Chunker, chunk.Version)}
 	}
 	if p.Space != ix.Cfg.EmbeddingSpace() {
 		return res, &ai.Error{Class: ai.ClassInvalid,

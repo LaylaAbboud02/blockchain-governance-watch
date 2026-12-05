@@ -25,6 +25,7 @@ import (
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/aijobs"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/config"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/index"
+	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/migrations"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/queue"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/rag"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/server"
@@ -68,6 +69,9 @@ func run() error {
 		return fmt.Errorf("connecting to PostgreSQL: %w", err)
 	}
 	defer pool.Close()
+	if err := migrations.RequireCurrent(ctx, pool); err != nil {
+		return err
+	}
 
 	redisOpt := asynq.RedisClientOpt{Addr: cfg.RedisAddr, DB: queue.RedisDB}
 	client := asynq.NewClient(redisOpt)

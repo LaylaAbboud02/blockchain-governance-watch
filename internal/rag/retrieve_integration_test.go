@@ -16,6 +16,7 @@ import (
 
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/ai"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/aijobs"
+	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/chunk"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/document"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/index"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/testenv"
@@ -94,7 +95,7 @@ func (e env) index(t *testing.T, ids ...int64) {
 	t.Helper()
 	for _, id := range ids {
 		for _, c := range []string{"A", "B"} {
-			if _, err := e.ix.IndexVersion(context.Background(), 0, index.Payload{VersionID: id, Config: c, Space: e.cfg.EmbeddingSpace()}, nil); err != nil {
+			if _, err := e.ix.IndexVersion(context.Background(), 0, index.Payload{Chunker: chunk.Version, VersionID: id, Config: c, Space: e.cfg.EmbeddingSpace()}, nil); err != nil {
 				t.Fatal(err)
 			}
 		}

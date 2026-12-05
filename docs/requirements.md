@@ -254,3 +254,65 @@ At most **10 minutes, narrated**. It shows:
 | **Bonus** | 5 | Autoscaling on queue length | BONUS-1 |
 
 ⚠ Workers run as processes on one machine instead of separate containers → at most **10 of 25** for distributed workers (PDF p.7).
+
+---
+
+# Phase 2 — RAG and GraphRAG (Track 1)
+
+Source: `docs/assignment/Distributed Web Scraper — Phase 2 RAG and GraphRAG.pdf` (11 pages, dated Nov 22, 2026; Git-ignored). Track 1 (GraphRAG) was declared in the README on `main` (PR #38). Statuses follow the legend above; "mock" means verified with the offline mock provider only, before any real model call. Implementation is on `feat/phase2-m1-rag` until merged into `phase-2`.
+
+## P1. Starting point and models (PDF p.1–2)
+
+| ID | Requirement | Source | Status |
+|---|---|---|---|
+| P2-ST-1 | Fix Phase 1 gaps that block Phase 2 and note the fix in the report. | PDF p.1 | IN PROGRESS — dumps were not restorable (pg_restore with an empty search_path); fixed by migration 8 (D-88), verified end to end; report note pending. |
+| P2-ST-2 | All embedding and LLM work runs as queued jobs on workers, never in an API request, reusing retries, backoff and the dead-letter queue. | PDF p.1 | DONE (mock) — `ai-worker`, queues ai-index and ai-query, PostgreSQL job state, Phase 1 retry policy, Retry-After, dead-letter queue, reconciliation (D-91); the API only submits and reads jobs. |
+| P2-ST-3 | Model calls behind one interface; justify the models with one alternative each; report the total indexing cost. | PDF p.1 | IN PROGRESS — interface, mock and strict-routing OpenRouter client done; models and alternatives in D-92 and the pilot plan; dry-run cost estimate $0.15 (embeddings); actual cost after the authorized indexing. |
+| P2-ST-4 | Cache by content hash: unchanged content is never embedded or extracted twice. | PDF p.2 | DONE (embeddings, mock) — cache by embedding space and input-text hash, shared across versions and configurations; concurrent jobs claim texts (each embedded exactly once in tests). Extraction cache: Milestone 2. |
+
+## P2. Part A — RAG core (PDF p.2)
+
+| ID | Requirement | Source | Status |
+|---|---|---|---|
+| P2-RAG-1 | Structure-aware chunking (Phase 1 headings and blocks), not fixed-length character splits; never split a table mid-row; each chunk stores document ID, version, source URL and heading path. Compare two chunking settings with the Part B questions. | PDF p.2 | IN PROGRESS — engine, site policies, metadata chunks and faithful spans done (D-94; every span verified on the corpus); configurations A and B measured; the comparison awaits the evaluation run. |
+| P2-RAG-2 | Store embeddings in a vector database and justify it against one alternative. | PDF p.2 | DONE — pgvector in PostgreSQL 17, justified against Qdrant (D-90); exact cosine search. |
+| P2-RAG-3 | A new page version is re-chunked and re-embedded alone; its old chunks stop being retrieved. | PDF p.2 | DONE (mock) — incremental indexing and latest-version eligibility at query time; end-to-end test with a changed page. |
+| P2-RAG-4 | Hybrid retrieval: Phase 1 keyword search plus vector search (e.g. RRF), with a site filter. | PDF p.2 | DONE (mock) — chunk-level full-text search with Phase 1's configuration, exact cosine similarity, RRF k = 60, site filter; `GET /search/hybrid`. |
+| P2-RAG-5 | Cited answers only from retrieved chunks; each claim cites a source URL with a short snippet; citations to chunks not retrieved are removed; the system says so when the sources lack the answer. | PDF p.2 | DONE (mock) — strict JSON claims, citation validation, regeneration, insufficient-evidence refusals, snippets from stored text. Real-model quality: pilot and evaluation. |
+| P2-RAG-6 | Multi-source answers citing two different sites. | PDF p.2 | IN PROGRESS — supported by the pipeline; to be shown with real models on the multi-source questions. |
+| P2-RAG-B | Bonus: re-ranking and its effect on the metrics. | PDF p.2 | NOT STARTED — deferred until the mandatory work is complete. |
+
+## P3. Part B — Evaluation (PDF p.2–3)
+
+| ID | Requirement | Source | Status |
+|---|---|---|---|
+| P2-EV-1 | 30 questions in `eval/questions.json` (10 single fact, 6 multi-source, 8 multi-hop, 2 listing, 4 unanswerable), each with expected answer and source URLs, every one checked against the pages. | PDF p.2 | IN PROGRESS — draft of 30 preserved outside the repository; manual verification with the project owner pending; then frozen. |
+| P2-EV-2 | A script runs all questions against the API and reports Recall@5 per category. | PDF p.3 | IN PROGRESS — `evalrun` (run, grades, summarize) done and tested; results after the authorized run. |
+| P2-EV-3 | Answer correctness graded by hand (or an LLM judge with 10 hand-checked answers and the agreement reported). | PDF p.3 | IN PROGRESS — manual grading sheet and strict/partial metrics done; no LLM judge. |
+| P2-EV-4 | Refusals: the share of unanswerable questions correctly refused. | PDF p.3 | IN PROGRESS — computed by `evalrun summarize`; results pending. |
+
+## P4. Part C — Track 1 GraphRAG (PDF p.3–4)
+
+| ID | Requirement | Source | Status |
+|---|---|---|---|
+| P2-GR-1 | Ontology in `graph/ontology.md` before coding: 4–8 node types with properties, 5–10 edge types with allowed source and target types, identity rules; only these types are allowed. | PDF p.3 | DONE — 6 node types, 8 edge types, identity and provenance rules (D-96). |
+| P2-GR-2 | Extraction per chunk as queued jobs, JSON matching the ontology, every response validated (invalid output rejected and logged); reuse Phase 1 fields; provenance per node and edge (chunk, version, URL, supporting text). | PDF p.3 | NOT STARTED — Milestone 2 (pilot prepared). |
+| P2-GR-3 | Entity resolution with identity rules, aliases kept; hand-check 20 merges. | PDF p.3 | NOT STARTED — Milestone 2. |
+| P2-GR-4 | Plain PostgreSQL tables for nodes, edges, aliases and evidence; traversal with WITH RECURSIVE. | PDF p.3 | NOT STARTED — Milestone 2. |
+| P2-GR-5 | Updates: remove old-version evidence, re-extract, delete unsupported edges. | PDF p.3 | NOT STARTED — Milestone 2. |
+| P2-GR-6 | Graph retrieval: entities in the question, ≥ 2 hops, facts plus chunks to the LLM, cited answer, subgraph returned. | PDF p.3 | NOT STARTED — Milestone 2. |
+| P2-GR-7 | Compare RAG and GraphRAG per category; explain if GraphRAG does not win on multi-hop. | PDF p.4 | NOT STARTED — Milestone 3. |
+| P2-GR-B | Bonus: Phase 1 link table as extra edges. | PDF p.4 | NOT STARTED |
+
+## P5. API, UI, report, video, deliverables (PDF p.10–11)
+
+| ID | Requirement | Source | Status |
+|---|---|---|---|
+| P2-API-1 | `GET /search/hybrid?q=`: keyword plus vector results with scores. | PDF p.10 | DONE (mock) — ranks, scores and fused score per hit; asynchronous job with bounded wait. |
+| P2-API-2 | `POST /ask`: answer with citations (URL and snippet); Track 1 adds `mode: rag or graph`. | PDF p.10 | IN PROGRESS — RAG mode done with status and SSE endpoints; `graph` answers 501 until Milestone 2. |
+| P2-API-3 | `GET /graph/nodes/:id/neighbors?depth=`. | PDF p.10 | NOT STARTED — Milestone 2. |
+| P2-UI-1 | Ask page: question box, answer with numbered citations that open the source page; Track 1 RAG/GraphRAG toggle. | PDF p.10 | IN PROGRESS — Ask page with live progress and numbered citations done; the toggle comes with GraphRAG. |
+| P2-UI-2 | Graph view: search a node, see its neighbourhood (e.g. Cytoscape.js), click an edge for its source URLs. | PDF p.10 | NOT STARTED — Milestone 2. |
+| P2-REP-1 | Report additions: updated architecture diagram and a sequence diagram from URL to cited answer; chunking choice and comparison; models, one alternative each, total cost; ontology and merge-check results; evaluation per category with RAG vs GraphRAG and three failures examined. | PDF p.10 | NOT STARTED — Milestone 4 (measurements recorded as they are made). |
+| P2-VID-1 | Video (≤ 10 min): single-fact, multi-source and multi-hop questions with citations, an unanswerable question refused, a changed page updating the answer, the graph view, the evaluation results. | PDF p.11 | NOT STARTED — Milestone 4. |
+| P2-DEL-1 | Deliverables: repository, `eval/questions.json` with results, ontology document, prompt templates in the repository, a database dump, the report and the video link. | PDF p.11 | IN PROGRESS — ontology and answer prompt template committed; dumps restorable (D-88); the rest in later milestones. |

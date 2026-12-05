@@ -87,3 +87,32 @@ func TestErrorClasses(t *testing.T) {
 		t.Error("an unclassified error must be retryable (bounded by max attempts)")
 	}
 }
+
+// TestEmbeddingSpacesIsolateProvidersAndSettings: mock and real vectors, and
+// vectors of different models, routing or dimensions, never share a space,
+// so retrieval and the cache can never compare or reuse them across.
+func TestEmbeddingSpacesIsolateProvidersAndSettings(t *testing.T) {
+	load := func(env map[string]string) Config {
+		c, _ := LoadConfig(func(k string) string { return env[k] })
+		return c
+	}
+	mock := load(nil)
+	real := load(map[string]string{"AI_PROVIDER": "openrouter", "AI_EXTERNAL_CALLS": "authorized", "OPENROUTER_API_KEY": "k"})
+	spaces := map[string]string{
+		"mock":        mock.EmbeddingSpace(),
+		"openrouter":  real.EmbeddingSpace(),
+		"other dims":  load(map[string]string{"AI_EMBED_DIMS": "512"}).EmbeddingSpace(),
+		"other model": load(map[string]string{"AI_EMBED_MODEL": "openai/text-embedding-3-large"}).EmbeddingSpace(),
+		"other route": load(map[string]string{"AI_EMBED_PROVIDERS": "openai"}).EmbeddingSpace(),
+	}
+	seen := map[string]string{}
+	for name, s := range spaces {
+		if prev, ok := seen[s]; ok {
+			t.Errorf("%s and %s share the space %q", name, prev, s)
+		}
+		seen[s] = name
+	}
+	if spaces["openrouter"] != "openrouter:openai/text-embedding-3-small@azure/d1536" {
+		t.Errorf("real space %q", spaces["openrouter"])
+	}
+}

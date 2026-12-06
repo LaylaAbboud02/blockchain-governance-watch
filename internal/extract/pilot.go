@@ -104,6 +104,14 @@ func Resolve(ctx context.Context, pool *pgxpool.Pool, ref ChunkRef) (Chunk, stri
 // maxOutputTokens bounds one extraction response.
 const maxOutputTokens = 800
 
+// Request is the chat request of one extraction. The synthetic endpoint
+// probe (aictl probe) sends exactly this shape.
+func Request(cfg ai.Config, msgs []ai.Message) ai.ChatRequest {
+	temp := 0.0 // dropped for models that do not accept it (cfg.Extract.Params)
+	return ai.ChatRequest{Model: cfg.Extract.Model, Route: cfg.Extract.Route, Params: cfg.Extract.Params, Messages: msgs, Schema: Schema(),
+		Reasoning: cfg.Extract.Reasoning, MaxTokens: maxOutputTokens, Temperature: &temp}
+}
+
 // Run extracts one chunk (the pilot job handler's work).
 func (p *Pilot) Run(ctx context.Context, jobID int64, ref ChunkRef) (PilotResult, error) {
 	res := PilotResult{Ref: ref, Model: p.Cfg.Extract.Model, PromptVersion: PromptVersion, Edges: []Edge{}, Rejected: []Rejection{}}
@@ -120,10 +128,8 @@ func (p *Pilot) Run(ctx context.Context, jobID int64, ref ChunkRef) (PilotResult
 	if err != nil {
 		return res, err
 	}
-	temp := 0.0
 	start := time.Now()
-	resp, err := p.Provider.Chat(ctx, ai.ChatRequest{Model: p.Cfg.Extract.Model, Route: p.Cfg.Extract.Route, Params: p.Cfg.Extract.Params, Messages: msgs, Schema: Schema(),
-		Reasoning: p.Cfg.Extract.Reasoning, MaxTokens: maxOutputTokens, Temperature: &temp})
+	resp, err := p.Provider.Chat(ctx, Request(p.Cfg, msgs))
 	res.LatencyMS = time.Since(start).Milliseconds()
 	if err != nil {
 		_ = p.Ledger.Settle(context.WithoutCancel(ctx), r, ai.Usage{}, 1)

@@ -246,15 +246,11 @@ func (s *Service) generate(ctx context.Context, jobID int64, question string, hi
 		for _, m := range msgs {
 			in += ai.EstimateTokens(m.Content)
 		}
-		const maxOut = 1200
-		r, err := s.Ledger.Reserve(ctx, jobID, "answer", s.Provider.Name(), s.Cfg.Answer.Model, s.Cfg.Answer.CostUSD(in*5/4, maxOut))
+		r, err := s.Ledger.Reserve(ctx, jobID, "answer", s.Provider.Name(), s.Cfg.Answer.Model, s.Cfg.Answer.CostUSD(in*5/4, AnswerMaxTokens))
 		if err != nil {
 			return Answer{}, err
 		}
-		temp := 0.0
-		resp, err := s.Provider.Chat(ctx, ai.ChatRequest{Model: s.Cfg.Answer.Model, Route: s.Cfg.Answer.Route, Params: s.Cfg.Answer.Params, Messages: msgs,
-			Schema: &ai.JSONSchema{Name: "grounded_answer", Schema: answerSchema}, Reasoning: s.Cfg.Answer.Reasoning,
-			MaxTokens: maxOut, Temperature: &temp})
+		resp, err := s.Provider.Chat(ctx, AnswerRequest(s.Cfg, msgs))
 		if err != nil {
 			_ = s.Ledger.Settle(context.WithoutCancel(ctx), r, ai.Usage{}, 1)
 			return Answer{}, err

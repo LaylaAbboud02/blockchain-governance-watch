@@ -21,6 +21,18 @@ const PromptVersion = "answer_v1"
 //go:embed prompts/answer_v1.md
 var answerInstructions string
 
+// AnswerMaxTokens bounds one answer attempt's output.
+const AnswerMaxTokens = 1200
+
+// AnswerRequest is the chat request of one answer attempt. The synthetic
+// endpoint probe (aictl probe) sends exactly this shape.
+func AnswerRequest(cfg ai.Config, msgs []ai.Message) ai.ChatRequest {
+	temp := 0.0 // dropped for models that do not accept it (cfg.Answer.Params)
+	return ai.ChatRequest{Model: cfg.Answer.Model, Route: cfg.Answer.Route, Params: cfg.Answer.Params, Messages: msgs,
+		Schema: &ai.JSONSchema{Name: "grounded_answer", Schema: answerSchema}, Reasoning: cfg.Answer.Reasoning,
+		MaxTokens: AnswerMaxTokens, Temperature: &temp}
+}
+
 // answerSchema is the strict JSON schema of an answer.
 var answerSchema = json.RawMessage(`{
   "type": "object",

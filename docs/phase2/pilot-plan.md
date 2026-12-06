@@ -123,6 +123,15 @@ The 30-question evaluation set was not used for the pilot, for prompts or for tu
    - allow supported partial answers;
    - improve chunk-level retrieval of transcript passages and of metadata for multi-source questions.
 
+## 6a. Pilot fixes and authorized runs (2026-12-07, D-98)
+
+The fixes recommended in §6 (except extraction, deferred to Milestone 2) were implemented, tested and CI-green (head 367e289) before any paid call. Then, as authorized by the owner:
+
+- **Development questions** (8 × A/B, same pilot index): correct A 6/8 (was 6/8), B 6/8 (was 4/8); Recall@5 7/7 in both (A was 6/7). DEV04 B is now complete; the DEV06 B misattribution is gone (quoted text attributed to the quoted user); DEV07 is a supported partial answer naming the missing BIP 173 status (was an over-refusal); DEV08 still refused; DEV05 is still a retrieval miss. 0 unverified excerpts. Cost $0.010926 (18 calls).
+- **Full embedding** (both configurations, pilot vectors reused): 1,604 of 1,608 jobs succeeded, $0.146258 (allowance $0.25), 7,223,006 native tokens (estimate ratio 1.065). Vectors: A 15,218 of 15,276 chunks, B 10,464 of 10,512. The 4 failures are two BitcoinTalk topics (5574940, 5572446) in each configuration whose chunk exceeds the model's 8,192-token input limit although its estimate is below it; neither is an evaluation source. No 429s.
+- **Comparative evaluation** (frozen 30 questions × A/B): all 60 answered; Recall@5 73% in both; refusal accuracy 75% in both; $0.055897 (100 calls). Correctness awaits the owner's manual grading; results are private and were not used for any change.
+- **Ledger:** cumulative $0.266015, no open reservation; every served call since migration 12 records its generation ID and Azure as the serving provider.
+
 ## 7. Measurements without real calls (2026-12-05, mock provider)
 
 **Full corpus, chunker version 2:**

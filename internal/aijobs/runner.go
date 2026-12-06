@@ -124,6 +124,34 @@ func (r *Runner) Submit(ctx context.Context, nj NewJob) (int64, bool, error) {
 	return id, true, nil
 }
 
+// SubmitOrReset submits a job, or, when a job with the same dedupe key
+// already exists and failed or was canceled, resets and re-enqueues it.
+// Queued, running and succeeded jobs are left alone.
+func (r *Runner) SubmitOrReset(ctx context.Context, nj NewJob) (id int64, created, reset bool, err error) {
+	id, created, err = r.Submit(ctx, nj)
+	if err != nil || created {
+		return id, created, false, err
+	}
+	ok, err := r.Store.Reset(ctx, id)
+	if err != nil || !ok {
+		return id, false, false, err
+	}
+	// The old task may still be archived under the same task ID, which
+	// would make the new enqueue a silent no-op.
+	if err := r.Inspector.DeleteTask(nj.Queue, TaskID(id)); err != nil &&
+		!errors.Is(err, asynq.ErrTaskNotFound) && !errors.Is(err, asynq.ErrQueueNotFound) {
+		return id, false, false, fmt.Errorf("removing the old task of job %d: %w", id, err)
+	}
+	j, err := r.Store.Get(ctx, id)
+	if err != nil {
+		return id, false, false, err
+	}
+	if err := r.Enqueue(ctx, j); err != nil {
+		return id, false, false, err
+	}
+	return id, false, true, nil
+}
+
 // RetryDelay is the Asynq retry delay: Phase 1's jittered exponential
 // backoff, never sooner than a provider's Retry-After (D-36).
 func (r *Runner) RetryDelay(n int, err error, t *asynq.Task) time.Duration {

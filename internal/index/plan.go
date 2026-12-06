@@ -3,11 +3,9 @@ package index
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"sort"
 
-	"github.com/hibiken/asynq"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -238,33 +236,15 @@ func storedVersions(ctx context.Context, pool *pgxpool.Pool) (map[string]bool, e
 // again. It returns how many jobs were created and how many were reset.
 func Submit(ctx context.Context, r *aijobs.Runner, payloads []Payload, maxAttempts int, by string) (created, reset int, err error) {
 	for _, p := range payloads {
-		id, isNew, err := r.Submit(ctx, aijobs.NewJob{Kind: JobKind, Queue: aijobs.QueueIndex, Payload: p,
+		_, isNew, wasReset, err := r.SubmitOrReset(ctx, aijobs.NewJob{Kind: JobKind, Queue: aijobs.QueueIndex, Payload: p,
 			MaxAttempts: maxAttempts, DedupeKey: DedupeKey(p), CreatedBy: by})
 		if err != nil {
 			return created, reset, err
 		}
-		if isNew {
+		switch {
+		case isNew:
 			created++
-			continue
-		}
-		ok, err := r.Store.Reset(ctx, id)
-		if err != nil {
-			return created, reset, err
-		}
-		if ok {
-			// The old task may still be archived under the same task ID, which
-			// would make the new enqueue a silent no-op.
-			if err := r.Inspector.DeleteTask(aijobs.QueueIndex, aijobs.TaskID(id)); err != nil &&
-				!errors.Is(err, asynq.ErrTaskNotFound) && !errors.Is(err, asynq.ErrQueueNotFound) {
-				return created, reset, fmt.Errorf("removing the old task of job %d: %w", id, err)
-			}
-			j, err := r.Store.Get(ctx, id)
-			if err != nil {
-				return created, reset, err
-			}
-			if err := r.Enqueue(ctx, j); err != nil {
-				return created, reset, err
-			}
+		case wasReset:
 			reset++
 		}
 	}

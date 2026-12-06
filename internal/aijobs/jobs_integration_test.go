@@ -239,3 +239,35 @@ func TestReconcileRecoversLostAndDeadLetteredTasks(t *testing.T) {
 		t.Errorf("dead-lettered job: %+v", j)
 	}
 }
+
+// A failed job (for example one that exhausted its retries on 429s) is reset
+// and re-enqueued by SubmitOrReset; a queued job is left alone.
+func TestSubmitOrResetResubmitsFailedJobs(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	e.runner.Register("limited", func(context.Context, Job, *Progress) (any, error) {
+		return nil, &ai.Error{Class: ai.ClassRateLimited, Status: 429}
+	})
+	nj := NewJob{Kind: "limited", Queue: QueueIndex, Payload: map[string]int{"n": 1}, MaxAttempts: 1, DedupeKey: "limited-1"}
+	id, created, reset, err := e.runner.SubmitOrReset(ctx, nj)
+	if err != nil || !created || reset {
+		t.Fatalf("first submit: %v %v %v", created, reset, err)
+	}
+	if again, created, reset, err := e.runner.SubmitOrReset(ctx, nj); err != nil || created || reset || again != id {
+		t.Fatalf("queued job resubmitted: %v %v %v", created, reset, err)
+	}
+	_ = e.runner.ProcessTask(ctx, taskFor(id))
+	if j := e.state(t, id); j.State != StateFailed {
+		t.Fatalf("after the last attempt: %+v", j)
+	}
+	again, created, reset, err := e.runner.SubmitOrReset(ctx, nj)
+	if err != nil || created || !reset || again != id {
+		t.Fatalf("failed job not reset: %v %v %v", created, reset, err)
+	}
+	if j := e.state(t, id); j.State != StateQueued || j.Attempts != 0 {
+		t.Errorf("after reset: %+v", j)
+	}
+	if info, err := e.insp.GetTaskInfo(QueueIndex, TaskID(id)); err != nil || info.State != asynq.TaskStatePending {
+		t.Errorf("re-enqueued task: %+v %v", info, err)
+	}
+}

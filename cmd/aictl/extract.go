@@ -136,19 +136,26 @@ func extractCmd(ctx context.Context, name string, args []string, out io.Writer, 
 		redisOpt := asynq.RedisClientOpt{Addr: cfg.RedisAddr, DB: queue.RedisDB}
 		client := asynq.NewClient(redisOpt)
 		defer func() { _ = client.Close() }()
-		runner := &aijobs.Runner{Store: aijobs.NewStore(pool), Client: client, Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Timeouts: aijobs.DefaultTimeouts}
-		created := 0
+		insp := asynq.NewInspector(redisOpt)
+		defer func() { _ = insp.Close() }()
+		runner := &aijobs.Runner{Store: aijobs.NewStore(pool), Client: client, Inspector: insp,
+			Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Timeouts: aijobs.DefaultTimeouts}
+		created, reset := 0, 0
 		for _, ref := range refs {
-			_, isNew, err := runner.Submit(ctx, aijobs.NewJob{Kind: extract.JobKind, Queue: aijobs.QueueIndex, Payload: ref,
+			_, isNew, wasReset, err := runner.SubmitOrReset(ctx, aijobs.NewJob{Kind: extract.JobKind, Queue: aijobs.QueueIndex, Payload: ref,
 				MaxAttempts: aiCfg.MaxAttempts, DedupeKey: extract.DedupeKey(ref, aiCfg.Extract.Model), CreatedBy: "aictl"})
 			if err != nil {
 				return err
 			}
-			if isNew {
+			switch {
+			case isNew:
 				created++
+			case wasReset:
+				reset++
 			}
 		}
-		return write(out, report+fmt.Sprintf("Submitted %d new pilot jobs (%d already existed).\n", created, len(refs)-created))
+		return write(out, report+fmt.Sprintf("Submitted %d new pilot jobs, resubmitted %d failed or canceled ones (%d already queued or done).\n",
+			created, reset, len(refs)-created-reset))
 	case "extract-score":
 		results := map[string]extract.PilotResult{}
 		pending := 0

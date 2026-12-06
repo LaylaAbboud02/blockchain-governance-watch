@@ -5,6 +5,9 @@
 // queries. It also reconciles lost tasks. The default provider is the
 // offline mock; real calls need AI_PROVIDER=openrouter and
 // AI_EXTERNAL_CALLS=authorized (D-92).
+//
+// "aiworker probe" runs the synthetic endpoint verification instead (see
+// package aiprobe), so the key never leaves this service's image.
 package main
 
 import (
@@ -23,6 +26,7 @@ import (
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/ai"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/ai/openrouter"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/aijobs"
+	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/aiprobe"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/config"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/extract"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/index"
@@ -35,10 +39,40 @@ import (
 const shutdownTimeout = 30 * time.Second
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "probe" {
+		if err := probe(os.Args[2:]); err != nil {
+			fmt.Fprintln(os.Stderr, "aiworker probe:", err)
+			os.Exit(1)
+		}
+		return
+	}
 	if err := run(); err != nil {
 		slog.Error("ai-worker exited with error", "error", err)
 		os.Exit(1)
 	}
+}
+
+// probe runs the synthetic endpoint verification (package aiprobe).
+func probe(args []string) error {
+	cfg, err := config.Load(os.Getenv)
+	if err != nil {
+		return fmt.Errorf("loading config: %w", err)
+	}
+	aiCfg, err := ai.LoadConfig(os.Getenv)
+	if err != nil {
+		return fmt.Errorf("loading AI config: %w", err)
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	pool, err := pgxpool.New(ctx, cfg.DatabaseURL)
+	if err != nil {
+		return fmt.Errorf("connecting to PostgreSQL: %w", err)
+	}
+	defer pool.Close()
+	if err := migrations.RequireCurrent(ctx, pool); err != nil {
+		return err
+	}
+	return aiprobe.Command(ctx, args, os.Stdout, pool, aiCfg)
 }
 
 func run() error {

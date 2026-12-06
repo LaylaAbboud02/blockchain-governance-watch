@@ -31,6 +31,7 @@ import (
 
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/ai"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/aijobs"
+	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/aiprobe"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/config"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/index"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/queue"
@@ -108,6 +109,9 @@ func indexCmd(ctx context.Context, args []string, out io.Writer, pool *pgxpool.P
 		return write(out, report+"\nDry run: nothing was submitted. Add -execute to submit the jobs.\n")
 	}
 	if aiCfg.Provider != "mock" {
+		if err := aiprobe.Eligible(ctx, out, aiCfg); err != nil {
+			return err
+		}
 		ledger := aijobs.NewLedger(pool, aiCfg.BudgetUSD)
 		spent, err := ledger.Spent(ctx)
 		if err != nil {

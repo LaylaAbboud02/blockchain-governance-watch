@@ -17,6 +17,7 @@ import (
 
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/ai"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/aijobs"
+	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/aiprobe"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/config"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/extract"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/queue"
@@ -28,7 +29,7 @@ import (
 //	aictl extract-run -sample sample.json            # dry run: calls and cost estimate
 //	aictl extract-run -sample sample.json -execute [-max-usd 0.10]
 //	aictl extract-score -sample sample.json          # precision, recall, validity, cost
-//	aictl extract-check -sample sample.json -exclude eval/questions.json [-out checked.json]
+//	aictl extract-check -sample sample.json -exclude eval/questions.json,docs/phase2/dev-questions.draft.json [-out checked.json]
 func extractCmd(ctx context.Context, name string, args []string, out io.Writer, pool *pgxpool.Pool, cfg config.Config, aiCfg ai.Config) error {
 	fs := flag.NewFlagSet(name, flag.ContinueOnError)
 	samplePath := fs.String("sample", "", "sample file")
@@ -38,7 +39,7 @@ func extractCmd(ctx context.Context, name string, args []string, out io.Writer, 
 	maxTokens := fs.Int("max-tokens", 450, "largest chunk to sample (estimated tokens)")
 	execute := fs.Bool("execute", false, "submit the pilot jobs (default: dry run)")
 	maxUSD := fs.Float64("max-usd", 0, "with a real provider: the most this run may cost")
-	exclude := fs.String("exclude", "", "extract-check: JSON file whose URLs and version IDs the sample must not use")
+	exclude := fs.String("exclude", "", "extract-check: comma-separated JSON files whose URLs and version IDs the sample must not use")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -70,10 +71,17 @@ func extractCmd(ctx context.Context, name string, args []string, out io.Writer, 
 	}
 	switch name {
 	case "extract-check":
-		ex := extract.Exclusions{}
-		if *exclude != "" {
-			if ex, err = extract.LoadExclusions(*exclude); err != nil {
+		ex := extract.Exclusions{URLs: map[string]bool{}, Versions: map[int64]bool{}}
+		for _, path := range split(*exclude) {
+			e, err := extract.LoadExclusions(path)
+			if err != nil {
 				return err
+			}
+			for u := range e.URLs {
+				ex.URLs[u] = true
+			}
+			for v := range e.Versions {
+				ex.Versions[v] = true
 			}
 		}
 		rep, err := extract.CheckSample(ctx, pool, &s, ex)
@@ -116,8 +124,13 @@ func extractCmd(ctx context.Context, name string, args []string, out io.Writer, 
 		if !*execute {
 			return write(out, report+"Dry run: nothing was submitted. Add -execute to submit the jobs.\n")
 		}
-		if aiCfg.Provider != "mock" && (*maxUSD <= 0 || est > *maxUSD) {
-			return fmt.Errorf("a real provider needs -max-usd at least the estimate $%.4f", est)
+		if aiCfg.Provider != "mock" {
+			if *maxUSD <= 0 || est > *maxUSD {
+				return fmt.Errorf("a real provider needs -max-usd at least the estimate $%.4f", est)
+			}
+			if err := aiprobe.Eligible(ctx, out, aiCfg); err != nil {
+				return err
+			}
 		}
 		redisOpt := asynq.RedisClientOpt{Addr: cfg.RedisAddr, DB: queue.RedisDB}
 		client := asynq.NewClient(redisOpt)

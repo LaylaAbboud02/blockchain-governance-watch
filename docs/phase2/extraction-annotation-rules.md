@@ -1,4 +1,4 @@
-# Extraction pilot — annotation rules (v2, 2026-12-06)
+# Extraction pilot — annotation rules (v2.1, final, 2026-12-06)
 
 Rules for writing the expected relationships of the extraction pilot sample (the gold set of `aictl extract-score`). They apply the approved ontology ([graph/ontology.md](../../graph/ontology.md)) and the extraction prompt (`internal/extract/prompts/extract_v1.md`) as written: the gold set expects what a model that follows the prompt exactly should return, no more and no less. Version 2 replaces the draft rules of 2026-12-05 after the senior review (changes at the end).
 
@@ -22,7 +22,7 @@ Rules for writing the expected relationships of the extraction pilot sample (the
 
    Otherwise a bare number that is plausibly a proposal is *optional* and flagged (`4788 impact`, `move to 8148`); numbers of pull requests, issues, blocks or devnets are never proposals.
 3. **Nicknames.** A nickname naming exactly one proposal (Taproot = BIP 341, FOCIL = EIP-7805, ANYPREVOUT = BIP 118, Pay to Anchor/P2A = BIP 433, Dandelion = BIP 156, ePBS = EIP-7732, BAL = EIP-7928) is that proposal: it counts only when the chunk also gives the number, and it is never a Concept.
-4. **Mangled transcriptions** (`EAP444`, `glamps in them`, `HECA`) are not resolved; where the intended entity is clear to a human, the edge is optional and flagged.
+4. **Mangled transcriptions** (`EAP444`, `glamps in them`, `HECA`) are not resolved and create no edge, not even an optional one (owner decision, 2026-12-06). Nicknames without a number in the chunk (ePBS, BAL, Lucid) likewise create no Proposal; a correctly spelled placeholder upgrade name (`H-star`) is kept as written, without inferring its later name.
 
 ## 3. DISCUSSES (from a call or thread chunk)
 
@@ -76,6 +76,17 @@ Rules for writing the expected relationships of the extraction pilot sample (the
 
    These are genuine negatives and are flagged where tempting.
 4. AI-generated summaries state stages only as the summary states them; machine transcripts need the decision in the quoted words.
+
+## Final decisions (v2.1)
+
+The project owner, with the senior reviewer, approved the five annotation groups on 2026-12-06:
+- A, specification relationships;
+- B, replacement relationships: SUPERSEDES records a replacement *claim* in the proposal text, not deployment status;
+- C, governance decisions: no TARGETS for intended decisions or without sufficient evidence;
+- D, entity resolution: no inferred identities from mangled text or nicknames; named products are not Concepts;
+- E, forum attribution: quotation provenance kept, never speaker attribution.
+
+The corrections that followed are rule 2.4 and the removal of the optional edges that depended on inference. The frozen sample and its verification log are kept privately outside Git; `docs/phase2/pilot-plan.md` records its counts and SHA-256.
 
 ## Changes from the draft rules (2026-12-05)
 

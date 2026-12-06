@@ -14,7 +14,8 @@ import (
 )
 
 func TestAskRecordsRetrievalAnswerAndMetrics(t *testing.T) {
-	calls := 0
+	calls, posts := 0, 0
+	var submitted int64
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if u, p, _ := r.BasicAuth(); u != "u" || p != "p" {
 			w.WriteHeader(401)
@@ -22,6 +23,7 @@ func TestAskRecordsRetrievalAnswerAndMetrics(t *testing.T) {
 		}
 		calls++
 		if r.Method == "POST" { // first: not finished yet
+			posts++
 			_ = json.NewEncoder(w).Encode(map[string]any{"job_id": 3, "status": "running"})
 			return
 		}
@@ -36,12 +38,36 @@ func TestAskRecordsRetrievalAnswerAndMetrics(t *testing.T) {
 	defer srv.Close()
 	c := &Client{BaseURL: srv.URL, User: "u", Password: "p", HTTP: srv.Client(), Wait: time.Second, Timeout: 10 * time.Second}
 	r := c.Ask(context.Background(), Question{ID: "Q1", Category: "multi_hop", Answerable: true,
-		ExpectedSources: []string{"https://bips.dev/341/", "https://bips.dev/999/"}}, "rag", "A")
-	if calls != 2 || r.Status != "succeeded" || len(r.Hits) != 3 || r.Hits[2].Rank != 3 || r.Usage.CostUSD != 0.001 {
+		ExpectedSources: []string{"https://bips.dev/341/", "https://bips.dev/999/"}}, "rag", "A", 0, func(id int64) error { submitted = id; return nil })
+	if submitted != 3 || calls != 2 || r.Status != "succeeded" || len(r.Hits) != 3 || r.Hits[2].Rank != 3 || r.Usage.CostUSD != 0.001 {
 		t.Fatalf("result %+v (%d calls)", r, calls)
 	}
 	if !*r.RecallAt5 || *r.SourceFraction != 0.5 || *r.ContextFraction != 0 {
 		t.Errorf("metrics %v %v %v", *r.RecallAt5, *r.SourceFraction, *r.ContextFraction)
+	}
+	// Resuming follows the submitted job: no second question is asked.
+	r = c.Ask(context.Background(), Question{ID: "Q1"}, "rag", "A", 3, func(int64) error { t.Error("resubmitted"); return nil })
+	if posts != 1 || r.Status != "succeeded" || r.JobID != 3 {
+		t.Errorf("resume: %d posts, %+v", posts, r)
+	}
+}
+
+func TestJournalSkipsRecordedAndFollowsSubmittedJobs(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "res.jsonl")
+	if j, err := ReadJournal(path, "rag", "A"); err != nil || len(j.Done)+len(j.Jobs) != 0 {
+		t.Fatalf("missing files: %+v %v", j, err)
+	}
+	lines := `{"id":"Q1","mode":"rag","config":"A","status":"succeeded"}` + "\n" + `{"id":"Q2","mode":"rag","config":"B","status":"succeeded"}` + "\n"
+	jobs := `{"id":"Q1","mode":"rag","config":"A","job_id":7}` + "\n" + `{"id":"Q3","mode":"rag","config":"A","job_id":9}` + "\n"
+	if err := os.WriteFile(path, []byte(lines), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path+".jobs", []byte(jobs), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	j, err := ReadJournal(path, "rag", "A")
+	if err != nil || !j.Done["Q1"] || j.Done["Q2"] || j.Jobs["Q3"] != 9 {
+		t.Errorf("journal %+v %v", j, err)
 	}
 }
 
@@ -166,7 +192,7 @@ func TestOnlyTheQuestionTextReachesTheApplication(t *testing.T) {
 	defer srv.Close()
 	c := &Client{BaseURL: srv.URL, User: "u", Password: "p", HTTP: srv.Client(), Wait: time.Second, Timeout: 5 * time.Second}
 	for _, q := range qs {
-		c.Ask(context.Background(), q, "rag", "B")
+		c.Ask(context.Background(), q, "rag", "B", 0, nil)
 	}
 	for i, b := range bodies {
 		q := qs[i]

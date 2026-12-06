@@ -65,11 +65,24 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 				return fmt.Errorf("invalid evaluation set %s: %w", *questions, err)
 			}
 		}
+		// Resumable: questions already recorded for this mode and
+		// configuration are skipped, and a question whose job was submitted
+		// before an interruption follows that job instead of asking again.
+		journal, err := eval.ReadJournal(*outPath, *mode, *config)
+		if err != nil {
+			return err
+		}
 		f, err := os.OpenFile(*outPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 		if err != nil {
 			return err
 		}
 		defer func() { _ = f.Close() }()
+		jf, err := os.OpenFile(*outPath+".jobs", os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = jf.Close() }()
+		jobs := json.NewEncoder(jf)
 		c := &eval.Client{BaseURL: *api, User: user, Password: pass, HTTP: &http.Client{Timeout: 45 * time.Second},
 			Wait: 30 * time.Second, Timeout: 5 * time.Minute}
 		want := map[string]bool{}
@@ -79,12 +92,24 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 			}
 		}
 		enc := json.NewEncoder(f)
-		n := 0
+		n, skipped := 0, 0
 		for _, q := range qs {
 			if len(want) > 0 && !want[q.ID] {
 				continue
 			}
-			r := c.Ask(ctx, q, *mode, *config)
+			if journal.Done[q.ID] {
+				skipped++
+				continue
+			}
+			r := c.Ask(ctx, q, *mode, *config, journal.Jobs[q.ID], func(id int64) error {
+				if err := jobs.Encode(eval.JobRecord{ID: q.ID, Mode: *mode, Config: *config, JobID: id}); err != nil {
+					return err
+				}
+				return jf.Sync()
+			})
+			if r.Status == "error" && ctx.Err() != nil {
+				break // interrupted: not recorded, resumed from the journal
+			}
 			if err := enc.Encode(r); err != nil {
 				return err
 			}
@@ -101,7 +126,10 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 				return ctx.Err()
 			}
 		}
-		_, err = fmt.Fprintf(out, "%d questions recorded in %s\n", n, *outPath)
+		_, err = fmt.Fprintf(out, "%d questions recorded in %s (%d already recorded, skipped)\n", n, *outPath, skipped)
+		if err == nil && ctx.Err() != nil {
+			err = ctx.Err()
+		}
 		return err
 	case "grades":
 		results := fs.String("results", "", "results file")

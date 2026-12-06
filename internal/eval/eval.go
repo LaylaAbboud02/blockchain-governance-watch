@@ -244,14 +244,26 @@ func (c *Client) call(ctx context.Context, method, path string, body any) (jobVi
 }
 
 // Ask runs one question through POST /ask and GET /ask/{id} until it ends.
-func (c *Client) Ask(ctx context.Context, q Question, mode, config string) Result {
+// With resumeJob > 0 it follows that already submitted job instead of
+// asking again (no second paid answer after an interruption). submitted,
+// when not nil, is called with the new job's ID as soon as it exists.
+func (c *Client) Ask(ctx context.Context, q Question, mode, config string, resumeJob int64, submitted func(jobID int64) error) Result {
 	r := Result{ID: q.ID, Category: q.Category, Question: q.Question, ExpectedAnswer: q.ExpectedAnswer, Answerable: q.Answerable,
 		ExpectedSources: q.ExpectedSources, ExpectedFacts: q.ExpectedFacts, OptionalFacts: q.OptionalFacts, Mode: mode, Config: config, At: time.Now().UTC()}
 	start := time.Now()
 	ctx, cancel := context.WithTimeout(ctx, c.Timeout)
 	defer cancel()
 	wait := "?wait=" + strconv.Itoa(int(c.Wait.Seconds()))
-	v, err := c.call(ctx, http.MethodPost, "/ask"+wait, map[string]string{"question": q.Question, "mode": mode, "config": config})
+	var v jobView
+	var err error
+	if resumeJob > 0 {
+		v, err = c.call(ctx, http.MethodGet, "/ask/"+strconv.FormatInt(resumeJob, 10)+wait, nil)
+	} else {
+		v, err = c.call(ctx, http.MethodPost, "/ask"+wait, map[string]string{"question": q.Question, "mode": mode, "config": config})
+		if err == nil && submitted != nil && v.JobID > 0 {
+			err = submitted(v.JobID)
+		}
+	}
 	for err == nil && v.Status != "succeeded" && v.Status != "failed" && v.Status != "canceled" {
 		v, err = c.call(ctx, http.MethodGet, "/ask/"+strconv.FormatInt(v.JobID, 10)+wait, nil)
 	}
@@ -504,4 +516,51 @@ func ReadResults(path string) ([]Result, error) {
 		return nil, errors.New("no results")
 	}
 	return out, nil
+}
+
+// Journal makes a run resumable: the results already recorded, and the jobs
+// submitted for questions without a result yet, by question ID.
+type Journal struct {
+	Done map[string]bool
+	Jobs map[string]int64
+}
+
+// JobRecord is one line of a run's job journal (<results>.jobs).
+type JobRecord struct {
+	ID     string `json:"id"`
+	Mode   string `json:"mode"`
+	Config string `json:"config"`
+	JobID  int64  `json:"job_id"`
+}
+
+// ReadJournal reads the results file and its job journal for one mode and
+// configuration; missing files are an empty journal.
+func ReadJournal(resultsPath, mode, config string) (Journal, error) {
+	j := Journal{Done: map[string]bool{}, Jobs: map[string]int64{}}
+	rs, err := ReadResults(resultsPath)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return j, err
+	}
+	for _, r := range rs {
+		if r.Mode == mode && r.Config == config {
+			j.Done[r.ID] = true
+		}
+	}
+	data, err := os.ReadFile(resultsPath + ".jobs")
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return j, err
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		var rec JobRecord
+		if err := json.Unmarshal([]byte(line), &rec); err != nil {
+			return j, fmt.Errorf("job journal %s.jobs: %w", resultsPath, err)
+		}
+		if rec.Mode == mode && rec.Config == config && rec.JobID > 0 {
+			j.Jobs[rec.ID] = rec.JobID
+		}
+	}
+	return j, nil
 }

@@ -88,7 +88,7 @@ func TestExtractiveMockCitesEvidence(t *testing.T) {
 func TestValidateVerifiesClaimExcerpts(t *testing.T) {
 	h := []Hit{{ChunkID: 1, URL: "https://bips.dev/39/", Site: "bips", Provenance: "spec_text",
 		Evidence: "Seed\nTo create a binary seed from the mnemonic, we use the PBKDF2 function. The iteration count is set to 2048 and HMAC-SHA512 is used as the pseudo-random function."}}
-	raw := `{"answerable": true, "reason": "", "missing": ["who chose the count"], "claims": [
+	raw := `{"answerable": true, "reason": "", "missing": ["who chose the count.", " "], "claims": [
 		{"text": "BIP 39 uses 2048 PBKDF2 iterations.", "citations": [{"id": "E1", "excerpt": "2048"}]},
 		{"text": "The PRF is HMAC-SHA512.", "citations": [{"id": "E1", "excerpt": "The  iteration count ... HMAC–SHA512 is used as the \u201cpseudo-random function\u201d"}]},
 		{"text": "PBKDF2 derives the seed.", "citations": [{"id": "E1", "excerpt": "PBKDF2 derives the seed from entropy"}]}]}`

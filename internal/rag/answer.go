@@ -216,7 +216,7 @@ func Validate(raw string, question string, ctx []Hit) (validation, error) {
 	v.answer.UnsupportedClaims = len(v.unsupported)
 	v.answer.Answerable = m.Answerable && len(v.answer.Claims) > 0
 	for _, s := range m.Missing {
-		if s = strings.TrimSpace(s); s != "" {
+		if s = strings.TrimRight(strings.TrimSpace(s), ".;"); s != "" { // the text adds its own period
 			v.answer.Missing = append(v.answer.Missing, s)
 		}
 	}

@@ -185,6 +185,10 @@ func TestScoreItemHandlesOptionalEdgesAndAliases(t *testing.T) {
 	if is.required != 2 || is.hits != 1 || is.optionalByType[Discusses] != 1 || is.byType[Discusses] != (TypeScore{TP: 1, FP: 2, FN: 1}) {
 		t.Errorf("score %+v", is)
 	}
+	if d := is.detail; len(d.Hits) != 1 || len(d.Extra) != 2 || len(d.Missed) != 1 || len(d.OptionalMatched) != 1 || len(d.OptionalMissed) != 0 ||
+		d.Missed[0] != "DISCUSSES|forkcast:acdc/190|ethereum:hegota|||" {
+		t.Errorf("detail %+v", d)
+	}
 	none, _ := scoreItem(item, "forkcast:acdc/190", nil)
 	if none.byType[Discusses] != (TypeScore{FN: 2}) {
 		t.Errorf("optional edge counted as a miss: %+v", none)

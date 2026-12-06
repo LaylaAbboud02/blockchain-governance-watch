@@ -39,6 +39,7 @@ func extractCmd(ctx context.Context, name string, args []string, out io.Writer, 
 	maxTokens := fs.Int("max-tokens", 450, "largest chunk to sample (estimated tokens)")
 	execute := fs.Bool("execute", false, "submit the pilot jobs (default: dry run)")
 	maxUSD := fs.Float64("max-usd", 0, "with a real provider: the most this run may cost")
+	details := fs.String("details", "", "extract-score: write per-chunk matches and discrepancies to this JSON file")
 	exclude := fs.String("exclude", "", "extract-check: comma-separated JSON files whose URLs and version IDs the sample must not use")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -169,6 +170,15 @@ func extractCmd(ctx context.Context, name string, args []string, out io.Writer, 
 		sc, err := extract.ScoreSample(ctx, pool, s, results)
 		if err != nil {
 			return err
+		}
+		if *details != "" {
+			data, err := json.MarshalIndent(sc.Details, "", "  ")
+			if err != nil {
+				return err
+			}
+			if err := os.WriteFile(*details, append(data, '\n'), 0o600); err != nil {
+				return err
+			}
 		}
 		var b strings.Builder
 		fmt.Fprintf(&b, "Model %s, prompt %s: %d chunks, %d results (%d missing or unfinished)\n", aiCfg.Extract.Model, extract.PromptVersion, sc.Chunks, sc.Responses, pending)

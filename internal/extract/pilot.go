@@ -263,6 +263,7 @@ type Score struct {
 	OptionalExpected, OptionalMatched int
 	OptionalByType                    map[string]*OptionalScore
 	MissedChunks                      []string // chunks with required expected edges and no correct edge
+	Details                           []ItemDetail
 	LatencyP50MS                      int64
 	CostUSD                           float64
 	InputTokens, OutputTokens         int
@@ -348,6 +349,7 @@ func ScoreSample(ctx context.Context, pool *pgxpool.Pool, s Sample, results map[
 		if is.required > 0 && is.hits == 0 {
 			sc.MissedChunks = append(sc.MissedChunks, item.ID)
 		}
+		sc.Details = append(sc.Details, is.detail)
 	}
 	slices.Sort(lat)
 	if len(lat) > 0 {
@@ -362,6 +364,18 @@ type itemScore struct {
 	byType         map[string]TypeScore
 	required, hits int            // required expected edges; of them, found
 	optionalByType map[string]int // model edges matching an optional expected edge, by type
+	detail         ItemDetail
+}
+
+// ItemDetail lists one chunk's matches and discrepancies by canonical key,
+// for review.
+type ItemDetail struct {
+	ID              string   `json:"id"`
+	Hits            []string `json:"hits"`             // required expected edges found
+	Missed          []string `json:"missed"`           // required expected edges not found (FN)
+	Extra           []string `json:"extra"`            // model edges matching no expected edge (FP)
+	OptionalMatched []string `json:"optional_matched"` // model edges matching an optional expected edge
+	OptionalMissed  []string `json:"optional_missed"`  // optional expected edges not returned
 }
 
 // scoreItem compares the accepted model edges of one chunk with its expected
@@ -372,7 +386,8 @@ type itemScore struct {
 // already matched expected edge (for example under another alias) is a false
 // positive: it would create a duplicate node.
 func scoreItem(item SampleItem, docKey string, got []Edge) (itemScore, error) {
-	is := itemScore{byType: map[string]TypeScore{}, optionalByType: map[string]int{}}
+	is := itemScore{byType: map[string]TypeScore{}, optionalByType: map[string]int{},
+		detail: ItemDetail{ID: item.ID, Hits: []string{}, Missed: []string{}, Extra: []string{}, OptionalMatched: []string{}, OptionalMissed: []string{}}}
 	type want struct {
 		keys              []string
 		typ               string
@@ -414,18 +429,25 @@ func scoreItem(item SampleItem, docKey string, got []Edge) (itemScore, error) {
 		switch {
 		case hit == nil:
 			add(gotKeys[k], func(x *TypeScore) { x.FP++ })
+			is.detail.Extra = append(is.detail.Extra, k)
 		case hit.optional:
 			hit.matched = true
 			is.optionalByType[hit.typ]++
+			is.detail.OptionalMatched = append(is.detail.OptionalMatched, k)
 		default:
 			hit.matched = true
 			is.hits++
 			add(hit.typ, func(x *TypeScore) { x.TP++ })
+			is.detail.Hits = append(is.detail.Hits, k)
 		}
 	}
 	for _, w := range wants {
-		if !w.optional && !w.matched {
+		switch {
+		case !w.optional && !w.matched:
 			add(w.typ, func(x *TypeScore) { x.FN++ })
+			is.detail.Missed = append(is.detail.Missed, w.keys[0])
+		case w.optional && !w.matched:
+			is.detail.OptionalMissed = append(is.detail.OptionalMissed, w.keys[0])
 		}
 	}
 	return is, nil

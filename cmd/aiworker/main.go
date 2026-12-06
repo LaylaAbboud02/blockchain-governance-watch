@@ -22,6 +22,7 @@ import (
 
 	"github.com/hibiken/asynq"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/redis/go-redis/v9"
 
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/ai"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/ai/openrouter"
@@ -33,6 +34,7 @@ import (
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/migrations"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/queue"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/rag"
+	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/ratelimit"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/server"
 )
 
@@ -106,6 +108,15 @@ func run() error {
 	defer pool.Close()
 	if err := migrations.RequireCurrent(ctx, pool); err != nil {
 		return err
+	}
+
+	if aiCfg.Provider != "mock" {
+		// Per-model request pacing, shared by all ai-workers through Redis.
+		rdb := redis.NewClient(&redis.Options{Addr: cfg.RedisAddr, DB: queue.RedisDB})
+		defer func() { _ = rdb.Close() }()
+		paced := aijobs.NewPaced(provider, ratelimit.New(rdb, aijobs.PacingMaxWait), aiCfg)
+		logger.Info("model request pacing", "requests_per_minute", paced.RPM)
+		provider = paced
 	}
 
 	redisOpt := asynq.RedisClientOpt{Addr: cfg.RedisAddr, DB: queue.RedisDB}

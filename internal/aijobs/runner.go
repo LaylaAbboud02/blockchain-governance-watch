@@ -206,7 +206,11 @@ func (r *Runner) ProcessTask(ctx context.Context, t *asynq.Task) error {
 		if err := r.Store.Retry(bg, job.ID, herr, string(class)); err != nil {
 			return err
 		}
-		if after := ai.RetryAfterOf(herr); after > 0 {
+		after := ai.RetryAfterOf(herr)
+		if class == ai.ClassRateLimited {
+			after = max(after, RateLimitWindow) // per-minute limits
+		}
+		if after > 0 {
 			return &queue.RetryAfterError{Err: herr, After: after}
 		}
 		return herr

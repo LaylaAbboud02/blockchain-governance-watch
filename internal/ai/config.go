@@ -16,6 +16,10 @@ const ExternalCallsAuthorized = "authorized"
 // DefaultChatModel is the approved extraction and answer model (D-92).
 const DefaultChatModel = "openai/gpt-6-luna"
 
+// DefaultChatRPM paces the chat model below the observed OpenRouter limit
+// of 20 requests per minute.
+const DefaultChatRPM = 18
+
 // ModelSettings configures one operation's model (embedding, extraction or
 // answers), separately from the others.
 type ModelSettings struct {
@@ -26,6 +30,9 @@ type ModelSettings struct {
 	PriceInPerMTok, PriceOutPerMTok float64
 	// Params says which request fields the chat model accepts.
 	Params ChatParams
+	// RPM paces requests to the model across all workers (requests per
+	// minute; 0: not paced).
+	RPM int
 }
 
 // Config holds the ai-worker and indexing settings (AI_* variables).
@@ -102,13 +109,25 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 		}
 		return out
 	}
-	model := func(prefix, defModel, defReasoning string, in, out float64) ModelSettings {
+	count := func(key string, def int) int { // zero allowed
+		v := getenv(key)
+		if v == "" {
+			return def
+		}
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 0 {
+			errs = append(errs, fmt.Errorf("%s: not a non-negative integer: %q", key, v))
+		}
+		return n
+	}
+	model := func(prefix, defModel, defReasoning string, in, out float64, rpm int) ModelSettings {
 		s := ModelSettings{
 			Model:           str(prefix+"_MODEL", defModel),
 			Route:           Route{Providers: providers(prefix+"_PROVIDERS", "azure")},
 			Reasoning:       str(prefix+"_REASONING", defReasoning),
 			PriceInPerMTok:  num(prefix+"_PRICE_IN", in),
 			PriceOutPerMTok: num(prefix+"_PRICE_OUT", out),
+			RPM:             count(prefix+"_RPM", rpm),
 		}
 		s.Route.MaxPromptPerMTok, s.Route.MaxCompletionPerMTok = s.PriceInPerMTok, s.PriceOutPerMTok
 		return s
@@ -145,13 +164,15 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 		ExternalCalls:  getenv("AI_EXTERNAL_CALLS"),
 		OpenRouterKey:  getenv("OPENROUTER_API_KEY"),
 		OpenRouterURL:  str("OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1"),
-		Embed:          model("AI_EMBED", "openai/text-embedding-3-small", "", 0.02, 0),
+		Embed:          model("AI_EMBED", "openai/text-embedding-3-small", "", 0.02, 0, 0),
 		EmbedDims:      integer("AI_EMBED_DIMS", 1536),
 		EmbedBatch:     integer("AI_EMBED_BATCH", 64),
 		EmbedMaxTokens: integer("AI_EMBED_MAX_TOKENS", 8191),
-		Extract:        model("AI_EXTRACT", DefaultChatModel, "none", 0.10, 0.50),
-		Answer:         model("AI_ANSWER", DefaultChatModel, "low", 0.10, 0.50),
-		BudgetUSD:      num("AI_BUDGET_USD", 10),
+		// GPT-6 Luna: OpenRouter's account limit is 20 requests per minute;
+		// pacing at 18 leaves a margin for timing jitter.
+		Extract:   model("AI_EXTRACT", DefaultChatModel, "none", 0.10, 0.50, DefaultChatRPM),
+		Answer:    model("AI_ANSWER", DefaultChatModel, "low", 0.10, 0.50, DefaultChatRPM),
+		BudgetUSD: num("AI_BUDGET_USD", 10),
 
 		IndexConcurrency:  integer("AI_INDEX_CONCURRENCY", 2),
 		QueryConcurrency:  integer("AI_QUERY_CONCURRENCY", 2),

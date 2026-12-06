@@ -133,11 +133,13 @@ func TestRetryableThenFinalFailure(t *testing.T) {
 	id := e.submit(t, "flaky", 2, "")
 	err := e.runner.ProcessTask(ctx, taskFor(id))
 	var ra *queue.RetryAfterError
-	if !errors.As(err, &ra) || ra.After != 30*time.Second {
-		t.Fatalf("first attempt: %v; want a Retry-After error", err)
+	// A rate-limited retry waits at least the one-minute window, even when
+	// Retry-After is shorter.
+	if !errors.As(err, &ra) || ra.After != RateLimitWindow {
+		t.Fatalf("first attempt: %v; want a Retry-After error of the rate-limit window", err)
 	}
-	if d := e.runner.RetryDelay(0, err, nil); d < 30*time.Second {
-		t.Errorf("retry delay %v shorter than Retry-After", d)
+	if d := e.runner.RetryDelay(0, err, nil); d < RateLimitWindow {
+		t.Errorf("retry delay %v shorter than the rate-limit window", d)
 	}
 	if j := e.state(t, id); j.State != StateRetrying || j.ErrorClass != "rate_limited" {
 		t.Fatalf("after attempt 1: %+v", j)

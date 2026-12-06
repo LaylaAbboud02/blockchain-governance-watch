@@ -60,26 +60,27 @@ func (q *Query) defaults() {
 
 // Hit is one retrieved chunk with its diagnostics.
 type Hit struct {
-	ChunkID      int64    `json:"chunk_id"`
-	VersionID    int64    `json:"document_version_id"`
-	PageID       int64    `json:"document_id"`
-	Version      int      `json:"version"`
-	URL          string   `json:"url"`
-	Site         string   `json:"site"`
-	Title        string   `json:"title"`
-	HeadingPath  []string `json:"heading_path"`
-	Kind         string   `json:"kind"`
-	Provenance   string   `json:"provenance"`
-	Evidence     string   `json:"-"`
-	Snippet      string   `json:"snippet"`
-	Tokens       int      `json:"token_estimate"`
-	ContentHash  string   `json:"-"`
-	KeywordRank  int      `json:"keyword_rank,omitempty"` // 1-based; 0: not in the keyword candidates
-	KeywordScore float64  `json:"keyword_score,omitempty"`
-	VectorRank   int      `json:"vector_rank,omitempty"`
-	VectorScore  float64  `json:"vector_score,omitempty"` // cosine similarity
-	FusedScore   float64  `json:"fused_score"`
-	InContext    bool     `json:"in_context"`
+	ChunkID      int64        `json:"chunk_id"`
+	VersionID    int64        `json:"document_version_id"`
+	PageID       int64        `json:"document_id"`
+	Version      int          `json:"version"`
+	URL          string       `json:"url"`
+	Site         string       `json:"site"`
+	Title        string       `json:"title"`
+	HeadingPath  []string     `json:"heading_path"`
+	Kind         string       `json:"kind"`
+	Provenance   string       `json:"provenance"`
+	Evidence     string       `json:"-"`
+	Spans        []chunk.Span `json:"-"` // source mapping of Evidence (forum quotations)
+	Snippet      string       `json:"snippet"`
+	Tokens       int          `json:"token_estimate"`
+	ContentHash  string       `json:"-"`
+	KeywordRank  int          `json:"keyword_rank,omitempty"` // 1-based; 0: not in the keyword candidates
+	KeywordScore float64      `json:"keyword_score,omitempty"`
+	VectorRank   int          `json:"vector_rank,omitempty"`
+	VectorScore  float64      `json:"vector_score,omitempty"` // cosine similarity
+	FusedScore   float64      `json:"fused_score"`
+	InContext    bool         `json:"in_context"`
 }
 
 // Result is a ranked retrieval.
@@ -100,8 +101,20 @@ const eligibleSQL = `
 	AND p.removed_at IS NULL
 	AND dv.version = (SELECT max(v2.version) FROM document_versions v2 WHERE v2.page_id = c.page_id)`
 
+// keywordQuerySQL turns the question ($4) into a full-text query that
+// matches any of its lexemes. websearch_to_tsquery AND-s every word, so a
+// natural-language question ("how many … iterations turn a mnemonic … into
+// a seed") matched almost no chunk: in the pilot, none of the 320 retrieved
+// results had a keyword rank. plainto_tsquery normalizes the words (stop
+// words dropped, stems, hyphenated words kept as phrases) and ignores any
+// operator syntax in the question; its " & " joins become " | ", so a chunk
+// matches on any term and ts_rank_cd ranks chunks covering more of them
+// higher. A question of stop words only gives an empty query, which matches
+// nothing.
+const keywordQuerySQL = `(SELECT replace(plainto_tsquery('english', $4)::text, ' & ', ' | ')::tsquery AS q) kq`
+
 const hitColumns = `c.id, c.document_version_id, c.page_id, dv.version, c.url, c.site, dv.title, c.heading_path,
-	c.kind, c.provenance, c.evidence_text, c.token_estimate, c.content_hash`
+	c.kind, c.provenance, c.evidence_text, c.source_spans, c.token_estimate, c.content_hash`
 
 // Retrieve runs both branches and fuses them.
 func Retrieve(ctx context.Context, pool *pgxpool.Pool, q Query) (Result, error) {
@@ -112,12 +125,13 @@ func Retrieve(ctx context.Context, pool *pgxpool.Pool, q Query) (Result, error) 
 	}
 	byID := map[int64]*Hit{}
 	var res Result
-	// Keyword branch: Phase 1's english configuration at chunk level.
+	// Keyword branch: Phase 1's english configuration at chunk level, with
+	// the question's lexemes OR-ed (keywordQuerySQL).
 	rows, err := pool.Query(ctx, `
-		SELECT `+hitColumns+`, ts_rank_cd(c.search_vector, query) AS score
+		SELECT `+hitColumns+`, ts_rank_cd(c.search_vector, kq.q) AS score
 		FROM chunks c JOIN pages p ON p.id = c.page_id JOIN document_versions dv ON dv.id = c.document_version_id,
-		     websearch_to_tsquery('english', $4) query
-		WHERE `+eligibleSQL+` AND c.search_vector @@ query
+		     `+keywordQuerySQL+`
+		WHERE `+eligibleSQL+` AND c.search_vector @@ kq.q
 		ORDER BY score DESC, c.id LIMIT $5`, q.Config, chunk.Version, sites, q.Text, q.KeywordK)
 	if err != nil {
 		return res, fmt.Errorf("keyword retrieval: %w", err)
@@ -177,7 +191,7 @@ func collect(rows pgx.Rows, byID map[int64]*Hit, set func(h *Hit, rank int, scor
 		var h Hit
 		var score float64
 		if err := rows.Scan(&h.ChunkID, &h.VersionID, &h.PageID, &h.Version, &h.URL, &h.Site, &h.Title, &h.HeadingPath,
-			&h.Kind, &h.Provenance, &h.Evidence, &h.Tokens, &h.ContentHash, &score); err != nil {
+			&h.Kind, &h.Provenance, &h.Evidence, &h.Spans, &h.Tokens, &h.ContentHash, &score); err != nil {
 			return err
 		}
 		rank++

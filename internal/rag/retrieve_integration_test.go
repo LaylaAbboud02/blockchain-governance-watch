@@ -186,6 +186,33 @@ func TestRetrievalEligibilityAndIsolation(t *testing.T) {
 	}
 }
 
+// TestKeywordBranchMatchesNaturalQuestions is the regression test for the
+// pilot's empty keyword branch: a full question must reach chunks that hold
+// only some of its words, and chunks covering more of them rank higher.
+func TestKeywordBranchMatchesNaturalQuestions(t *testing.T) {
+	e := newEnv(t)
+	_, v := e.add(t, "bips", "https://bips.dev/39/", doc("BIP 39: Mnemonic code",
+		"To create a binary seed from the mnemonic, we use the PBKDF2 function with a mnemonic sentence as the password.",
+		"The iteration count is set to 2048 and HMAC-SHA512 is used as the pseudo-random function."))
+	_, other := e.add(t, "bitcointalk", "https://bitcointalk.org/index.php?topic=9", doc("Seeds", "A seed phrase is a backup."))
+	e.index(t, v[0], other[0])
+	q := Query{Text: "In BIP 39, how many PBKDF2 iterations turn a mnemonic sentence into a seed, and which pseudo-random function is used?",
+		Config: "B"} // keyword branch only
+	res, err := Retrieve(context.Background(), e.pool, q)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.KeywordCount < 2 || len(res.Hits) < 2 || res.Hits[0].URL != "https://bips.dev/39/" || res.Hits[0].KeywordRank != 1 {
+		t.Fatalf("keyword branch: %d candidates, hits %v", res.KeywordCount, urls(res, false))
+	}
+	// Operator syntax in a question is ordinary text; stop words only match nothing.
+	for _, text := range []string{`"seed" -backup OR phrase`, "what is the"} {
+		if _, err := Retrieve(context.Background(), e.pool, Query{Text: text, Config: "B"}); err != nil {
+			t.Errorf("%q: %v", text, err)
+		}
+	}
+}
+
 func TestContextSelectionBudgetAndDeduplication(t *testing.T) {
 	res := Result{Hits: []Hit{
 		{ChunkID: 1, ContentHash: "a", Evidence: "alpha beta gamma", Tokens: 100},

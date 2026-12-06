@@ -80,7 +80,7 @@ func TestAskRegeneratesUnsupportedClaimsThenRefuses(t *testing.T) {
 	var calls atomic.Int64
 	e.prov.Respond = func(ai.ChatRequest) (string, error) {
 		calls.Add(1) // always an uncited claim
-		return `{"answerable": true, "claims": [{"text": "Taproot activated in November 2021.", "citations": ["E42"]}], "reason": ""}`, nil
+		return `{"answerable": true, "claims": [{"text": "Taproot activated in November 2021.", "citations": [{"id": "E42", "excerpt": "activated"}]}], "missing": [], "reason": ""}`, nil
 	}
 	job := aijobs.Job{Kind: KindAsk}
 	job.Payload, _ = json.Marshal(Request{Query: "When did taproot activate?", Config: "A"})

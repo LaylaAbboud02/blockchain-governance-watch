@@ -71,7 +71,7 @@ func fakeOpenRouter(t *testing.T, dims int, fp firstProbe) (*openrouter.Client, 
 			bodies = append(bodies, string(b))
 			content, id, in, out, cost := `{\"edges\":[]}`, "gen-chat-ex", 831, 12, 0.0000891
 			if strings.Contains(string(b), "grounded_answer") {
-				content, id, in, out, cost = `{\"answerable\":true,\"claims\":[{\"text\":\"The value is 42.\",\"citations\":[\"E1\"]}],\"reason\":\"\"}`, "gen-chat-an", 529, 40, 0.0000729
+				content, id, in, out, cost = `{\"answerable\":true,\"claims\":[{\"text\":\"The value is 42.\",\"citations\":[{\"id\":\"E1\",\"excerpt\":\"The synthetic probe value is 42.\"}]}],\"missing\":[],\"reason\":\"\"}`, "gen-chat-an", 529, 40, 0.0000729
 			}
 			_, _ = fmt.Fprintf(w, `{"id":%q,"model":"openai/gpt-6-luna","choices":[{"message":{"content":"%s"},"finish_reason":"stop"}],"usage":{"prompt_tokens":%d,"completion_tokens":%d,"cost":%g}}`,
 				id, content, in, out, cost)

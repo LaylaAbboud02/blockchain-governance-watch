@@ -147,13 +147,19 @@ type Result struct {
 	Hits            []Hit      `json:"hits"`
 	Answer          string     `json:"answer"`
 	PredAnswerable  bool       `json:"predicted_answerable"`
+	Partial         bool       `json:"partial"`
+	Missing         []string   `json:"missing,omitempty"`
 	Citations       []Citation `json:"citations"`
-	RecallAt5       *bool      `json:"recall_at_5"`           // null for questions without expected sources
-	SourceFraction  *float64   `json:"expected_url_fraction"` // of expected URLs among all ranked results
-	ContextFraction *float64   `json:"expected_url_fraction_in_context"`
-	DurationMS      int64      `json:"duration_ms"`
-	Usage           Usage      `json:"usage"`
-	At              time.Time  `json:"at"`
+	// Claims are the answer's claims with their stored, verified excerpts
+	// and forum speakers, for manual grading.
+	Claims             json.RawMessage `json:"claims,omitempty"`
+	UnverifiedExcerpts int             `json:"unverified_excerpts"`
+	RecallAt5          *bool           `json:"recall_at_5"`           // null for questions without expected sources
+	SourceFraction     *float64        `json:"expected_url_fraction"` // of expected URLs among all ranked results
+	ContextFraction    *float64        `json:"expected_url_fraction_in_context"`
+	DurationMS         int64           `json:"duration_ms"`
+	Usage              Usage           `json:"usage"`
+	At                 time.Time       `json:"at"`
 }
 
 // Usage as reported by the job.
@@ -180,9 +186,13 @@ type jobView struct {
 	ErrorClass string `json:"error_class"`
 	Result     *struct {
 		Answer struct {
-			Answerable bool       `json:"answerable"`
-			Text       string     `json:"answer"`
-			Citations  []Citation `json:"citations"`
+			Answerable         bool            `json:"answerable"`
+			Text               string          `json:"answer"`
+			Citations          []Citation      `json:"citations"`
+			Partial            bool            `json:"partial"`
+			Missing            []string        `json:"missing"`
+			Claims             json.RawMessage `json:"claims"`
+			UnverifiedExcerpts int             `json:"unverified_excerpts"`
 		} `json:"answer"`
 		Retrieval struct {
 			Hits []struct {
@@ -257,7 +267,12 @@ func (c *Client) Ask(ctx context.Context, q Question, mode, config string) Resul
 			r.Hits = append(r.Hits, Hit{Rank: i + 1, URL: h.URL, ChunkID: h.ChunkID, Provenance: h.Provenance, KeywordRank: h.KeywordRank,
 				VectorRank: h.VectorRank, FusedScore: h.FusedScore, InContext: h.InContext})
 		}
-		r.Answer, r.PredAnswerable, r.Citations, r.Usage = v.Result.Answer.Text, v.Result.Answer.Answerable, v.Result.Answer.Citations, v.Result.Usage
+		a := v.Result.Answer
+		r.Answer, r.PredAnswerable, r.Citations, r.Usage = a.Text, a.Answerable, a.Citations, v.Result.Usage
+		r.Partial, r.Missing, r.Claims, r.UnverifiedExcerpts = a.Partial, a.Missing, a.Claims, a.UnverifiedExcerpts
+		if string(r.Claims) == "null" {
+			r.Claims = nil
+		}
 	}
 	Score(&r)
 	return r

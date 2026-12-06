@@ -42,6 +42,7 @@ type askResult struct {
 		Claims     []askClaim    `json:"claims"`
 		Citations  []askCitation `json:"citations"`
 		Reason     string        `json:"reason"`
+		Missing    []string      `json:"missing"` // parts of the question a partial answer lacks
 	} `json:"answer"`
 	Retrieval struct {
 		Hits []struct {

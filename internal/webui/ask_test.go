@@ -41,7 +41,7 @@ func TestAskPageShowsProgressThenCitedAnswer(t *testing.T) {
 	u.api.askJob = map[string]any{"job_id": 5, "kind": "ask", "status": "succeeded", "result": map[string]any{
 		"question": "Who wrote <b>BIP 341</b>?", "config": "A",
 		"answer": map[string]any{"answerable": true, "answer": "x", "claims": []map[string]any{{"text": "Pieter Wuille wrote it.", "citations": []int{1}}},
-			"citations": []map[string]any{{"n": 1, "url": "https://bips.dev/341/", "title": "BIP 341", "site": "bips", "heading_path": []string{"Metadata"},
+			"missing": []string{"the <i>date</i>", "the status"}, "citations": []map[string]any{{"n": 1, "url": "https://bips.dev/341/", "title": "BIP 341", "site": "bips", "heading_path": []string{"Metadata"},
 				"provenance": "structured_metadata", "snippet": "authors: <script>x</script>Pieter Wuille", "document_id": 7, "version": 2},
 				{"n": 2, "url": "javascript:alert(1)", "title": "bad", "site": "bips", "provenance": "forum_post", "snippet": "s", "document_id": 8, "version": 1}}},
 		"retrieval": map[string]any{"hits": []map[string]any{{"in_context": true}}}}}
@@ -49,6 +49,7 @@ func TestAskPageShowsProgressThenCitedAnswer(t *testing.T) {
 	for _, want := range []string{
 		"Pieter Wuille wrote it.", `<a class="cite" href="#cite-1"`, `id="cite-1"`, `href="https://bips.dev/341/"`,
 		"document metadata", "forum post (opinion)", `href="/documents/7/versions/2"`, "&lt;script&gt;x&lt;/script&gt;", "Who wrote &lt;b&gt;BIP 341&lt;/b&gt;?",
+		"Not found in the indexed sources: the &lt;i&gt;date&lt;/i&gt;; the status.",
 	} {
 		if !strings.Contains(r.Body, want) {
 			t.Errorf("answer page lacks %q", want)

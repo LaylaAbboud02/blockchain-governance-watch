@@ -270,7 +270,7 @@ func (s *Service) generate(ctx context.Context, jobID int64, question string, hi
 			return v.answer, nil
 		}
 		msgs = append(msgs[:2:2], ai.Message{Role: "assistant", Content: resp.Content}, ai.Message{Role: "user", Content: fmt.Sprintf(
-			"%d claim(s) cited no provided evidence ID: %s. Answer again with only claims supported by the listed evidence IDs, or set answerable to false.",
+			"%d claim(s) cited no provided evidence ID: %s. Answer again with only claims supported by the listed evidence IDs, each citation with its excerpt, and list unsupported parts of the question in missing.",
 			len(v.unsupported), strings.Join(quoteAll(v.unsupported), "; "))})
 	}
 	if lastErr != nil {

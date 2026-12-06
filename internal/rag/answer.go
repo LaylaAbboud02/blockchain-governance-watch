@@ -16,9 +16,9 @@ import (
 
 // PromptVersion identifies the answer prompt and schema (in usage records
 // and results).
-const PromptVersion = "answer_v1"
+const PromptVersion = "answer_v2"
 
-//go:embed prompts/answer_v1.md
+//go:embed prompts/answer_v2.md
 var answerInstructions string
 
 // AnswerMaxTokens bounds one answer attempt's output.
@@ -37,15 +37,18 @@ func AnswerRequest(cfg ai.Config, msgs []ai.Message) ai.ChatRequest {
 var answerSchema = json.RawMessage(`{
   "type": "object",
   "additionalProperties": false,
-  "required": ["answerable", "claims", "reason"],
+  "required": ["answerable", "claims", "missing", "reason"],
   "properties": {
     "answerable": {"type": "boolean"},
     "claims": {"type": "array", "items": {
       "type": "object", "additionalProperties": false, "required": ["text", "citations"],
       "properties": {
         "text": {"type": "string"},
-        "citations": {"type": "array", "items": {"type": "string"}}
+        "citations": {"type": "array", "items": {
+          "type": "object", "additionalProperties": false, "required": ["id", "excerpt"],
+          "properties": {"id": {"type": "string"}, "excerpt": {"type": "string"}}}}
       }}},
+    "missing": {"type": "array", "items": {"type": "string"}},
     "reason": {"type": "string"}
   }
 }`)
@@ -54,8 +57,9 @@ var answerSchema = json.RawMessage(`{
 func evidenceID(i int) string { return "E" + strconv.Itoa(i+1) }
 
 // BuildMessages builds the answer request: application-controlled
-// instructions, then the question and the evidence as delimited data. Every
-// model input is redacted (no e-mail addresses).
+// instructions, then the question and the evidence as delimited data, with
+// forum quotations marked (renderEvidence). Every model input is redacted
+// (no e-mail addresses).
 func BuildMessages(question string, ctx []Hit) []ai.Message {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Question: %s\n\nEvidence (%d items):\n", ai.Redact(question), len(ctx))
@@ -65,7 +69,7 @@ func BuildMessages(question string, ctx []Hit) []ai.Message {
 		if len(h.HeadingPath) > 0 {
 			fmt.Fprintf(&b, "Section: %s\n", ai.Redact(strings.Join(h.HeadingPath, " > ")))
 		}
-		b.WriteString(ai.Redact(h.Evidence))
+		b.WriteString(renderEvidence(h))
 		b.WriteString("\n</evidence>\n")
 	}
 	return []ai.Message{{Role: "system", Content: answerInstructions}, {Role: "user", Content: b.String()}}
@@ -75,10 +79,14 @@ func BuildMessages(question string, ctx []Hit) []ai.Message {
 type modelAnswer struct {
 	Answerable bool `json:"answerable"`
 	Claims     []struct {
-		Text      string   `json:"text"`
-		Citations []string `json:"citations"`
+		Text      string `json:"text"`
+		Citations []struct {
+			ID      string `json:"id"`
+			Excerpt string `json:"excerpt"`
+		} `json:"citations"`
 	} `json:"claims"`
-	Reason string `json:"reason"`
+	Missing []string `json:"missing"`
+	Reason  string   `json:"reason"`
 }
 
 // Citation is one numbered source of an answer.
@@ -94,13 +102,30 @@ type Citation struct {
 	Site        string   `json:"site"`
 	HeadingPath []string `json:"heading_path"`
 	Provenance  string   `json:"provenance"`
-	Snippet     string   `json:"snippet"`
+	// Snippet is the stored excerpt supporting the first claim that cites
+	// this source; each claim's own excerpts are in Claim.Support.
+	Snippet string `json:"snippet"`
 }
 
 // Claim is one cited statement of an answer.
 type Claim struct {
-	Text      string `json:"text"`
-	Citations []int  `json:"citations"` // citation numbers
+	Text      string    `json:"text"`
+	Citations []int     `json:"citations"` // citation numbers
+	Support   []Support `json:"support"`   // one per citation, in Citations order
+}
+
+// Support is the stored text of one cited chunk that supports one claim.
+type Support struct {
+	N int `json:"n"` // citation number
+	// Excerpt is always stored text of the chunk, never generated text: the
+	// model's excerpt as it occurs in the evidence when Verified, otherwise
+	// the chunk's sentence sharing the most words with the claim.
+	Excerpt  string `json:"excerpt"`
+	Verified bool   `json:"verified"`
+	// Speaker is who wrote the excerpt in forum evidence: the post's
+	// author, or the quoted user for text inside a quotation.
+	Speaker string `json:"speaker,omitempty"`
+	Quoted  bool   `json:"quoted,omitempty"` // inside a forum quotation
 }
 
 // Answer is a validated answer.
@@ -111,10 +136,15 @@ type Answer struct {
 	Claims            []Claim    `json:"claims"`
 	Citations         []Citation `json:"citations"`
 	Reason            string     `json:"reason,omitempty"`
+	Partial           bool       `json:"partial"`           // answerable, with parts of the question missing
+	Missing           []string   `json:"missing,omitempty"` // parts of the question the sources do not answer
 	RemovedCitations  int        `json:"removed_citations"`
 	UnsupportedClaims int        `json:"unsupported_claims"`
-	Attempts          int        `json:"generation_attempts"`
-	PromptVersion     string     `json:"prompt_version"`
+	// UnverifiedExcerpts counts citations whose excerpt was not found in the
+	// cited chunk; their support shows the chunk's best-matching sentence.
+	UnverifiedExcerpts int    `json:"unverified_excerpts"`
+	Attempts           int    `json:"generation_attempts"`
+	PromptVersion      string `json:"prompt_version"`
 }
 
 // InsufficientEvidence is the refusal shown when the sources do not
@@ -129,8 +159,9 @@ type validation struct {
 
 // Validate parses a model response and keeps only citations to evidence
 // that was actually provided (E1..En of ctx); a claim without any valid
-// citation is unsupported. It never trusts IDs or URLs from the model: the
-// citation's URL and snippet come from the stored chunk.
+// citation is unsupported. It never trusts IDs, URLs or excerpts from the
+// model: the citation's URL comes from the stored chunk, and each claim's
+// excerpt is located in the cited chunk's stored text (verifyExcerpt).
 func Validate(raw string, question string, ctx []Hit) (validation, error) {
 	var m modelAnswer
 	dec := json.NewDecoder(bytes.NewReader([]byte(strings.TrimSpace(raw))))
@@ -146,35 +177,49 @@ func Validate(raw string, question string, ctx []Hit) (validation, error) {
 			continue
 		}
 		claim := Claim{Text: text}
-		for _, id := range c.Citations {
-			id = strings.ToUpper(strings.TrimSpace(id))
+		for _, cit := range c.Citations {
+			id := strings.ToUpper(strings.TrimSpace(cit.ID))
 			i, ok := evidenceIndex(id, len(ctx))
 			if !ok {
 				v.answer.RemovedCitations++
 				continue
 			}
+			h := ctx[i]
 			n, seen := num[id]
+			if seen && slices.Contains(claim.Citations, n) {
+				continue // the same source twice for one claim
+			}
+			sup := verifyExcerpt(h, cit.Excerpt, text)
 			if !seen {
 				n = len(v.answer.Citations) + 1
 				num[id] = n
-				h := ctx[i]
 				v.answer.Citations = append(v.answer.Citations, Citation{N: n, EvidenceID: id, ChunkID: h.ChunkID, VersionID: h.VersionID,
 					DocumentID: h.PageID, Version: h.Version, URL: h.URL, Title: h.Title, Site: h.Site, HeadingPath: h.HeadingPath,
-					Provenance: h.Provenance, Snippet: supportingSnippet(h.Evidence, text)})
+					Provenance: h.Provenance, Snippet: sup.Excerpt})
 			}
-			if !slices.Contains(claim.Citations, n) {
-				claim.Citations = append(claim.Citations, n)
-			}
+			sup.N = n
+			claim.Citations = append(claim.Citations, n)
+			claim.Support = append(claim.Support, sup)
 		}
 		if len(claim.Citations) == 0 {
 			v.unsupported = append(v.unsupported, text)
 			continue
 		}
-		sort.Ints(claim.Citations)
+		sort.Sort(byCitation(claim))
+		for _, sup := range claim.Support {
+			if !sup.Verified {
+				v.answer.UnverifiedExcerpts++
+			}
+		}
 		v.answer.Claims = append(v.answer.Claims, claim)
 	}
 	v.answer.UnsupportedClaims = len(v.unsupported)
 	v.answer.Answerable = m.Answerable && len(v.answer.Claims) > 0
+	for _, s := range m.Missing {
+		if s = strings.TrimSpace(s); s != "" {
+			v.answer.Missing = append(v.answer.Missing, s)
+		}
+	}
 	v.answer.finish()
 	return v, nil
 }
@@ -190,13 +235,29 @@ func evidenceIndex(id string, n int) (int, bool) {
 	return i - 1, true
 }
 
-// finish sets the display text and, for a refusal, drops citations.
+// byCitation sorts a claim's citations and their support together.
+type byCitation Claim
+
+func (c byCitation) Len() int           { return len(c.Citations) }
+func (c byCitation) Less(i, j int) bool { return c.Citations[i] < c.Citations[j] }
+func (c byCitation) Swap(i, j int) {
+	c.Citations[i], c.Citations[j] = c.Citations[j], c.Citations[i]
+	c.Support[i], c.Support[j] = c.Support[j], c.Support[i]
+}
+
+// MissingPrefix introduces the parts of a partial answer the sources do not
+// answer.
+const MissingPrefix = "Not found in the indexed sources:"
+
+// finish sets the display text and, for a refusal, drops citations. A
+// supported partial answer names what is missing.
 func (a *Answer) finish() {
 	if !a.Answerable {
-		a.Claims, a.Citations = nil, nil
+		a.Claims, a.Citations, a.Missing, a.Partial = nil, nil, nil, false
 		a.Text = InsufficientEvidence
 		return
 	}
+	a.Partial = len(a.Missing) > 0
 	var parts []string
 	for _, c := range a.Claims {
 		refs := make([]string, len(c.Citations))
@@ -204,6 +265,9 @@ func (a *Answer) finish() {
 			refs[i] = strconv.Itoa(n)
 		}
 		parts = append(parts, c.Text+" ["+strings.Join(refs, ", ")+"]")
+	}
+	if a.Partial {
+		parts = append(parts, MissingPrefix+" "+strings.Join(a.Missing, "; ")+".")
 	}
 	a.Text = strings.Join(parts, " ")
 }
@@ -259,12 +323,16 @@ func splitSentencesPlain(s string) []string {
 // runner) runs end to end without any real model call.
 func ExtractiveMock(req ai.ChatRequest) (string, error) {
 	if len(req.Messages) < 2 {
-		return `{"answerable":false,"claims":[],"reason":"no evidence"}`, nil
+		return `{"answerable":false,"claims":[],"missing":[],"reason":"no evidence"}`, nil
 	}
 	user := req.Messages[len(req.Messages)-1].Content
+	type citation struct {
+		ID      string `json:"id"`
+		Excerpt string `json:"excerpt"`
+	}
 	type claim struct {
-		Text      string   `json:"text"`
-		Citations []string `json:"citations"`
+		Text      string     `json:"text"`
+		Citations []citation `json:"citations"`
 	}
 	var claims []claim
 	for _, block := range strings.Split(user, "<evidence id=")[1:] {
@@ -278,20 +346,20 @@ func ExtractiveMock(req ai.ChatRequest) (string, error) {
 		}
 		lines := strings.Split(block[open+2:end], "\n")
 		text := lines[len(lines)-1]
-		for _, l := range lines { // the first real sentence, not a heading
-			if !strings.HasPrefix(l, "Document: ") && !strings.HasPrefix(l, "Section: ") && len(l) > 20 && strings.ContainsAny(l, ".!?") {
+		for _, l := range lines { // the first real sentence, not a heading or quote marker
+			if !strings.HasPrefix(l, "Document: ") && !strings.HasPrefix(l, "Section: ") && !strings.HasPrefix(l, "<") && len(l) > 20 && strings.ContainsAny(l, ".!?") {
 				text = l
 				break
 			}
 		}
 		if s := splitSentencesPlain(text); len(s) > 0 {
-			claims = append(claims, claim{Text: s[0], Citations: []string{id}})
+			claims = append(claims, claim{Text: s[0], Citations: []citation{{ID: id, Excerpt: s[0]}}})
 		}
 		if len(claims) == 2 {
 			break
 		}
 	}
-	out, err := json.Marshal(map[string]any{"answerable": len(claims) > 0, "claims": claims,
+	out, err := json.Marshal(map[string]any{"answerable": len(claims) > 0, "claims": claims, "missing": []string{},
 		"reason": map[bool]string{true: "", false: "no evidence"}[len(claims) > 0]})
 	return string(out), err
 }

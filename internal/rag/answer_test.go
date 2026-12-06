@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/ai"
+	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/chunk"
 )
 
 func hits() []Hit {
@@ -17,9 +18,10 @@ func hits() []Hit {
 }
 
 func TestValidateKeepsOnlyCitationsToProvidedEvidence(t *testing.T) {
-	raw := `{"answerable": true, "reason": "", "claims": [
-		{"text": "Taproot uses Schnorr signatures from BIP 340.", "citations": ["E1", "E9", "https://evil.example/"]},
-		{"text": "A forum user expected activation soon.", "citations": ["e2", "E2"]},
+	raw := `{"answerable": true, "reason": "", "missing": [], "claims": [
+		{"text": "Taproot uses Schnorr signatures from BIP 340.", "citations": [{"id": "E1", "excerpt": "It uses Schnorr signatures from BIP 340."},
+			{"id": "E9", "excerpt": "x"}, {"id": "https://evil.example/", "excerpt": "x"}]},
+		{"text": "A forum user expected activation soon.", "citations": [{"id": "e2", "excerpt": "Taproot will activate soon"}, {"id": "E2", "excerpt": "again"}]},
 		{"text": "Taproot was activated in 2021.", "citations": []}]}`
 	v, err := Validate(raw, "q", hits())
 	if err != nil {
@@ -41,16 +43,20 @@ func TestValidateKeepsOnlyCitationsToProvidedEvidence(t *testing.T) {
 }
 
 func TestValidateRefusalsAndBadJSON(t *testing.T) {
-	v, err := Validate(`{"answerable": false, "claims": [], "reason": "not in the sources"}`, "q", hits())
+	v, err := Validate(`{"answerable": false, "claims": [], "missing": [], "reason": "not in the sources"}`, "q", hits())
 	if err != nil || v.answer.Answerable || v.answer.Text != InsufficientEvidence || v.answer.Reason != "not in the sources" {
 		t.Errorf("refusal %+v %v", v.answer, err)
 	}
 	// "answerable" with every citation invalid becomes a refusal.
-	v, err = Validate(`{"answerable": true, "claims": [{"text": "x", "citations": ["E7"]}], "reason": ""}`, "q", hits())
+	v, err = Validate(`{"answerable": true, "claims": [{"text": "x", "citations": [{"id": "E7", "excerpt": "x"}]}], "missing": ["y"], "reason": ""}`, "q", hits())
 	if err != nil || v.answer.Answerable || len(v.answer.Citations) != 0 {
 		t.Errorf("all-invalid %+v %v", v.answer, err)
 	}
-	for _, bad := range []string{`not json`, `{"answerable": true, "claims": [], "reason": "", "extra": 1}`} {
+	if v.answer.Partial || len(v.answer.Missing) != 0 {
+		t.Errorf("refusal keeps missing parts %+v", v.answer)
+	}
+	for _, bad := range []string{`not json`, `{"answerable": true, "claims": [], "missing": [], "reason": "", "extra": 1}`,
+		`{"answerable": true, "claims": [{"text": "x", "citations": ["E1"]}], "missing": [], "reason": ""}`} { // answer_v1 citations
 		if _, err := Validate(bad, "q", hits()); ai.ClassOf(err) != ai.ClassBadResponse {
 			t.Errorf("%q: %v", bad, err)
 		}
@@ -76,5 +82,84 @@ func TestExtractiveMockCitesEvidence(t *testing.T) {
 	v, err := Validate(out, "q", hits())
 	if err != nil || !v.answer.Answerable || len(v.answer.Citations) != 2 || v.answer.Claims[0].Text != "Taproot improves privacy." {
 		t.Errorf("mock answer %s → %+v %v", out, v.answer, err)
+	}
+}
+
+func TestValidateVerifiesClaimExcerpts(t *testing.T) {
+	h := []Hit{{ChunkID: 1, URL: "https://bips.dev/39/", Site: "bips", Provenance: "spec_text",
+		Evidence: "Seed\nTo create a binary seed from the mnemonic, we use the PBKDF2 function. The iteration count is set to 2048 and HMAC-SHA512 is used as the pseudo-random function."}}
+	raw := `{"answerable": true, "reason": "", "missing": ["who chose the count"], "claims": [
+		{"text": "BIP 39 uses 2048 PBKDF2 iterations.", "citations": [{"id": "E1", "excerpt": "2048"}]},
+		{"text": "The PRF is HMAC-SHA512.", "citations": [{"id": "E1", "excerpt": "The  iteration count ... HMAC–SHA512 is used as the \u201cpseudo-random function\u201d"}]},
+		{"text": "PBKDF2 derives the seed.", "citations": [{"id": "E1", "excerpt": "PBKDF2 derives the seed from entropy"}]}]}`
+	v, err := Validate(raw, "q", h)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := v.answer
+	if len(a.Claims) != 3 || len(a.Citations) != 1 || a.UnverifiedExcerpts != 1 {
+		t.Fatalf("answer %+v", a)
+	}
+	short, pieces, invented := a.Claims[0].Support[0], a.Claims[1].Support[0], a.Claims[2].Support[0]
+	if !short.Verified || short.Excerpt != "The iteration count is set to 2048 and HMAC-SHA512 is used as the pseudo-random function." {
+		t.Errorf("short excerpt not widened to its stored sentence: %+v", short)
+	}
+	if !pieces.Verified || !strings.HasPrefix(pieces.Excerpt, "The iteration count is set to 2048") || !strings.HasSuffix(pieces.Excerpt, "pseudo-random function") {
+		t.Errorf("excerpt pieces: %+v", pieces)
+	}
+	if invented.Verified || invented.Excerpt != "To create a binary seed from the mnemonic, we use the PBKDF2 function." {
+		t.Errorf("an excerpt not in the chunk must fall back to stored text: %+v", invented)
+	}
+	if a.Citations[0].Snippet != short.Excerpt {
+		t.Errorf("citation snippet %q", a.Citations[0].Snippet)
+	}
+	if !a.Partial || !strings.HasSuffix(a.Text, MissingPrefix+" who chose the count.") {
+		t.Errorf("partial answer text %q", a.Text)
+	}
+}
+
+// forumHit is the pilot's DEV06 chunk: nc50lc's post quoting digaran.
+func forumHit() Hit {
+	head := "Post 8 by nc50lc, November 13, 2023, 10:11:27 AM"
+	qh := "Quote from: digaran on November 12, 2023, 07:39:51 PM"
+	quote := "Why would anyone need to guess about y coordinates if they already have the private key?"
+	own := "He specifically asked about using the npub directly. So I've explained that it's not possible with it alone."
+	ev := head + "\n" + qh + "\n" + quote + "\n" + own
+	at := func(s string) (int, int) { i := strings.Index(ev, s); return i, i + len(s) }
+	sp := func(s, kind string) chunk.Span { a, z := at(s); return chunk.Span{Part: "text", EvStart: a, EvEnd: z, Kind: kind} }
+	return Hit{ChunkID: 2385, URL: "https://bitcointalk.org/index.php?topic=5473719.0", Site: "bitcointalk", Provenance: "forum_post",
+		HeadingPath: []string{head}, Evidence: ev,
+		Spans: []chunk.Span{sp(head, ""), sp(qh, "forum_quote"), sp(quote, "forum_quote"), sp(own, "")}}
+}
+
+func TestForumQuotationsAreMarkedAndAttributed(t *testing.T) {
+	h := forumHit()
+	r := renderEvidence(h)
+	want := "Post 8 by nc50lc, November 13, 2023, 10:11:27 AM\n<quoted_text quoted_author=\"digaran\">\nQuote from: digaran on November 12, 2023, 07:39:51 PM\n" +
+		"Why would anyone need to guess about y coordinates if they already have the private key?\n</quoted_text>\nHe specifically asked"
+	if !strings.HasPrefix(r, want) {
+		t.Fatalf("rendered evidence:\n%s", r)
+	}
+	if msgs := BuildMessages("q", []Hit{h}); !strings.Contains(msgs[1].Content, `<quoted_text quoted_author="digaran">`) ||
+		!strings.Contains(msgs[0].Content, "never to the post's author") {
+		t.Errorf("quotation marking missing from the request")
+	}
+	raw := `{"answerable": true, "reason": "", "missing": [], "claims": [
+		{"text": "digaran asked why anyone would guess y coordinates.", "citations": [{"id": "E1", "excerpt": "Why would anyone need to guess about y coordinates"}]},
+		{"text": "nc50lc said it is not possible with the npub alone.", "citations": [{"id": "E1", "excerpt": "it's not possible with it alone"}]}]}`
+	v, err := Validate(raw, "q", []Hit{h})
+	if err != nil {
+		t.Fatal(err)
+	}
+	q, own := v.answer.Claims[0].Support[0], v.answer.Claims[1].Support[0]
+	if !q.Verified || !q.Quoted || q.Speaker != "digaran" || !own.Verified || own.Quoted || own.Speaker != "nc50lc" {
+		t.Errorf("attribution: quoted %+v, own %+v", q, own)
+	}
+	// Plain evidence is unchanged, and nested quotation headers are named.
+	if renderEvidence(hits()[0]) != hits()[0].Evidence {
+		t.Error("evidence without quotations changed")
+	}
+	if got := quotedAuthors("Quote from: Drawesome on Nov 13\nQuote from: digaran on Nov 12 Why"); strings.Join(got, ",") != "Drawesome,digaran" {
+		t.Errorf("nested authors %v", got)
 	}
 }

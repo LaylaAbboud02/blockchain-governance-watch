@@ -41,6 +41,7 @@
   <div class="ask-answer">
     {{range .Answer.Claims}}<p>{{.Text}} {{range .Citations}}<a class="cite" href="#cite-{{.}}" aria-label="source {{.}}">[{{.}}]</a>{{end}}</p>{{end}}
   </div>
+  {{with .Answer.Missing}}<p class="muted">Not found in the indexed sources: {{range $i, $m := .}}{{if $i}}; {{end}}{{$m}}{{end}}.</p>{{end}}
   {{with .Answer.Reason}}<p class="muted">Note: {{.}}</p>{{end}}
   <h3>Sources</h3>
   <ol class="citations">

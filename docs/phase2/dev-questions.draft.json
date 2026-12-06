@@ -1,5 +1,5 @@
 {
-  "status": "draft for model selection only (pilot); independent of the frozen evaluation set: rechecked on 2026-12-06 against all 69 document versions and URLs it references (expected sources, supporting and contextual evidence) and its question and answer text: no overlap; to be checked by the project owner before the pilot",
+  "status": "owner-verified 2026-12-06: DEV01-DEV08 reviewed and approved by the project owner without revisions; for model selection only (pilot); independent of the frozen evaluation set: rechecked on 2026-12-06 against all 69 document versions and URLs it references (expected sources, supporting and contextual evidence) and its question and answer text: no overlap",
   "questions": [
     {"id": "DEV01", "category": "single_fact", "answerable": true,
      "question": "In BIP 39, how many PBKDF2 iterations turn a mnemonic sentence into a seed, and which pseudo-random function is used?",

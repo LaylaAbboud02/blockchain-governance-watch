@@ -87,10 +87,19 @@ Run these from the repository root. `compose.sh` refuses to start Phase 2 contai
 | Request | Accepted under strict routing. A 404 means no endpoint accepts the parameters. | Same |
 | Response provider | `Azure`, or empty | `Azure`, or empty |
 | Served by | The generation record's `provider_name` is Azure, and every entry in `provider_responses` is in the allow-list. This is how provider identity is verified when the response has no provider field. | Same |
-| Model and type | The model starts with `openai/text-embedding-3-small`; `api_type` is `embeddings`; not BYOK | The model starts with `openai/gpt-6-luna`; `api_type` is `completions`; not BYOK |
+| Model and type | Exactly `openai/text-embedding-3-small`, or the same without the `openai/` prefix, or a dated snapshot of it (`ai.SameModel`, never a longer name such as `…-large`); `api_type` is `embeddings`; not BYOK | Exactly `openai/gpt-6-luna`, unprefixed, or a dated snapshot such as `openai/gpt-6-luna-20260922` (never `openai/gpt-6-luna-pro`); `api_type` is `completions`; not BYOK |
 | Output | 2 vectors of **1536** dimensions, distinct; L2 norms reported (≈ 1) | Passes the application's own validators: extraction schema (`extract.Validate`) or answer schema (`rag.Validate`); finish reason `stop` |
 | Usage | Input tokens > 0; cost reported | Input, output and reasoning tokens; cost reported |
-| Actual cost | The generation's `total_cost` is at most the configured price × tokens, and equals the cost reported in the response | Same |
+| Native tokens | The generation's `native_tokens_prompt`/`native_tokens_completion` (billed) equal the response usage. OpenRouter's normalized `tokens_*` are shown but not used. | Same |
+| Actual cost | The generation's `total_cost` is at most the list price × native tokens, and equals the cost reported in the response | Same |
+
+After the PASS/FAIL lines the probe prints `=== EVIDENCE (JSON) ===` followed by one record per request:
+- the exact request body (synthetic, with no credentials);
+- the sanitized response: ID, provider, model, usage and cost, the content for chat, and vector count, dimensions, norms and first values for embeddings;
+- any application error;
+- OpenRouter's generation record, restricted to routing, model, token, cost and timing fields (no account, key or application identifiers).
+
+A response that was served and billed but then rejected by the application still contributes its usage to the ledger, and its generation record is still verified.
 
 If any line fails, stop, keep the output, and report before anything else runs. Do not retry with relaxed routing.
 

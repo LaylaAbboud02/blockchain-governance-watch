@@ -44,6 +44,7 @@ type EmbedResponse struct {
 	Usage    Usage
 	Provider string // upstream provider that served the request
 	Model    string
+	ID       string // the provider's generation ID, when it reports one
 }
 
 // Message is one chat message.
@@ -100,6 +101,7 @@ type ChatResponse struct {
 	Usage        Usage
 	Provider     string
 	Model        string
+	ID           string // the provider's generation ID, when it reports one
 }
 
 // Usage is what one request consumed, as the provider reported it.

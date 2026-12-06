@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -100,15 +101,12 @@ type errorJSON struct {
 
 // Embed implements ai.Provider.
 func (c *Client) Embed(ctx context.Context, req ai.EmbedRequest) (ai.EmbedResponse, error) {
-	prefs, err := strictRouting(req.Route)
+	body, err := c.EmbedBody(req)
 	if err != nil {
 		return ai.EmbedResponse{}, err
 	}
-	body := map[string]any{"model": req.Model, "input": req.Inputs, "encoding_format": "float", "provider": prefs}
-	if c.RequestDimensions {
-		body["dimensions"] = req.Dimensions
-	}
 	var resp struct {
+		ID   string `json:"id"`
 		Data []struct {
 			Embedding []float32 `json:"embedding"`
 			Index     int       `json:"index"`
@@ -127,7 +125,7 @@ func (c *Client) Embed(ctx context.Context, req ai.EmbedRequest) (ai.EmbedRespon
 		return ai.EmbedResponse{}, &ai.Error{Class: ai.ClassBadResponse, Err: ai.ErrNoVectors,
 			Message: fmt.Sprintf("%d vectors for %d inputs", len(resp.Data), len(req.Inputs))}
 	}
-	out := ai.EmbedResponse{Vectors: make([][]float32, len(req.Inputs)), Usage: resp.Usage.usage(), Provider: resp.Provider, Model: resp.Model}
+	out := ai.EmbedResponse{Vectors: make([][]float32, len(req.Inputs)), Usage: resp.Usage.usage(), Provider: resp.Provider, Model: resp.Model, ID: resp.ID}
 	for _, d := range resp.Data {
 		if d.Index < 0 || d.Index >= len(out.Vectors) || out.Vectors[d.Index] != nil {
 			return ai.EmbedResponse{}, &ai.Error{Class: ai.ClassBadResponse, Message: fmt.Sprintf("bad or repeated vector index %d", d.Index)}
@@ -140,11 +138,24 @@ func (c *Client) Embed(ctx context.Context, req ai.EmbedRequest) (ai.EmbedRespon
 	return out, nil
 }
 
-// Chat implements ai.Provider.
-func (c *Client) Chat(ctx context.Context, req ai.ChatRequest) (ai.ChatResponse, error) {
+// EmbedBody is the exact request body of an embedding request.
+func (c *Client) EmbedBody(req ai.EmbedRequest) (map[string]any, error) {
 	prefs, err := strictRouting(req.Route)
 	if err != nil {
-		return ai.ChatResponse{}, err
+		return nil, err
+	}
+	body := map[string]any{"model": req.Model, "input": req.Inputs, "encoding_format": "float", "provider": prefs}
+	if c.RequestDimensions {
+		body["dimensions"] = req.Dimensions
+	}
+	return body, nil
+}
+
+// ChatBody is the exact request body of a chat request.
+func ChatBody(req ai.ChatRequest) (map[string]any, error) {
+	prefs, err := strictRouting(req.Route)
+	if err != nil {
+		return nil, err
 	}
 	body := map[string]any{"model": req.Model, "messages": req.Messages, "provider": prefs, "usage": map[string]bool{"include": true}}
 	if req.Schema != nil {
@@ -167,7 +178,17 @@ func (c *Client) Chat(ctx context.Context, req ai.ChatRequest) (ai.ChatResponse,
 	if req.Seed != nil {
 		body["seed"] = *req.Seed
 	}
+	return body, nil
+}
+
+// Chat implements ai.Provider.
+func (c *Client) Chat(ctx context.Context, req ai.ChatRequest) (ai.ChatResponse, error) {
+	body, err := ChatBody(req)
+	if err != nil {
+		return ai.ChatResponse{}, err
+	}
 	var resp struct {
+		ID      string `json:"id"`
 		Choices []struct {
 			Message struct {
 				Content string `json:"content"`
@@ -189,7 +210,42 @@ func (c *Client) Chat(ctx context.Context, req ai.ChatRequest) (ai.ChatResponse,
 	}
 	ch := resp.Choices[0]
 	return ai.ChatResponse{Content: ch.Message.Content, FinishReason: ch.FinishReason, Usage: resp.Usage.usage(),
-		Provider: resp.Provider, Model: resp.Model}, nil
+		Provider: resp.Provider, Model: resp.Model, ID: resp.ID}, nil
+}
+
+// Generation is OpenRouter's record of one generation (GET /generation),
+// the authoritative account of who served a request and what it cost.
+type Generation struct {
+	ID                    string  `json:"id"`
+	Model                 string  `json:"model"`
+	ProviderName          string  `json:"provider_name"`
+	APIType               string  `json:"api_type"`
+	TotalCost             float64 `json:"total_cost"`
+	TokensPrompt          int     `json:"tokens_prompt"`
+	TokensCompletion      int     `json:"tokens_completion"`
+	NativeTokensReasoning int     `json:"native_tokens_reasoning"`
+	FinishReason          string  `json:"finish_reason"`
+	IsBYOK                bool    `json:"is_byok"`
+	ServiceTier           *string `json:"service_tier"`
+	ProviderResponses     []struct {
+		ProviderName string `json:"provider_name"`
+		Status       int    `json:"status"`
+	} `json:"provider_responses"`
+}
+
+// Generation looks up a generation by its ID (gen-...).
+func (c *Client) Generation(ctx context.Context, id string) (Generation, error) {
+	var out struct {
+		Data Generation `json:"data"`
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.BaseURL+"/generation?id="+url.QueryEscape(id), nil)
+	if err != nil {
+		return Generation{}, &ai.Error{Class: ai.ClassInvalid, Err: err}
+	}
+	if err := c.do(ctx, req, &out); err != nil {
+		return Generation{}, err
+	}
+	return out.Data, nil
 }
 
 // checkServed rejects a response from a provider or model the route does not
@@ -224,8 +280,13 @@ func (c *Client) post(ctx context.Context, path string, body any, out any) error
 	if err != nil {
 		return &ai.Error{Class: ai.ClassInvalid, Err: err}
 	}
-	req.Header.Set("Authorization", "Bearer "+c.APIKey)
 	req.Header.Set("Content-Type", "application/json")
+	return c.do(ctx, req, out)
+}
+
+// do sends an authorized request and decodes a successful response into out.
+func (c *Client) do(ctx context.Context, req *http.Request, out any) error {
+	req.Header.Set("Authorization", "Bearer "+c.APIKey)
 	res, err := c.HTTPClient.Do(req)
 	if err != nil {
 		if ctx.Err() != nil {

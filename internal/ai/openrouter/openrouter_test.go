@@ -7,6 +7,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -240,5 +242,43 @@ func TestSerializedRequestBodies(t *testing.T) {
 	if want := `{"encoding_format":"float","input":["synthetic"],"model":"openai/text-embedding-3-small",` +
 		`"provider":{"only":["azure"],"allow_fallbacks":false,"require_parameters":true,"data_collection":"deny","zdr":true,"max_price":{"prompt":0.02}}}`; *got != want {
 		t.Errorf("embedding:\n got %s\nwant %s", *got, want)
+	}
+}
+
+func TestCheckEligibilityAgainstTheSavedZDRList(t *testing.T) {
+	data, err := os.ReadFile("testdata/zdr-2026-12-06.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/endpoints/zdr" || r.Header.Get("Authorization") != "" {
+			t.Errorf("request %s with Authorization %q", r.URL.Path, r.Header.Get("Authorization"))
+		}
+		_, _ = w.Write(data)
+	}))
+	defer srv.Close()
+	load := func(env map[string]string) ai.Config {
+		cfg, err := ai.LoadConfig(func(k string) string { return env[k] })
+		if err != nil {
+			t.Fatal(err)
+		}
+		return cfg
+	}
+	el, err := CheckEligibility(context.Background(), srv.Client(), srv.URL, load(nil))
+	if err != nil || len(el.Problems) != 0 || len(el.Lines) != 3 {
+		t.Fatalf("approved models: %v %+v", err, el)
+	}
+	for env, want := range map[string]string{
+		"AI_ANSWER_TEMPERATURE=supported":              "does not accept temperature",
+		"AI_EXTRACT_TOKEN_PARAM=max_tokens":            "does not accept max_tokens",
+		"AI_EXTRACT_PRICE_OUT=0.4":                     "above the cap",
+		"AI_ANSWER_PROVIDERS=openai":                   "Safety Retention",
+		"AI_EMBED_MODEL=openai/text-embedding-3-large": "not on the ZDR list",
+	} {
+		k, v, _ := strings.Cut(env, "=")
+		el, err := CheckEligibility(context.Background(), srv.Client(), srv.URL, load(map[string]string{k: v}))
+		if err != nil || !strings.Contains(strings.Join(el.Problems, "\n"), want) {
+			t.Errorf("%s: %v %+v", env, err, el.Problems)
+		}
 	}
 }

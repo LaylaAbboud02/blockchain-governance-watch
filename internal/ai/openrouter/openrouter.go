@@ -396,6 +396,9 @@ func retryAfter(v string, now time.Time) time.Duration {
 	return 0
 }
 
+// ErrNoKey is returned when a real provider is built without OPENROUTER_API_KEY.
+var ErrNoKey = errors.New("AI_PROVIDER=openrouter needs OPENROUTER_API_KEY (only the ai-worker receives it)")
+
 // ErrNotAuthorized is returned when a real provider is built without authorization.
 var ErrNotAuthorized = errors.New("real model calls are not authorized (AI_EXTERNAL_CALLS)")
 
@@ -407,6 +410,9 @@ func NewProvider(cfg ai.Config) (ai.Provider, error) {
 	case "openrouter":
 		if cfg.ExternalCalls != ai.ExternalCallsAuthorized {
 			return nil, ErrNotAuthorized
+		}
+		if cfg.OpenRouterKey == "" {
+			return nil, ErrNoKey
 		}
 		return New(cfg.OpenRouterURL, cfg.OpenRouterKey), nil
 	}

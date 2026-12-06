@@ -313,3 +313,20 @@ func TestFirstProbeModelNames(t *testing.T) {
 		t.Errorf("another model accepted or evidence lost: %v %+v", err, b)
 	}
 }
+
+// aictl loads the real provider's settings without the key; only building a
+// model client needs it.
+func TestOnlyTheModelClientNeedsTheKey(t *testing.T) {
+	env := map[string]string{"AI_PROVIDER": "openrouter", "AI_EXTERNAL_CALLS": "authorized"}
+	cfg, err := ai.LoadConfig(func(k string) string { return env[k] })
+	if err != nil || cfg.Provider != "openrouter" {
+		t.Fatalf("settings without the key: %v", err)
+	}
+	if _, err := NewProvider(cfg); !errors.Is(err, ErrNoKey) {
+		t.Errorf("model client without the key: %v", err)
+	}
+	cfg.OpenRouterKey = "k"
+	if p, err := NewProvider(cfg); err != nil || p.Name() != "openrouter" {
+		t.Errorf("model client with the key: %v", err)
+	}
+}

@@ -168,9 +168,10 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 		if c.ExternalCalls != ExternalCallsAuthorized {
 			errs = append(errs, errors.New("AI_PROVIDER=openrouter needs AI_EXTERNAL_CALLS=authorized: real model calls require explicit authorization"))
 		}
-		if c.OpenRouterKey == "" {
-			errs = append(errs, errors.New("AI_PROVIDER=openrouter needs OPENROUTER_API_KEY"))
-		}
+		// The key is required only where a model client is built (the
+		// ai-worker: openrouter.NewProvider, the probe). aictl plans and
+		// submits jobs with the real provider's settings and guards but
+		// never holds the key (D-91).
 		for _, m := range []ModelSettings{c.Embed, c.Extract, c.Answer} {
 			if len(m.Route.Providers) == 0 {
 				errs = append(errs, fmt.Errorf("%s: strict routing needs at least one allowed provider", m.Model))

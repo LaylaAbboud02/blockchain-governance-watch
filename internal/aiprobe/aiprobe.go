@@ -135,6 +135,9 @@ func Command(ctx context.Context, args []string, out io.Writer, pool *pgxpool.Po
 	if err := Eligible(ctx, out, aiCfg); err != nil {
 		return err
 	}
+	if aiCfg.OpenRouterKey == "" {
+		return openrouter.ErrNoKey
+	}
 	client := openrouter.New(aiCfg.OpenRouterURL, aiCfg.OpenRouterKey)
 	ok, err := runProbe(ctx, out, client, aijobs.NewLedger(pool, aiCfg.BudgetUSD), steps)
 	if err != nil {

@@ -131,6 +131,7 @@ The fixes recommended in §6 (except extraction, deferred to Milestone 2) were i
 - **Full embedding** (both configurations, pilot vectors reused): 1,604 of 1,608 jobs succeeded, $0.146258 (allowance $0.25), 7,223,006 native tokens (estimate ratio 1.065). Vectors: A 15,218 of 15,276 chunks, B 10,464 of 10,512. The 4 failures are two BitcoinTalk topics (5574940, 5572446) in each configuration whose chunk exceeds the model's 8,192-token input limit although its estimate is below it; neither is an evaluation source. No 429s.
 - **Comparative evaluation** (frozen 30 questions × A/B): all 60 answered; Recall@5 73% in both; refusal accuracy 75% in both; $0.055897 (100 calls). Correctness awaits the owner's manual grading; results are private and were not used for any change.
 - **Ledger:** cumulative $0.266015, no open reservation; every served call since migration 12 records its generation ID and Azure as the serving provider.
+- **M1 closure (D-99):** graded results, configuration B selection and failure cases are in [eval/RESULTS-M1.md](../../eval/RESULTS-M1.md). The two failed topics were repaired after the snapshot with bounded embedding inputs (4 jobs, 4 requests, $0.001217); all 25,788 current chunks have vectors. Cumulative ledger $0.267232.
 
 ## 7. Measurements without real calls (2026-12-05, mock provider)
 

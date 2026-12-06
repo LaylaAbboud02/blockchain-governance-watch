@@ -87,17 +87,22 @@ func TestExtractiveMockCitesEvidence(t *testing.T) {
 
 func TestValidateVerifiesClaimExcerpts(t *testing.T) {
 	h := []Hit{{ChunkID: 1, URL: "https://bips.dev/39/", Site: "bips", Provenance: "spec_text",
-		Evidence: "Seed\nTo create a binary seed from the mnemonic, we use the PBKDF2 function. The iteration count is set to 2048 and HMAC-SHA512 is used as the pseudo-random function."}}
+		Evidence: "Seed\nTo create a binary seed from the mnemonic, we use the PBKDF2 function. The iteration count is set to 2048 and HMAC-SHA512 is used as the pseudo-random function."},
+		{ChunkID: 2, URL: "https://bips.dev/39/#2", Site: "bips", Provenance: "spec_text", Evidence: "We use the PBKDF2 function."}}
 	raw := `{"answerable": true, "reason": "", "missing": ["who chose the count.", " "], "claims": [
 		{"text": "BIP 39 uses 2048 PBKDF2 iterations.", "citations": [{"id": "E1", "excerpt": "2048"}]},
 		{"text": "The PRF is HMAC-SHA512.", "citations": [{"id": "E1", "excerpt": "The  iteration count ... HMAC–SHA512 is used as the \u201cpseudo-random function\u201d"}]},
-		{"text": "PBKDF2 derives the seed.", "citations": [{"id": "E1", "excerpt": "PBKDF2 derives the seed from entropy"}]}]}`
+		{"text": "PBKDF2 derives the seed.", "citations": [{"id": "E1", "excerpt": "PBKDF2 derives the seed from entropy"}, {"id": "E2", "excerpt": "PBKDF2 function"}]},
+		{"text": "Seeds are 512 bits.", "citations": [{"id": "E1", "excerpt": "seeds are 512 bits long"}]}]}`
 	v, err := Validate(raw, "q", h)
 	if err != nil {
 		t.Fatal(err)
 	}
 	a := v.answer
-	if len(a.Claims) != 3 || len(a.Citations) != 1 || a.UnverifiedExcerpts != 1 {
+	// The claim whose only excerpt is not in its chunk is unsupported; a
+	// claim with one verified excerpt keeps its unverified one, marked.
+	if len(a.Claims) != 3 || len(a.Citations) != 2 || a.UnverifiedExcerpts != 1 || a.UnsupportedClaims != 1 ||
+		len(v.unsupported) != 1 || v.unsupported[0] != "Seeds are 512 bits." || a.ValidationVersion != ValidationVersion {
 		t.Fatalf("answer %+v", a)
 	}
 	short, pieces, invented := a.Claims[0].Support[0], a.Claims[1].Support[0], a.Claims[2].Support[0]
@@ -109,6 +114,9 @@ func TestValidateVerifiesClaimExcerpts(t *testing.T) {
 	}
 	if invented.Verified || invented.Excerpt != "To create a binary seed from the mnemonic, we use the PBKDF2 function." {
 		t.Errorf("an excerpt not in the chunk must fall back to stored text: %+v", invented)
+	}
+	if other := a.Claims[2].Support[1]; !other.Verified || a.Claims[2].Citations[1] != 2 {
+		t.Errorf("second citation of a claim: %+v", a.Claims[2])
 	}
 	if a.Citations[0].Snippet != short.Excerpt {
 		t.Errorf("citation snippet %q", a.Citations[0].Snippet)
@@ -164,5 +172,27 @@ func TestForumQuotationsAreMarkedAndAttributed(t *testing.T) {
 	}
 	if got := quotedAuthors("Quote from: Drawesome on Nov 13\nQuote from: digaran on Nov 12 Why"); strings.Join(got, ",") != "Drawesome,digaran" {
 		t.Errorf("nested authors %v", got)
+	}
+}
+
+// TestAbsenceClaimIsNotCited is the regression test for the frozen
+// evaluation's A/Q26: an absence claim ("no calendar date is given") with an
+// excerpt that is not in the cited chunk was shown as cited, with an
+// unrelated fallback sentence. It is now unsupported, and the call's real
+// stage change stays cited.
+func TestAbsenceClaimIsNotCited(t *testing.T) {
+	h := []Hit{{ChunkID: 9, URL: "https://forkcast.org/calls/acdc/184/", Site: "forkcast", Provenance: "editorial_ai",
+		Evidence: "EIP-8198 moved to Proposed for Hegota1:39:29\nEIP-8070 sparse blob pool Engine API V4 changes: no CL objections on call; cutoff for counter-proposal is Monday ACDT00:7:54"}}
+	raw := `{"answerable": true, "reason": "", "missing": ["other stage changes"], "claims": [
+		{"text": "In call #184, EIP-8198 was moved to Proposed for Hegota.", "citations": [{"id": "E1", "excerpt": "EIP-8198 moved to Proposed for Hegota"}]},
+		{"text": "The corpus does not provide a calendar date for call #184.", "citations": [{"id": "E1", "excerpt": "no date is given for this call"}]}]}`
+	v, err := Validate(raw, "q", h)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := v.answer
+	if len(a.Claims) != 1 || a.UnsupportedClaims != 1 || a.UnverifiedExcerpts != 0 || strings.Contains(a.Text, "calendar date") ||
+		len(a.Citations) != 1 || !a.Claims[0].Support[0].Verified {
+		t.Errorf("answer %+v", a)
 	}
 }

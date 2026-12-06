@@ -145,6 +145,9 @@ type Answer struct {
 	UnverifiedExcerpts int    `json:"unverified_excerpts"`
 	Attempts           int    `json:"generation_attempts"`
 	PromptVersion      string `json:"prompt_version"`
+	// ValidationVersion identifies the citation rules (absent in results
+	// before v2, such as the frozen 2026-12-07 evaluation).
+	ValidationVersion int `json:"validation_version,omitempty"`
 }
 
 // InsufficientEvidence is the refusal shown when the sources do not
@@ -157,9 +160,15 @@ type validation struct {
 	unsupported []string // claims left without any valid citation
 }
 
+// ValidationVersion 2: a claim needs at least one excerpt found in the
+// evidence it cites (v1, used by the frozen 2026-12-07 evaluation, kept a
+// claim with only unverified excerpts, as in that run's A/Q26).
+const ValidationVersion = 2
+
 // Validate parses a model response and keeps only citations to evidence
 // that was actually provided (E1..En of ctx); a claim without any valid
-// citation is unsupported. It never trusts IDs, URLs or excerpts from the
+// citation, or whose excerpts are all absent from the evidence it cites, is
+// unsupported. It never trusts IDs, URLs or excerpts from the
 // model: the citation's URL comes from the stored chunk, and each claim's
 // excerpt is located in the cited chunk's stored text (verifyExcerpt).
 func Validate(raw string, question string, ctx []Hit) (validation, error) {
@@ -169,14 +178,24 @@ func Validate(raw string, question string, ctx []Hit) (validation, error) {
 	if err := dec.Decode(&m); err != nil {
 		return validation{}, &ai.Error{Class: ai.ClassBadResponse, Err: fmt.Errorf("answer is not valid JSON for the schema: %w", err)}
 	}
-	v := validation{answer: Answer{Mode: "rag", Reason: strings.TrimSpace(m.Reason), PromptVersion: PromptVersion}}
+	v := validation{answer: Answer{Mode: "rag", Reason: strings.TrimSpace(m.Reason), PromptVersion: PromptVersion, ValidationVersion: ValidationVersion}}
 	num := map[string]int{} // evidence ID -> citation number
 	for _, c := range m.Claims {
 		text := strings.TrimSpace(c.Text)
 		if text == "" {
 			continue
 		}
-		claim := Claim{Text: text}
+		// Each valid citation's excerpt is located first; the claim keeps
+		// its citations only if at least one excerpt was found in the cited
+		// chunk (validation v2: a claim such as "the corpus gives no date",
+		// which no excerpt can show, is unsupported, not cited).
+		type cited struct {
+			id  string
+			h   Hit
+			sup Support
+		}
+		var cits []cited
+		verified := false
 		for _, cit := range c.Citations {
 			id := strings.ToUpper(strings.TrimSpace(cit.ID))
 			i, ok := evidenceIndex(id, len(ctx))
@@ -184,33 +203,36 @@ func Validate(raw string, question string, ctx []Hit) (validation, error) {
 				v.answer.RemovedCitations++
 				continue
 			}
-			h := ctx[i]
-			n, seen := num[id]
-			if seen && slices.Contains(claim.Citations, n) {
+			if slices.ContainsFunc(cits, func(x cited) bool { return x.id == id }) {
 				continue // the same source twice for one claim
 			}
-			sup := verifyExcerpt(h, cit.Excerpt, text)
-			if !seen {
-				n = len(v.answer.Citations) + 1
-				num[id] = n
-				v.answer.Citations = append(v.answer.Citations, Citation{N: n, EvidenceID: id, ChunkID: h.ChunkID, VersionID: h.VersionID,
-					DocumentID: h.PageID, Version: h.Version, URL: h.URL, Title: h.Title, Site: h.Site, HeadingPath: h.HeadingPath,
-					Provenance: h.Provenance, Snippet: sup.Excerpt})
-			}
-			sup.N = n
-			claim.Citations = append(claim.Citations, n)
-			claim.Support = append(claim.Support, sup)
+			sup := verifyExcerpt(ctx[i], cit.Excerpt, text)
+			verified = verified || sup.Verified
+			cits = append(cits, cited{id: id, h: ctx[i], sup: sup})
 		}
-		if len(claim.Citations) == 0 {
+		if !verified {
 			v.unsupported = append(v.unsupported, text)
 			continue
 		}
-		sort.Sort(byCitation(claim))
-		for _, sup := range claim.Support {
-			if !sup.Verified {
+		claim := Claim{Text: text}
+		for _, x := range cits {
+			n, seen := num[x.id]
+			if !seen {
+				n = len(v.answer.Citations) + 1
+				num[x.id] = n
+				h := x.h
+				v.answer.Citations = append(v.answer.Citations, Citation{N: n, EvidenceID: x.id, ChunkID: h.ChunkID, VersionID: h.VersionID,
+					DocumentID: h.PageID, Version: h.Version, URL: h.URL, Title: h.Title, Site: h.Site, HeadingPath: h.HeadingPath,
+					Provenance: h.Provenance, Snippet: x.sup.Excerpt})
+			}
+			x.sup.N = n
+			claim.Citations = append(claim.Citations, n)
+			claim.Support = append(claim.Support, x.sup)
+			if !x.sup.Verified {
 				v.answer.UnverifiedExcerpts++
 			}
 		}
+		sort.Sort(byCitation(claim))
 		v.answer.Claims = append(v.answer.Claims, claim)
 	}
 	v.answer.UnsupportedClaims = len(v.unsupported)

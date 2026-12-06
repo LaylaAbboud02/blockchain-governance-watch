@@ -63,3 +63,30 @@ func FormatVector(v []float32, dims int) (string, error) {
 
 // ErrNoVectors is returned for a response without the requested vectors.
 var ErrNoVectors = errors.New("response has a different number of vectors than inputs")
+
+// BoundEmbeddingInput caps an embedding input at 2 bytes per token of
+// budget. EstimateTokens (about 4 characters per token) undercounts text
+// that tokenizes far denser than prose: the full-corpus run found code and
+// number-table chunks of about 2.7 characters per token whose estimate was
+// within the budget but whose native count exceeded the model's 8,192-token
+// input limit, so the whole indexing job was rejected (HTTP 400). Dense
+// ASCII text such as code, hex or tables rarely falls below 2 bytes per
+// token, and multi-byte scripts use at least as many bytes per token. A
+// longer input is cut at the last whitespace (or rune boundary) within the
+// bound: the vector then represents the input's bounded prefix. The stored
+// evidence is never cut, and the cache key stays the hash of the full
+// embedding text (the cut is deterministic). It reports whether it cut.
+func BoundEmbeddingInput(s string, budget int) (string, bool) {
+	limit := 2 * budget
+	if budget <= 0 || len(s) <= limit {
+		return s, false
+	}
+	cut := limit
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	if i := strings.LastIndexFunc(s[:cut], unicode.IsSpace); i > limit/2 {
+		cut = i
+	}
+	return strings.TrimRightFunc(s[:cut], unicode.IsSpace), true
+}

@@ -48,6 +48,7 @@ type Result struct {
 	Embedded     int     `json:"embedded"`
 	CacheHits    int     `json:"cache_hits"`
 	Unembeddable int     `json:"unembeddable"`
+	Bounded      int     `json:"bounded_inputs"` // inputs cut by ai.BoundEmbeddingInput
 	InputTokens  int     `json:"input_tokens"`
 	CostUSD      float64 `json:"cost_usd"`
 }
@@ -252,6 +253,11 @@ func (ix *Indexer) IndexVersion(ctx context.Context, jobID int64, p Payload, pro
 			res.Unembeddable++ // never sent: above the model's input limit
 			ix.Logger.Warn("chunk above the embedding input limit", "version_id", v.ID, "tokens", m.tokens)
 			continue
+		}
+		if text, cut := ai.BoundEmbeddingInput(m.text, ix.Cfg.EmbedMaxTokens*9/10); cut {
+			res.Bounded++
+			ix.Logger.Warn("dense embedding input bounded", "version_id", v.ID, "bytes", len(m.text), "sent_bytes", len(text))
+			m.text, m.tokens = text, max(ai.EstimateTokens(text), len(text)/2) // the bound, for reservations
 		}
 		if len(batch) == ix.Cfg.EmbedBatch || batchTokens+m.tokens > 100_000 {
 			if err := flush(); err != nil {

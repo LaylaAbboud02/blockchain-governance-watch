@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 func TestFormatVectorValidates(t *testing.T) {
@@ -171,5 +172,20 @@ func TestWithListPriceOnlyPricesUnpricedUsage(t *testing.T) {
 	}
 	if u := (Usage{InputTokens: 831, OutputTokens: 12, CostUSD: 0.00005, CostReported: true}).WithListPrice(s); u.CostUSD != 0.00005 {
 		t.Errorf("reported cost replaced: %+v", u)
+	}
+}
+
+func TestBoundEmbeddingInput(t *testing.T) {
+	if s, cut := BoundEmbeddingInput("short text", 100); cut || s != "short text" {
+		t.Errorf("short input changed: %q", s)
+	}
+	in := strings.Repeat("0x6a09e667f3bcc908 ", 20) // 380 bytes
+	s, cut := BoundEmbeddingInput(in, 50)           // at most 100 bytes
+	if !cut || len(s) > 100 || !strings.HasPrefix(in, s) || strings.HasSuffix(s, " ") || len(s) < 50 {
+		t.Errorf("bounded %q (%d bytes)", s, len(s))
+	}
+	s, _ = BoundEmbeddingInput(strings.Repeat("é", 100), 25) // no whitespace: cut at a rune boundary
+	if len(s) > 50 || !utf8.ValidString(s) {
+		t.Errorf("multi-byte input cut inside a rune: %q", s)
 	}
 }

@@ -5,6 +5,7 @@ package index
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"os"
@@ -189,6 +190,50 @@ func TestIndexingStopsAtTheBudget(t *testing.T) {
 	_, err := f.ix.IndexVersion(context.Background(), 0, Payload{Chunker: chunk.Version, VersionID: id[0], Config: "A", Space: f.ix.Cfg.EmbeddingSpace()}, nil)
 	if ai.ClassOf(err) != ai.ClassBudget || f.prov.inputs.Load() != 0 {
 		t.Errorf("over budget: %v, %d inputs sent", err, f.prov.inputs.Load())
+	}
+}
+
+// limited rejects any input over maxBytes like the provider's input-length
+// check (HTTP 400 for the whole request).
+type limited struct {
+	counting
+	maxBytes int
+}
+
+func (l *limited) Embed(ctx context.Context, req ai.EmbedRequest) (ai.EmbedResponse, error) {
+	for i, in := range req.Inputs {
+		if len(in) > l.maxBytes {
+			return ai.EmbedResponse{}, &ai.Error{Class: ai.ClassInvalid, Status: 400, Message: fmt.Sprintf("input[%d] too long", i)}
+		}
+	}
+	return l.counting.Embed(ctx, req)
+}
+
+// TestDenseInputsAreBounded is the regression test for the two BitcoinTalk
+// topics whose code chunks were estimated within the input limit but
+// exceeded it natively: the dense input is cut to the byte bound and the
+// job succeeds; the chunk's evidence and cache key are unchanged.
+func TestDenseInputsAreBounded(t *testing.T) {
+	f := newFixture(t, 1)
+	f.ix.Cfg.EmbedMaxTokens = 200 // budget 180 tokens: inputs of at most 360 bytes
+	prov := &limited{maxBytes: 360}
+	f.ix.Provider = prov
+	dense := strings.Repeat("(a)[0]=0x6a09e667f3bcc908UL;", 22) // 616 bytes, estimated 154 tokens
+	id := f.page(t, "bips", "https://bips.dev/9/", document.Document{Title: "Code", Fields: map[string]any{},
+		Blocks: []document.Block{{Type: document.BlockParagraph, Text: "Short prose."}, {Type: document.BlockCode, Text: dense}}})
+	res := f.run(t, id[0], "A")
+	if res.Bounded == 0 || res.Unembeddable != 0 {
+		t.Fatalf("result %+v", res)
+	}
+	var missing int
+	if err := f.pool.QueryRow(context.Background(), `SELECT count(*) FROM chunks c LEFT JOIN embeddings e ON e.space = $1 AND e.text_hash = c.embedding_hash
+		WHERE c.document_version_id = $2 AND c.chunk_config = 'A' AND e.text_hash IS NULL`, f.ix.Cfg.EmbeddingSpace(), id[0]).Scan(&missing); err != nil || missing != 0 {
+		t.Errorf("%d chunks without a vector (%v)", missing, err)
+	}
+	var evidence string
+	if err := f.pool.QueryRow(context.Background(), `SELECT evidence_text FROM chunks WHERE document_version_id = $1 AND chunk_config = 'A' AND evidence_text LIKE '%0x6a09%'`,
+		id[0]).Scan(&evidence); err != nil || !strings.Contains(evidence, dense) {
+		t.Errorf("stored evidence was cut: %v", err)
 	}
 }
 

@@ -38,6 +38,35 @@ type Error struct {
 	RetryAfter time.Duration // from Retry-After, 0 if none
 	Message    string
 	Err        error
+	// Billed is set when the provider served (and charged) the request but
+	// the application rejected the response: its usage, cost and routing
+	// evidence are kept for the budget ledger and for audits.
+	Billed *Billed
+}
+
+// Billed is what a served response reported before it was rejected.
+type Billed struct {
+	Usage        Usage
+	GenerationID string
+	Provider     string
+	Model        string
+}
+
+// BilledOf returns the billed evidence carried by err, if any.
+func BilledOf(err error) (Billed, bool) {
+	var e *Error
+	if errors.As(err, &e) && e.Billed != nil {
+		return *e.Billed, true
+	}
+	return Billed{}, false
+}
+
+// UsageOf returns the usage a failed call was billed for: the reported
+// usage of a served but rejected response, otherwise zero (the ledger then
+// keeps the reservation's estimate).
+func UsageOf(err error) Usage {
+	b, _ := BilledOf(err)
+	return b.Usage
 }
 
 func (e *Error) Error() string {

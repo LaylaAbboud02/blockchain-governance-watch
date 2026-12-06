@@ -66,11 +66,15 @@ func (l *Ledger) Reserve(ctx context.Context, jobID int64, operation, provider, 
 	return r, err
 }
 
-// Settle records the actual usage of a reservation. When the provider
-// reported no cost, the reservation's estimate is kept as the cost.
+// Settle records the actual usage of a reservation. The provider's reported
+// cost is used when there is one; otherwise the higher of the reservation's
+// estimate and the usage's list-price cost (ai.Usage.WithListPrice), so an
+// unpriced call is never settled below what its tokens cost.
 func (l *Ledger) Settle(ctx context.Context, r Reservation, u ai.Usage, requests int) error {
 	cost := r.EstimateUSD
 	if u.CostReported {
+		cost = u.CostUSD
+	} else if u.CostUSD > cost {
 		cost = u.CostUSD
 	}
 	tag, err := l.pool.Exec(ctx, `UPDATE ai_usage SET state = 'settled', cost_usd = $2, cost_reported = $3,

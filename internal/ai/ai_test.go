@@ -140,3 +140,36 @@ func TestChatParamsDefaultsAndOverrides(t *testing.T) {
 		t.Errorf("bad values accepted: %v", err)
 	}
 }
+
+func TestSameModelIsStrict(t *testing.T) {
+	for _, tc := range []struct {
+		got, want string
+		same      bool
+	}{
+		{"openai/text-embedding-3-small", "openai/text-embedding-3-small", true},
+		{"text-embedding-3-small", "openai/text-embedding-3-small", true}, // the first probe's embeddings response
+		{"openai/gpt-6-luna-20260922", "openai/gpt-6-luna", true},         // dated snapshot
+		{"gpt-6-luna-20260922", "openai/gpt-6-luna", true},
+		{"openai/gpt-6-luna", "openai/gpt-6-luna", true},
+		{"text-embedding-3-large", "openai/text-embedding-3-small", false},
+		{"openai/gpt-6-luna-pro", "openai/gpt-6-luna", false}, // a longer name is another model
+		{"openai/gpt-6-luna-pro-20260922", "openai/gpt-6-luna", false},
+		{"openai/gpt-6-luna-2026", "openai/gpt-6-luna", false},
+		{"other/text-embedding-3-small", "openai/text-embedding-3-small", false},
+		{"small", "openai/text-embedding-3-small", false},
+	} {
+		if got := SameModel(tc.got, tc.want); got != tc.same {
+			t.Errorf("SameModel(%q, %q) = %v", tc.got, tc.want, got)
+		}
+	}
+}
+
+func TestWithListPriceOnlyPricesUnpricedUsage(t *testing.T) {
+	s := ModelSettings{PriceInPerMTok: 0.10, PriceOutPerMTok: 0.50}
+	if u := (Usage{InputTokens: 831, OutputTokens: 12}).WithListPrice(s); u.CostReported || u.CostUSD < 0.0000890 || u.CostUSD > 0.0000892 {
+		t.Errorf("unpriced %+v", u)
+	}
+	if u := (Usage{InputTokens: 831, OutputTokens: 12, CostUSD: 0.00005, CostReported: true}).WithListPrice(s); u.CostUSD != 0.00005 {
+		t.Errorf("reported cost replaced: %+v", u)
+	}
+}

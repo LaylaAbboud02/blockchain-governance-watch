@@ -282,3 +282,34 @@ func TestCheckEligibilityAgainstTheSavedZDRList(t *testing.T) {
 		}
 	}
 }
+
+// TestFirstProbeModelNames replays the first real probe's response model
+// names: an unprefixed embedding model is the requested one; another model
+// is rejected, but the rejection keeps the billed usage and evidence.
+func TestFirstProbeModelNames(t *testing.T) {
+	emb := func(model string) (ai.EmbedResponse, error) {
+		c, _ := fake(t, 200, `{"id":"gen-emb-1","model":"`+model+`","data":[{"index":0,"embedding":[1,0,0]}],"usage":{"prompt_tokens":30,"cost":0.0000006}}`, nil)
+		return c.Embed(context.Background(), ai.EmbedRequest{Model: "openai/text-embedding-3-small", Route: azure, Inputs: []string{"x"}, Dimensions: 3})
+	}
+	if resp, err := emb("text-embedding-3-small"); err != nil || resp.ID != "gen-emb-1" {
+		t.Errorf("unprefixed model: %v %+v", err, resp)
+	}
+	_, err := emb("text-embedding-3-large")
+	b, ok := ai.BilledOf(err)
+	if ai.ClassOf(err) != ai.ClassPolicy || !ok || b.GenerationID != "gen-emb-1" || b.Model != "text-embedding-3-large" ||
+		b.Usage.InputTokens != 30 || !b.Usage.CostReported || b.Usage.CostUSD != 0.0000006 || ai.UsageOf(err) != b.Usage {
+		t.Errorf("rejected response: %v %+v", err, b)
+	}
+	chat := func(model string) error {
+		c, _ := fake(t, 200, `{"id":"gen-chat-1","model":"`+model+`","choices":[{"message":{"content":"{}"},"finish_reason":"stop"}],"usage":{"prompt_tokens":831,"completion_tokens":12,"cost":0.0000891}}`, nil)
+		_, err := c.Chat(context.Background(), ai.ChatRequest{Model: "openai/gpt-6-luna", Route: azure})
+		return err
+	}
+	if err := chat("openai/gpt-6-luna-20260922"); err != nil {
+		t.Errorf("dated snapshot: %v", err)
+	}
+	err = chat("openai/gpt-6-luna-pro")
+	if b, ok := ai.BilledOf(err); ai.ClassOf(err) != ai.ClassPolicy || !ok || b.Usage.InputTokens != 831 || b.Usage.CostUSD != 0.0000891 {
+		t.Errorf("another model accepted or evidence lost: %v %+v", err, b)
+	}
+}

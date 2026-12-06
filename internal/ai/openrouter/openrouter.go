@@ -118,20 +118,21 @@ func (c *Client) Embed(ctx context.Context, req ai.EmbedRequest) (ai.EmbedRespon
 	if err := c.post(ctx, "/embeddings", body, &resp); err != nil {
 		return ai.EmbedResponse{}, err
 	}
+	rejected := func(err error) error { return billed(err, resp.ID, resp.Provider, resp.Model, resp.Usage) }
 	if err := checkServed(resp.Provider, resp.Model, req.Route, req.Model); err != nil {
-		return ai.EmbedResponse{}, err
+		return ai.EmbedResponse{}, rejected(err)
 	}
 	if len(resp.Data) != len(req.Inputs) {
-		return ai.EmbedResponse{}, &ai.Error{Class: ai.ClassBadResponse, Err: ai.ErrNoVectors,
-			Message: fmt.Sprintf("%d vectors for %d inputs", len(resp.Data), len(req.Inputs))}
+		return ai.EmbedResponse{}, rejected(&ai.Error{Class: ai.ClassBadResponse, Err: ai.ErrNoVectors,
+			Message: fmt.Sprintf("%d vectors for %d inputs", len(resp.Data), len(req.Inputs))})
 	}
 	out := ai.EmbedResponse{Vectors: make([][]float32, len(req.Inputs)), Usage: resp.Usage.usage(), Provider: resp.Provider, Model: resp.Model, ID: resp.ID}
 	for _, d := range resp.Data {
 		if d.Index < 0 || d.Index >= len(out.Vectors) || out.Vectors[d.Index] != nil {
-			return ai.EmbedResponse{}, &ai.Error{Class: ai.ClassBadResponse, Message: fmt.Sprintf("bad or repeated vector index %d", d.Index)}
+			return ai.EmbedResponse{}, rejected(&ai.Error{Class: ai.ClassBadResponse, Message: fmt.Sprintf("bad or repeated vector index %d", d.Index)})
 		}
 		if _, err := ai.FormatVector(d.Embedding, req.Dimensions); err != nil {
-			return ai.EmbedResponse{}, &ai.Error{Class: ai.ClassBadResponse, Err: err}
+			return ai.EmbedResponse{}, rejected(&ai.Error{Class: ai.ClassBadResponse, Err: err})
 		}
 		out.Vectors[d.Index] = d.Embedding
 	}
@@ -203,10 +204,10 @@ func (c *Client) Chat(ctx context.Context, req ai.ChatRequest) (ai.ChatResponse,
 		return ai.ChatResponse{}, err
 	}
 	if err := checkServed(resp.Provider, resp.Model, req.Route, req.Model); err != nil {
-		return ai.ChatResponse{}, err
+		return ai.ChatResponse{}, billed(err, resp.ID, resp.Provider, resp.Model, resp.Usage)
 	}
 	if len(resp.Choices) == 0 {
-		return ai.ChatResponse{}, &ai.Error{Class: ai.ClassBadResponse, Message: "no choices in the response"}
+		return ai.ChatResponse{}, billed(&ai.Error{Class: ai.ClassBadResponse, Message: "no choices in the response"}, resp.ID, resp.Provider, resp.Model, resp.Usage)
 	}
 	ch := resp.Choices[0]
 	return ai.ChatResponse{Content: ch.Message.Content, FinishReason: ch.FinishReason, Usage: resp.Usage.usage(),
@@ -216,41 +217,82 @@ func (c *Client) Chat(ctx context.Context, req ai.ChatRequest) (ai.ChatResponse,
 // Generation is OpenRouter's record of one generation (GET /generation),
 // the authoritative account of who served a request and what it cost.
 type Generation struct {
-	ID                    string  `json:"id"`
-	Model                 string  `json:"model"`
-	ProviderName          string  `json:"provider_name"`
-	APIType               string  `json:"api_type"`
-	TotalCost             float64 `json:"total_cost"`
-	TokensPrompt          int     `json:"tokens_prompt"`
-	TokensCompletion      int     `json:"tokens_completion"`
-	NativeTokensReasoning int     `json:"native_tokens_reasoning"`
-	FinishReason          string  `json:"finish_reason"`
-	IsBYOK                bool    `json:"is_byok"`
-	ServiceTier           *string `json:"service_tier"`
-	ProviderResponses     []struct {
+	ID           string  `json:"id"`
+	Model        string  `json:"model"`
+	ProviderName string  `json:"provider_name"`
+	APIType      string  `json:"api_type"`
+	TotalCost    float64 `json:"total_cost"`
+	// TokensPrompt and TokensCompletion are OpenRouter's normalized counts;
+	// billing uses the provider's native counts (NativeTokens*).
+	TokensPrompt           int     `json:"tokens_prompt"`
+	TokensCompletion       int     `json:"tokens_completion"`
+	NativeTokensPrompt     int     `json:"native_tokens_prompt"`
+	NativeTokensCompletion int     `json:"native_tokens_completion"`
+	NativeTokensReasoning  int     `json:"native_tokens_reasoning"`
+	FinishReason           string  `json:"finish_reason"`
+	IsBYOK                 bool    `json:"is_byok"`
+	ServiceTier            *string `json:"service_tier"`
+	ProviderResponses      []struct {
 		ProviderName string `json:"provider_name"`
 		Status       int    `json:"status"`
 	} `json:"provider_responses"`
 }
 
-// Generation looks up a generation by its ID (gen-...).
-func (c *Client) Generation(ctx context.Context, id string) (Generation, error) {
+// generationEvidenceFields are the generation-record fields kept as
+// evidence: routing, model, tokens, cost and timing; nothing that
+// identifies the account, key or application.
+var generationEvidenceFields = []string{"id", "request_id", "upstream_id", "created_at", "model", "provider_name", "api_type",
+	"router", "service_tier", "is_byok", "streamed", "cancelled", "finish_reason", "native_finish_reason",
+	"tokens_prompt", "tokens_completion", "native_tokens_prompt", "native_tokens_completion", "native_tokens_reasoning",
+	"native_tokens_cached", "total_cost", "usage", "cache_discount", "upstream_inference_cost", "latency", "generation_time",
+	"moderation_latency", "provider_responses"}
+
+// Generation looks up a generation by its ID (gen-...). It also returns the
+// record restricted to generationEvidenceFields, for evidence files.
+func (c *Client) Generation(ctx context.Context, id string) (Generation, map[string]json.RawMessage, error) {
 	var out struct {
-		Data Generation `json:"data"`
+		Data json.RawMessage `json:"data"`
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.BaseURL+"/generation?id="+url.QueryEscape(id), nil)
 	if err != nil {
-		return Generation{}, &ai.Error{Class: ai.ClassInvalid, Err: err}
+		return Generation{}, nil, &ai.Error{Class: ai.ClassInvalid, Err: err}
 	}
 	if err := c.do(ctx, req, &out); err != nil {
-		return Generation{}, err
+		return Generation{}, nil, err
 	}
-	return out.Data, nil
+	var g Generation
+	var all map[string]json.RawMessage
+	if err := json.Unmarshal(out.Data, &g); err != nil {
+		return Generation{}, nil, &ai.Error{Class: ai.ClassBadResponse, Err: err}
+	}
+	if err := json.Unmarshal(out.Data, &all); err != nil {
+		return Generation{}, nil, &ai.Error{Class: ai.ClassBadResponse, Err: err}
+	}
+	kept := map[string]json.RawMessage{}
+	for _, f := range generationEvidenceFields {
+		if v, ok := all[f]; ok {
+			kept[f] = v
+		}
+	}
+	return g, kept, nil
+}
+
+// billed attaches a served response's usage, cost and routing evidence to the
+// error that rejects it: the call was charged, so the ledger and the audit
+// trail need them.
+func billed(err error, id, provider, model string, u usageJSON) error {
+	b := &ai.Billed{Usage: u.usage(), GenerationID: id, Provider: provider, Model: model}
+	var e *ai.Error
+	if errors.As(err, &e) {
+		e.Billed = b
+		return e
+	}
+	return &ai.Error{Class: ai.ClassBadResponse, Err: err, Billed: b}
 }
 
 // checkServed rejects a response from a provider or model the route does not
 // allow. An empty provider field is accepted (the request itself was
-// restricted); the pilot verifies what OpenRouter reports.
+// restricted); the generation record shows who served it (aiprobe).
 func checkServed(provider, model string, r ai.Route, wantModel string) error {
 	if provider != "" {
 		ok := false
@@ -265,7 +307,7 @@ func checkServed(provider, model string, r ai.Route, wantModel string) error {
 			return &ai.Error{Class: ai.ClassPolicy, Message: fmt.Sprintf("served by provider %q, allowed %v", provider, r.Providers)}
 		}
 	}
-	if model != "" && !strings.HasPrefix(model, wantModel) {
+	if model != "" && !ai.SameModel(model, wantModel) {
 		return &ai.Error{Class: ai.ClassPolicy, Message: fmt.Sprintf("served by model %q, requested %q", model, wantModel)}
 	}
 	return nil

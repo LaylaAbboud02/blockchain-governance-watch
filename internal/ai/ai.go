@@ -7,6 +7,8 @@ package ai
 import (
 	"context"
 	"encoding/json"
+	"regexp"
+	"strings"
 )
 
 // Provider runs embedding and chat (LLM) requests.
@@ -113,4 +115,40 @@ type Usage struct {
 	// it reported none (the caller then estimates it from prices).
 	CostUSD      float64
 	CostReported bool
+}
+
+// datedSnapshot matches the date suffix of a pinned model snapshot, as in
+// "openai/gpt-6-luna-20260922".
+var datedSnapshot = regexp.MustCompile(`^-[0-9]{8}$`)
+
+// SameModel reports whether got names the requested model want: the same
+// identifier, the identifier without its vendor prefix (embedding responses
+// name "text-embedding-3-small" for "openai/text-embedding-3-small"), or a
+// dated snapshot of either. Any other model, including a longer name that
+// merely starts with the requested one ("openai/gpt-6-luna-pro"), does not
+// match.
+func SameModel(got, want string) bool {
+	names := []string{want}
+	if _, base, ok := strings.Cut(want, "/"); ok {
+		names = append(names, base)
+	}
+	for _, n := range names {
+		if got == n {
+			return true
+		}
+		if rest, ok := strings.CutPrefix(got, n); ok && datedSnapshot.MatchString(rest) {
+			return true
+		}
+	}
+	return false
+}
+
+// WithListPrice fills in the cost of usage the provider did not price, from
+// its token counts at the configured list prices, so the ledger never
+// settles an unpriced call below what its tokens cost.
+func (u Usage) WithListPrice(s ModelSettings) Usage {
+	if !u.CostReported {
+		u.CostUSD = s.CostUSD(u.InputTokens, u.OutputTokens)
+	}
+	return u
 }

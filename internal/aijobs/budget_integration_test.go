@@ -81,3 +81,23 @@ func TestLedgerSettleAndRelease(t *testing.T) {
 		t.Errorf("over-limit reservation: %v", err)
 	}
 }
+
+// An unpriced call whose tokens cost more at list price than the estimate
+// is settled at the list-price cost, never below it.
+func TestLedgerNeverSettlesBelowListPriceCost(t *testing.T) {
+	pool := testenv.ResetDatabase(t)
+	ctx := context.Background()
+	l := NewLedger(pool, 1.0)
+	luna := ai.ModelSettings{PriceInPerMTok: 0.10, PriceOutPerMTok: 0.50}
+	r, err := l.Reserve(ctx, 0, "extract", "openrouter", "m", 0.00005)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The first probe's extraction: 831 native input and 12 output tokens.
+	if err := l.Settle(ctx, r, ai.Usage{InputTokens: 831, OutputTokens: 12}.WithListPrice(luna), 1); err != nil {
+		t.Fatal(err)
+	}
+	if spent, _ := l.Spent(ctx); spent < 0.0000890 || spent > 0.0000892 {
+		t.Errorf("spent %v; want the list-price cost 0.0000891", spent)
+	}
+}

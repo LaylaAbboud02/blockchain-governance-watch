@@ -122,10 +122,10 @@ func (s *Service) queryVector(ctx context.Context, jobID int64, text string, u *
 	}
 	resp, err := s.Provider.Embed(ctx, ai.EmbedRequest{Model: s.Cfg.Embed.Model, Route: s.Cfg.Embed.Route, Inputs: []string{input}, Dimensions: s.Cfg.EmbedDims})
 	if err != nil {
-		_ = s.Ledger.Settle(context.WithoutCancel(ctx), r, ai.Usage{}, 1)
+		_ = s.Ledger.Settle(context.WithoutCancel(ctx), r, ai.UsageOf(err).WithListPrice(s.Cfg.Embed), 1)
 		return nil, err
 	}
-	if err := s.Ledger.Settle(context.WithoutCancel(ctx), r, resp.Usage, 1); err != nil {
+	if err := s.Ledger.Settle(context.WithoutCancel(ctx), r, resp.Usage.WithListPrice(s.Cfg.Embed), 1); err != nil {
 		return nil, err
 	}
 	u.add(resp.Usage, r.EstimateUSD)
@@ -252,10 +252,10 @@ func (s *Service) generate(ctx context.Context, jobID int64, question string, hi
 		}
 		resp, err := s.Provider.Chat(ctx, AnswerRequest(s.Cfg, msgs))
 		if err != nil {
-			_ = s.Ledger.Settle(context.WithoutCancel(ctx), r, ai.Usage{}, 1)
+			_ = s.Ledger.Settle(context.WithoutCancel(ctx), r, ai.UsageOf(err).WithListPrice(s.Cfg.Answer), 1)
 			return Answer{}, err
 		}
-		if err := s.Ledger.Settle(context.WithoutCancel(ctx), r, resp.Usage, 1); err != nil {
+		if err := s.Ledger.Settle(context.WithoutCancel(ctx), r, resp.Usage.WithListPrice(s.Cfg.Answer), 1); err != nil {
 			return Answer{}, err
 		}
 		u.add(resp.Usage, r.EstimateUSD)

@@ -70,7 +70,28 @@ type ChatRequest struct {
 	MaxTokens   int
 	Temperature *float64
 	Seed        *int
+	// Params says how the model's endpoint accepts these fields.
+	Params ChatParams
 }
+
+// ChatParams describes the request fields a chat model's endpoint accepts,
+// so one request shape serves different models.
+type ChatParams struct {
+	// TokenLimitParam names the output limit field: "max_tokens" (the
+	// default when empty) or "max_completion_tokens" (the only one Azure
+	// OpenAI endpoints list).
+	TokenLimitParam string
+	// OmitTemperature drops a requested temperature: reasoning models such
+	// as GPT-6 Luna do not accept it, and with require_parameters a request
+	// that carries it would find no endpoint.
+	OmitTemperature bool
+}
+
+// Token limit field names.
+const (
+	MaxTokens           = "max_tokens"
+	MaxCompletionTokens = "max_completion_tokens"
+)
 
 // ChatResponse is the model's reply.
 type ChatResponse struct {

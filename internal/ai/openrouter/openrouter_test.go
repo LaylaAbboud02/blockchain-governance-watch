@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -169,5 +170,75 @@ func TestProviderNeedsAuthorization(t *testing.T) {
 	}
 	if cfg.Answer.Route.MaxCompletionPerMTok != 0.5 || cfg.Extract.Reasoning != "none" || cfg.Answer.Reasoning != "low" {
 		t.Errorf("model defaults %+v %+v", cfg.Answer, cfg.Extract)
+	}
+}
+
+// rawFake records the exact request body bytes.
+func rawFake(t *testing.T, body string) (*Client, *string) {
+	t.Helper()
+	var got string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Error(err)
+		}
+		got = string(b)
+		_, _ = w.Write([]byte(body))
+	}))
+	t.Cleanup(srv.Close)
+	return New(srv.URL, "test-key"), &got
+}
+
+// TestSerializedRequestBodies pins the exact bytes sent for the approved
+// models (default configuration) and for an alternative model that states
+// its own parameters.
+func TestSerializedRequestBodies(t *testing.T) {
+	cfg, err := ai.LoadConfig(func(string) string { return "" })
+	if err != nil {
+		t.Fatal(err)
+	}
+	const routing = `"provider":{"only":["azure"],"allow_fallbacks":false,"require_parameters":true,"data_collection":"deny","zdr":true,"max_price":{"prompt":0.1,"completion":0.5}}`
+	chatOK := `{"model":"openai/gpt-6-luna","provider":"Azure","choices":[{"message":{"content":"{}"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1}}`
+	temp := 0.0
+	schema := &ai.JSONSchema{Name: "graph_edges", Schema: json.RawMessage(`{"type":"object"}`)}
+	msgs := []ai.Message{{Role: "system", Content: "s"}, {Role: "user", Content: "u"}}
+	cases := []struct {
+		name string
+		req  ai.ChatRequest
+		want string
+	}{
+		{"extraction (GPT-6 Luna, reasoning none, strict schema)",
+			ai.ChatRequest{Model: cfg.Extract.Model, Route: cfg.Extract.Route, Params: cfg.Extract.Params, Messages: msgs, Schema: schema,
+				Reasoning: cfg.Extract.Reasoning, MaxTokens: 800, Temperature: &temp},
+			`{"max_completion_tokens":800,"messages":[{"role":"system","content":"s"},{"role":"user","content":"u"}],"model":"openai/gpt-6-luna",` + routing +
+				`,"reasoning":{"effort":"none"},"response_format":{"json_schema":{"name":"graph_edges","schema":{"type":"object"},"strict":true},"type":"json_schema"},"usage":{"include":true}}`},
+		{"answer (GPT-6 Luna, reasoning low)",
+			ai.ChatRequest{Model: cfg.Answer.Model, Route: cfg.Answer.Route, Params: cfg.Answer.Params, Messages: msgs, Schema: schema,
+				Reasoning: cfg.Answer.Reasoning, MaxTokens: 1200, Temperature: &temp},
+			`{"max_completion_tokens":1200,"messages":[{"role":"system","content":"s"},{"role":"user","content":"u"}],"model":"openai/gpt-6-luna",` + routing +
+				`,"reasoning":{"effort":"low"},"response_format":{"json_schema":{"name":"graph_edges","schema":{"type":"object"},"strict":true},"type":"json_schema"},"usage":{"include":true}}`},
+		{"alternative model with max_tokens and temperature",
+			ai.ChatRequest{Model: "openai/gpt-6-luna", Route: cfg.Answer.Route, Params: ai.ChatParams{TokenLimitParam: ai.MaxTokens}, Messages: msgs,
+				MaxTokens: 50, Temperature: &temp},
+			`{"max_tokens":50,"messages":[{"role":"system","content":"s"},{"role":"user","content":"u"}],"model":"openai/gpt-6-luna",` + routing +
+				`,"temperature":0,"usage":{"include":true}}`},
+	}
+	for _, tc := range cases {
+		c, got := rawFake(t, chatOK)
+		if _, err := c.Chat(context.Background(), tc.req); err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		if *got != tc.want {
+			t.Errorf("%s:\n got %s\nwant %s", tc.name, *got, tc.want)
+		}
+	}
+
+	c, got := rawFake(t, `{"model":"openai/text-embedding-3-small","provider":"Azure","data":[{"index":0,"embedding":[1,0,0]}],"usage":{"prompt_tokens":1}}`)
+	if _, err := c.Embed(context.Background(), ai.EmbedRequest{Model: cfg.Embed.Model, Route: cfg.Embed.Route, Inputs: []string{"synthetic"}, Dimensions: 3}); err != nil {
+		t.Fatal(err)
+	}
+	if want := `{"encoding_format":"float","input":["synthetic"],"model":"openai/text-embedding-3-small",` +
+		`"provider":{"only":["azure"],"allow_fallbacks":false,"require_parameters":true,"data_collection":"deny","zdr":true,"max_price":{"prompt":0.02}}}`; *got != want {
+		t.Errorf("embedding:\n got %s\nwant %s", *got, want)
 	}
 }

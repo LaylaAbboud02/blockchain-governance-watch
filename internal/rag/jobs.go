@@ -252,7 +252,7 @@ func (s *Service) generate(ctx context.Context, jobID int64, question string, hi
 			return Answer{}, err
 		}
 		temp := 0.0
-		resp, err := s.Provider.Chat(ctx, ai.ChatRequest{Model: s.Cfg.Answer.Model, Route: s.Cfg.Answer.Route, Messages: msgs,
+		resp, err := s.Provider.Chat(ctx, ai.ChatRequest{Model: s.Cfg.Answer.Model, Route: s.Cfg.Answer.Route, Params: s.Cfg.Answer.Params, Messages: msgs,
 			Schema: &ai.JSONSchema{Name: "grounded_answer", Schema: answerSchema}, Reasoning: s.Cfg.Answer.Reasoning,
 			MaxTokens: maxOut, Temperature: &temp})
 		if err != nil {

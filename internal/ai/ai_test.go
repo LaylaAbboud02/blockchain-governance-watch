@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"strings"
 	"testing"
 	"time"
 )
@@ -114,5 +115,28 @@ func TestEmbeddingSpacesIsolateProvidersAndSettings(t *testing.T) {
 	}
 	if spaces["openrouter"] != "openrouter:openai/text-embedding-3-small@azure/d1536" {
 		t.Errorf("real space %q", spaces["openrouter"])
+	}
+}
+
+func TestChatParamsDefaultsAndOverrides(t *testing.T) {
+	env := func(m map[string]string) func(string) string { return func(k string) string { return m[k] } }
+	cfg, err := LoadConfig(env(nil))
+	want := ChatParams{TokenLimitParam: MaxCompletionTokens, OmitTemperature: true}
+	if err != nil || cfg.Extract.Params != want || cfg.Answer.Params != want {
+		t.Fatalf("defaults %+v %+v %v", cfg.Extract.Params, cfg.Answer.Params, err)
+	}
+	// Another model must state its own parameters.
+	if _, err := LoadConfig(env(map[string]string{"AI_ANSWER_MODEL": "openai/gpt-4o-mini"})); err == nil ||
+		!strings.Contains(err.Error(), "AI_ANSWER_TOKEN_PARAM") {
+		t.Errorf("unstated parameters accepted: %v", err)
+	}
+	cfg, err = LoadConfig(env(map[string]string{"AI_ANSWER_MODEL": "openai/gpt-4o-mini", "AI_ANSWER_TOKEN_PARAM": "max_completion_tokens",
+		"AI_ANSWER_TEMPERATURE": "supported"}))
+	if err != nil || cfg.Answer.Params != (ChatParams{TokenLimitParam: MaxCompletionTokens}) || cfg.Extract.Params != want {
+		t.Errorf("override %+v %v", cfg.Answer.Params, err)
+	}
+	if _, err := LoadConfig(env(map[string]string{"AI_EXTRACT_TOKEN_PARAM": "max_output", "AI_EXTRACT_TEMPERATURE": "maybe"})); err == nil ||
+		!strings.Contains(err.Error(), "AI_EXTRACT_TOKEN_PARAM") || !strings.Contains(err.Error(), "AI_EXTRACT_TEMPERATURE") {
+		t.Errorf("bad values accepted: %v", err)
 	}
 }

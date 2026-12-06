@@ -122,7 +122,7 @@ func (p *Pilot) Run(ctx context.Context, jobID int64, ref ChunkRef) (PilotResult
 	}
 	temp := 0.0
 	start := time.Now()
-	resp, err := p.Provider.Chat(ctx, ai.ChatRequest{Model: p.Cfg.Extract.Model, Route: p.Cfg.Extract.Route, Messages: msgs, Schema: Schema(),
+	resp, err := p.Provider.Chat(ctx, ai.ChatRequest{Model: p.Cfg.Extract.Model, Route: p.Cfg.Extract.Route, Params: p.Cfg.Extract.Params, Messages: msgs, Schema: Schema(),
 		Reasoning: p.Cfg.Extract.Reasoning, MaxTokens: maxOutputTokens, Temperature: &temp})
 	res.LatencyMS = time.Since(start).Milliseconds()
 	if err != nil {

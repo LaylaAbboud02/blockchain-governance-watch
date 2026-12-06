@@ -13,6 +13,9 @@ import (
 // (D-92); the default provider is the mock.
 const ExternalCallsAuthorized = "authorized"
 
+// DefaultChatModel is the approved extraction and answer model (D-92).
+const DefaultChatModel = "openai/gpt-6-luna"
+
 // ModelSettings configures one operation's model (embedding, extraction or
 // answers), separately from the others.
 type ModelSettings struct {
@@ -21,6 +24,8 @@ type ModelSettings struct {
 	Reasoning string
 	// Prices in USD per million tokens, for estimates and reservations.
 	PriceInPerMTok, PriceOutPerMTok float64
+	// Params says which request fields the chat model accepts.
+	Params ChatParams
 }
 
 // Config holds the ai-worker and indexing settings (AI_* variables).
@@ -108,6 +113,33 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 		s.Route.MaxPromptPerMTok, s.Route.MaxCompletionPerMTok = s.PriceInPerMTok, s.PriceOutPerMTok
 		return s
 	}
+	// chatParams reads a chat model's request fields. The defaults fit the
+	// default model (GPT-6 Luna on Azure: max_completion_tokens, no
+	// temperature); another model must state its own, so a default never
+	// silently applies to a model it was not checked for.
+	chatParams := func(prefix string, s *ModelSettings, defModel string) {
+		param, temp := getenv(prefix+"_TOKEN_PARAM"), getenv(prefix+"_TEMPERATURE")
+		if s.Model != defModel && (param == "" || temp == "") {
+			errs = append(errs, fmt.Errorf("%s_MODEL=%s needs %s_TOKEN_PARAM and %s_TEMPERATURE (see its endpoint's supported parameters)", prefix, s.Model, prefix, prefix))
+		}
+		s.Params = ChatParams{TokenLimitParam: MaxCompletionTokens, OmitTemperature: true}
+		switch param {
+		case "":
+		case MaxTokens, MaxCompletionTokens:
+			s.Params.TokenLimitParam = param
+		default:
+			errs = append(errs, fmt.Errorf("%s_TOKEN_PARAM: %q is neither %s nor %s", prefix, param, MaxTokens, MaxCompletionTokens))
+		}
+		switch temp {
+		case "":
+		case "supported":
+			s.Params.OmitTemperature = false
+		case "unsupported":
+			s.Params.OmitTemperature = true
+		default:
+			errs = append(errs, fmt.Errorf("%s_TEMPERATURE: %q is neither supported nor unsupported", prefix, temp))
+		}
+	}
 	c := Config{
 		Provider:       str("AI_PROVIDER", "mock"),
 		ExternalCalls:  getenv("AI_EXTERNAL_CALLS"),
@@ -117,8 +149,8 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 		EmbedDims:      integer("AI_EMBED_DIMS", 1536),
 		EmbedBatch:     integer("AI_EMBED_BATCH", 64),
 		EmbedMaxTokens: integer("AI_EMBED_MAX_TOKENS", 8191),
-		Extract:        model("AI_EXTRACT", "openai/gpt-6-luna", "none", 0.10, 0.50),
-		Answer:         model("AI_ANSWER", "openai/gpt-6-luna", "low", 0.10, 0.50),
+		Extract:        model("AI_EXTRACT", DefaultChatModel, "none", 0.10, 0.50),
+		Answer:         model("AI_ANSWER", DefaultChatModel, "low", 0.10, 0.50),
 		BudgetUSD:      num("AI_BUDGET_USD", 10),
 
 		IndexConcurrency:  integer("AI_INDEX_CONCURRENCY", 2),
@@ -128,6 +160,8 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 		ReconcileInterval: dur("AI_RECONCILE_INTERVAL", 5*time.Second),
 		StaleAfter:        dur("AI_STALE_AFTER", 10*time.Minute),
 	}
+	chatParams("AI_EXTRACT", &c.Extract, DefaultChatModel)
+	chatParams("AI_ANSWER", &c.Answer, DefaultChatModel)
 	switch c.Provider {
 	case "mock":
 	case "openrouter":

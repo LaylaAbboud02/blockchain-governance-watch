@@ -155,9 +155,13 @@ func (c *Client) Chat(ctx context.Context, req ai.ChatRequest) (ai.ChatResponse,
 		body["reasoning"] = map[string]string{"effort": req.Reasoning}
 	}
 	if req.MaxTokens > 0 {
-		body["max_tokens"] = req.MaxTokens
+		field := req.Params.TokenLimitParam
+		if field == "" {
+			field = ai.MaxTokens
+		}
+		body[field] = req.MaxTokens
 	}
-	if req.Temperature != nil {
+	if req.Temperature != nil && !req.Params.OmitTemperature {
 		body["temperature"] = *req.Temperature
 	}
 	if req.Seed != nil {

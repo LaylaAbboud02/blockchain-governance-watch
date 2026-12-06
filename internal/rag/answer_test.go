@@ -126,7 +126,10 @@ func forumHit() Hit {
 	own := "He specifically asked about using the npub directly. So I've explained that it's not possible with it alone."
 	ev := head + "\n" + qh + "\n" + quote + "\n" + own
 	at := func(s string) (int, int) { i := strings.Index(ev, s); return i, i + len(s) }
-	sp := func(s, kind string) chunk.Span { a, z := at(s); return chunk.Span{Part: "text", EvStart: a, EvEnd: z, Kind: kind} }
+	sp := func(s, kind string) chunk.Span {
+		a, z := at(s)
+		return chunk.Span{Part: "text", EvStart: a, EvEnd: z, Kind: kind}
+	}
 	return Hit{ChunkID: 2385, URL: "https://bitcointalk.org/index.php?topic=5473719.0", Site: "bitcointalk", Provenance: "forum_post",
 		HeadingPath: []string{head}, Evidence: ev,
 		Spans: []chunk.Span{sp(head, ""), sp(qh, "forum_quote"), sp(quote, "forum_quote"), sp(own, "")}}

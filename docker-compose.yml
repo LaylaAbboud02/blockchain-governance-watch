@@ -69,6 +69,9 @@ x-ai-env: &ai-env
   AI_ANSWER_TEMPERATURE: ${AI_ANSWER_TEMPERATURE:-}
   AI_INDEX_CONCURRENCY: ${AI_INDEX_CONCURRENCY:-}
   AI_QUERY_CONCURRENCY: ${AI_QUERY_CONCURRENCY:-}
+  AI_EMBED_RPM: ${AI_EMBED_RPM:-}
+  AI_EXTRACT_RPM: ${AI_EXTRACT_RPM:-}
+  AI_ANSWER_RPM: ${AI_ANSWER_RPM:-}
 
 # Services that use the database start only after migrations succeed (D-21).
 x-depends-on-stores: &depends-on-stores

@@ -25,8 +25,8 @@ func (l *fakeLedger) Reserve(context.Context, int64, string, string, string, flo
 	return aijobs.Reservation{}, nil
 }
 
-func (l *fakeLedger) Settle(_ context.Context, _ aijobs.Reservation, u ai.Usage, _ int) error {
-	l.settled = append(l.settled, u)
+func (l *fakeLedger) Settle(_ context.Context, _ aijobs.Reservation, b ai.Billed, _ int) error {
+	l.settled = append(l.settled, b.Usage)
 	return nil
 }
 

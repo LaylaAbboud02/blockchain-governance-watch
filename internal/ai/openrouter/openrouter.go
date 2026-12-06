@@ -358,7 +358,16 @@ func (c *Client) do(ctx context.Context, req *http.Request, out any) error {
 				status = int(code) // an error reported inside a 200 response
 			}
 		}
-		return &ai.Error{Class: classify(status), Status: status, RetryAfter: retryAfter(res.Header.Get("Retry-After"), time.Now()), Message: msg}
+		ae := &ai.Error{Class: classify(status), Status: status, RetryAfter: retryAfter(res.Header.Get("Retry-After"), time.Now()), Message: msg}
+		// An HTTP 429 response with an error body is a rejection before any
+		// model ran, which OpenRouter does not bill (the pilot's 38 rejected
+		// attempts were absent from the provider's spend). An error reported
+		// inside a 200 response, or a 429 without an error body, stays
+		// uncertain.
+		if res.StatusCode == http.StatusTooManyRequests && e.Error != nil {
+			ae.NotBilled = "rate_limited"
+		}
+		return ae
 	}
 	if err := json.Unmarshal(data, out); err != nil {
 		return &ai.Error{Class: ai.ClassBadResponse, Status: res.StatusCode, Err: fmt.Errorf("decoding the response: %w", err)}

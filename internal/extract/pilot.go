@@ -132,10 +132,10 @@ func (p *Pilot) Run(ctx context.Context, jobID int64, ref ChunkRef) (PilotResult
 	resp, err := p.Provider.Chat(ctx, Request(p.Cfg, msgs))
 	res.LatencyMS = time.Since(start).Milliseconds()
 	if err != nil {
-		_ = p.Ledger.Settle(context.WithoutCancel(ctx), r, ai.UsageOf(err).WithListPrice(p.Cfg.Extract), 1)
+		_ = p.Ledger.SettleFailed(context.WithoutCancel(ctx), r, err, p.Cfg.Extract)
 		return res, err
 	}
-	if err := p.Ledger.Settle(context.WithoutCancel(ctx), r, resp.Usage.WithListPrice(p.Cfg.Extract), 1); err != nil {
+	if err := p.Ledger.Settle(context.WithoutCancel(ctx), r, resp.Billed(p.Cfg.Extract), 1); err != nil {
 		return res, err
 	}
 	res.Usage = resp.Usage

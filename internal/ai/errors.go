@@ -42,6 +42,21 @@ type Error struct {
 	// the application rejected the response: its usage, cost and routing
 	// evidence are kept for the budget ledger and for audits.
 	Billed *Billed
+	// NotBilled says the request certainly cost nothing, and why:
+	// "not_sent" (refused before sending, such as by request pacing) or
+	// "rate_limited" (an HTTP 429 error response from the provider, which
+	// rejects the request before any model runs). Empty when uncertain.
+	NotBilled string
+}
+
+// Unbilled reports whether err certainly was not billed, with the reason
+// (Error.NotBilled).
+func Unbilled(err error) (string, bool) {
+	var e *Error
+	if errors.As(err, &e) && e.NotBilled != "" && e.Billed == nil {
+		return e.NotBilled, true
+	}
+	return "", false
 }
 
 // Billed is what a served response reported before it was rejected.

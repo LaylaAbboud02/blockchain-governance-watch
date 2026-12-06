@@ -389,15 +389,16 @@ func (ix *Indexer) embedBatch(ctx context.Context, jobID int64, space string, ba
 	if err != nil {
 		var e *ai.Error
 		if errors.As(err, &e) && (e.Class == ai.ClassInvalid || e.Class == ai.ClassAuth || e.Class == ai.ClassBudget) && e.Status == 0 {
-			_ = ix.Ledger.Release(context.WithoutCancel(ctx), r) // rejected before sending
+			_ = ix.Ledger.Release(context.WithoutCancel(ctx), r, aijobs.ReleaseNotSent) // rejected before sending
 		} else {
-			// The call may have been billed: a served but rejected response
-			// carries its usage; otherwise the estimate is kept.
-			_ = ix.Ledger.Settle(context.WithoutCancel(ctx), r, ai.UsageOf(err).WithListPrice(ix.Cfg.Embed), 1)
+			// Released only when certainly unbilled (HTTP 429); otherwise a
+			// served but rejected response carries its usage, or the
+			// estimate is kept.
+			_ = ix.Ledger.SettleFailed(context.WithoutCancel(ctx), r, err, ix.Cfg.Embed)
 		}
 		return 0, 0, 0, err
 	}
-	if err := ix.Ledger.Settle(context.WithoutCancel(ctx), r, resp.Usage.WithListPrice(ix.Cfg.Embed), 1); err != nil {
+	if err := ix.Ledger.Settle(context.WithoutCancel(ctx), r, resp.Billed(ix.Cfg.Embed), 1); err != nil {
 		return 0, 0, 0, err
 	}
 	cost = resp.Usage.CostUSD

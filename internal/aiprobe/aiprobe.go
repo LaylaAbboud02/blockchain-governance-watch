@@ -55,7 +55,7 @@ const generationLookupAttempts = 10
 // spender is the part of the budget ledger the probe uses.
 type spender interface {
 	Reserve(ctx context.Context, jobID int64, operation, provider, model string, estimateUSD float64) (aijobs.Reservation, error)
-	Settle(ctx context.Context, r aijobs.Reservation, u ai.Usage, requests int) error
+	Settle(ctx context.Context, r aijobs.Reservation, b ai.Billed, requests int) error
 }
 
 // probeStep is one synthetic request of the probe.
@@ -292,7 +292,8 @@ func runProbe(ctx context.Context, out io.Writer, client *openrouter.Client, led
 				ev.Response["rejected_by_application"] = true
 			}
 		}
-		if err := ledger.Settle(context.WithoutCancel(ctx), r, usage.WithListPrice(s.settings), 1); err != nil {
+		if err := ledger.Settle(context.WithoutCancel(ctx), r,
+			ai.Billed{Usage: usage.WithListPrice(s.settings), GenerationID: id, Provider: provider, Model: model}, 1); err != nil {
 			return false, err
 		}
 		if id == "" && callErr != nil {

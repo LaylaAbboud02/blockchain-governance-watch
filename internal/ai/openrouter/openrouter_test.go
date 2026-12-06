@@ -123,6 +123,30 @@ func TestErrorClassification(t *testing.T) {
 	}
 }
 
+// Only an HTTP 429 error response is certainly unbilled; a 429 reported
+// inside a 200 response, a 429 without an error body and a 5xx stay
+// uncertain (the ledger keeps their estimate).
+func TestUnbilledOnlyForConfirmedRateLimitRejections(t *testing.T) {
+	cases := []struct {
+		status int
+		body   string
+		want   bool
+	}{
+		{429, `{"error":{"code":429,"message":"Rate limit exceeded: limit_rpm/openai/gpt-6-luna"}}`, true},
+		{429, ``, false},
+		{200, `{"error":{"code":429,"message":"rate limited mid-stream"}}`, false},
+		{502, `{"error":{"code":502,"message":"upstream"}}`, false},
+	}
+	for _, tc := range cases {
+		c, _ := fake(t, tc.status, tc.body, nil)
+		_, err := c.Chat(context.Background(), ai.ChatRequest{Model: "openai/gpt-6-luna", Route: azure})
+		reason, got := ai.Unbilled(err)
+		if err == nil || got != tc.want || (got && reason != "rate_limited") {
+			t.Errorf("HTTP %d %s: unbilled %v %q (%v)", tc.status, tc.body, got, reason, err)
+		}
+	}
+}
+
 func TestChatSendsSchemaAndReasoning(t *testing.T) {
 	c, got := fake(t, 200, `{"model":"openai/gpt-6-luna","provider":"Azure","choices":[{"message":{"content":"{\"answer\":\"x\"}"},"finish_reason":"stop"}],
 		"usage":{"prompt_tokens":100,"completion_tokens":20,"completion_tokens_details":{"reasoning_tokens":5},"cost":0.00002}}`, nil)

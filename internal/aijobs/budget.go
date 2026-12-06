@@ -66,11 +66,14 @@ func (l *Ledger) Reserve(ctx context.Context, jobID int64, operation, provider, 
 	return r, err
 }
 
-// Settle records the actual usage of a reservation. The provider's reported
-// cost is used when there is one; otherwise the higher of the reservation's
-// estimate and the usage's list-price cost (ai.Usage.WithListPrice), so an
-// unpriced call is never settled below what its tokens cost.
-func (l *Ledger) Settle(ctx context.Context, r Reservation, u ai.Usage, requests int) error {
+// Settle records the actual usage of a reservation, with the call's audit
+// evidence (generation ID and serving provider, when reported). The
+// provider's reported cost is used when there is one; otherwise the higher
+// of the reservation's estimate and the usage's list-price cost
+// (ai.Usage.WithListPrice), so an unpriced call is never settled below what
+// its tokens cost.
+func (l *Ledger) Settle(ctx context.Context, r Reservation, b ai.Billed, requests int) error {
+	u := b.Usage
 	cost := r.EstimateUSD
 	if u.CostReported {
 		cost = u.CostUSD
@@ -78,8 +81,10 @@ func (l *Ledger) Settle(ctx context.Context, r Reservation, u ai.Usage, requests
 		cost = u.CostUSD
 	}
 	tag, err := l.pool.Exec(ctx, `UPDATE ai_usage SET state = 'settled', cost_usd = $2, cost_reported = $3,
-		input_tokens = $4, output_tokens = $5, reasoning_tokens = $6, requests = $7, settled_at = now()
-		WHERE id = $1 AND state = 'reserved'`, r.ID, cost, u.CostReported, u.InputTokens, u.OutputTokens, u.ReasoningTokens, max(requests, 1))
+		input_tokens = $4, output_tokens = $5, reasoning_tokens = $6, requests = $7, settled_at = now(),
+		generation_id = NULLIF($8, ''), served_by = NULLIF($9, '')
+		WHERE id = $1 AND state = 'reserved'`, r.ID, cost, u.CostReported, u.InputTokens, u.OutputTokens, u.ReasoningTokens, max(requests, 1),
+		b.GenerationID, b.Provider)
 	if err != nil {
 		return fmt.Errorf("settling usage %d: %w", r.ID, err)
 	}
@@ -89,12 +94,35 @@ func (l *Ledger) Settle(ctx context.Context, r Reservation, u ai.Usage, requests
 	return nil
 }
 
-// Release frees a reservation whose call certainly did not reach the
-// provider (for example a request rejected before sending). When in doubt,
-// settle with the estimate instead.
-func (l *Ledger) Release(ctx context.Context, r Reservation) error {
-	_, err := l.pool.Exec(ctx, `UPDATE ai_usage SET state = 'released', settled_at = now() WHERE id = $1 AND state = 'reserved'`, r.ID)
+// Release reasons.
+const (
+	ReleaseNotSent     = "not_sent"     // rejected before sending
+	ReleaseRateLimited = "rate_limited" // rejected by the provider with HTTP 429, not billed
+)
+
+// Release frees a reservation whose call certainly was not billed: it was
+// rejected before sending, or the provider refused it (ai.Unbilled). When
+// in doubt, settle with the estimate instead.
+func (l *Ledger) Release(ctx context.Context, r Reservation, reason string) error {
+	_, err := l.pool.Exec(ctx, `UPDATE ai_usage SET state = 'released', settled_at = now(), release_reason = $2
+		WHERE id = $1 AND state = 'reserved'`, r.ID, reason)
 	return err
+}
+
+// SettleFailed closes the reservation of a call that returned callErr. A
+// call the provider certainly did not bill (ai.Unbilled: a confirmed HTTP
+// 429 rejection, or never sent) is released. Any other failure may have
+// been billed (a timeout or a broken connection after sending, a 5xx, a
+// served but rejected response): it is settled with the billed usage the
+// error carries, or else the reservation's estimate, so the ledger errs
+// high, never low.
+func (l *Ledger) SettleFailed(ctx context.Context, r Reservation, callErr error, s ai.ModelSettings) error {
+	if reason, ok := ai.Unbilled(callErr); ok {
+		return l.Release(ctx, r, reason)
+	}
+	b, _ := ai.BilledOf(callErr)
+	b.Usage = b.Usage.WithListPrice(s)
+	return l.Settle(ctx, r, b, 1)
 }
 
 // Spent returns the settled cost plus open reservations, in USD.

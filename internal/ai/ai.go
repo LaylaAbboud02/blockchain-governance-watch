@@ -152,3 +152,15 @@ func (u Usage) WithListPrice(s ModelSettings) Usage {
 	}
 	return u
 }
+
+// Billed is the ledger record of a served embedding request: its usage at
+// s's list prices when unpriced, and its audit evidence.
+func (r EmbedResponse) Billed(s ModelSettings) Billed {
+	return Billed{Usage: r.Usage.WithListPrice(s), GenerationID: r.ID, Provider: r.Provider, Model: r.Model}
+}
+
+// Billed is the ledger record of a served chat request (see
+// EmbedResponse.Billed).
+func (r ChatResponse) Billed(s ModelSettings) Billed {
+	return Billed{Usage: r.Usage.WithListPrice(s), GenerationID: r.ID, Provider: r.Provider, Model: r.Model}
+}

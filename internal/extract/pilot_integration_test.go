@@ -70,7 +70,8 @@ func TestPilotRunValidatesAndScores(t *testing.T) {
 	var sample Sample
 	if err := json.Unmarshal([]byte(`{"items":[{"id":"X01","site":"forkcast","ref":{},"expected":[
 		{"type":"TARGETS","source":{"type":"Proposal","name":"EIP-7805"},"target":{"type":"Upgrade","name":"Glamsterdam"},"stage":"scheduled","state":"","role":""},
-		{"type":"TARGETS","source":{"type":"Proposal","name":"EIP-7805"},"target":{"type":"Upgrade","name":"Glamsterdam"},"stage":"scheduled","state":"","role":"headliner"}]}]}`), &sample); err != nil {
+		{"type":"TARGETS","source":{"type":"Proposal","name":"EIP-7805"},"target":{"type":"Upgrade","name":"Glamsterdam"},"stage":"scheduled","state":"","role":"headliner"},
+		{"type":"DISCUSSES","source":{"type":"DeveloperCall","name":"this"},"target":{"type":"Upgrade","name":"Glamsterdam"},"optional":true}]}]}`), &sample); err != nil {
 		t.Fatal(err)
 	}
 	sample.Items[0].Ref = ref
@@ -79,7 +80,8 @@ func TestPilotRunValidatesAndScores(t *testing.T) {
 		t.Fatal(err)
 	}
 	if sc.SchemaValid != 1 || sc.Total != (TypeScore{TP: 1, FP: 1, FN: 1}) || sc.Precision() != 0.5 || sc.Recall() != 0.5 ||
-		sc.Proposed != 3 || sc.Accepted != 2 || sc.RejectedByReason["evidence is not a quote from the chunk"] != 1 {
+		sc.Proposed != 3 || sc.Accepted != 2 || sc.RejectedByReason["evidence is not a quote from the chunk"] != 1 ||
+		sc.OptionalExpected != 1 || sc.OptionalMatched != 0 || *sc.OptionalByType[Discusses] != (OptionalScore{Expected: 1}) {
 		t.Errorf("score %+v", sc)
 	}
 

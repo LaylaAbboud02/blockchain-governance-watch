@@ -182,7 +182,7 @@ func TestScoreItemHandlesOptionalEdgesAndAliases(t *testing.T) {
 	}
 	// PQ matches the concept; its second alias is a duplicate node (FP); the
 	// optional EIP is neutral; "deposit contract" is a FP; Hegota is missed.
-	if is.required != 2 || is.hits != 1 || is.optional != 1 || is.byType[Discusses] != (TypeScore{TP: 1, FP: 2, FN: 1}) {
+	if is.required != 2 || is.hits != 1 || is.optionalByType[Discusses] != 1 || is.byType[Discusses] != (TypeScore{TP: 1, FP: 2, FN: 1}) {
 		t.Errorf("score %+v", is)
 	}
 	none, _ := scoreItem(item, "forkcast:acdc/190", nil)

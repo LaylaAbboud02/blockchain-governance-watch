@@ -171,7 +171,16 @@ func extractCmd(ctx context.Context, name string, args []string, out io.Writer, 
 			x := sc.ByType[t]
 			fmt.Fprintf(&b, "  %-12s TP %d  FP %d  FN %d\n", t, x.TP, x.FP, x.FN)
 		}
-		fmt.Fprintf(&b, "Rejected by reason: %v\nChunks with expected edges and none correct: %v\n", sc.RejectedByReason, sc.MissedChunks)
+		fmt.Fprintf(&b, "Optional (ambiguous) expected edges, excluded from the counts above: %d of %d matched\n", sc.OptionalMatched, sc.OptionalExpected)
+		types = types[:0]
+		for t := range sc.OptionalByType {
+			types = append(types, t)
+		}
+		sort.Strings(types)
+		for _, t := range types {
+			fmt.Fprintf(&b, "  %-12s matched %d of %d\n", t, sc.OptionalByType[t].Matched, sc.OptionalByType[t].Expected)
+		}
+		fmt.Fprintf(&b, "Rejected by reason: %v\nChunks with required expected edges and none correct: %v\n", sc.RejectedByReason, sc.MissedChunks)
 		fmt.Fprintf(&b, "Latency p50 %d ms; tokens in %d, out %d; cost $%.6f\n", sc.LatencyP50MS, sc.InputTokens, sc.OutputTokens, sc.CostUSD)
 		return write(out, b.String())
 	}

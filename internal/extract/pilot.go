@@ -252,12 +252,18 @@ type Score struct {
 	RejectedByReason               map[string]int
 	ByType                         map[string]*TypeScore
 	Total                          TypeScore
-	OptionalMatched                int      // model edges matching an optional (ambiguous) expected edge: not counted
-	MissedChunks                   []string // chunks with required expected edges and no correct edge
-	LatencyP50MS                   int64
-	CostUSD                        float64
-	InputTokens, OutputTokens      int
+	// Optional (ambiguous) expected edges are excluded from TP, FP, FN,
+	// precision and recall, and reported here on their own.
+	OptionalExpected, OptionalMatched int
+	OptionalByType                    map[string]*OptionalScore
+	MissedChunks                      []string // chunks with required expected edges and no correct edge
+	LatencyP50MS                      int64
+	CostUSD                           float64
+	InputTokens, OutputTokens         int
 }
+
+// OptionalScore counts optional expected edges and the model edges matching them.
+type OptionalScore struct{ Expected, Matched int }
 
 // Precision and Recall of the accepted edges against the expected ones.
 func (s Score) Precision() float64 { return ratio(s.Total.TP, s.Total.TP+s.Total.FP) }
@@ -272,7 +278,13 @@ func ratio(a, b int) float64 {
 
 // ScoreSample compares pilot results (by sample item ID) with the expected edges.
 func ScoreSample(ctx context.Context, pool *pgxpool.Pool, s Sample, results map[string]PilotResult) (Score, error) {
-	sc := Score{RejectedByReason: map[string]int{}, ByType: map[string]*TypeScore{}}
+	sc := Score{RejectedByReason: map[string]int{}, ByType: map[string]*TypeScore{}, OptionalByType: map[string]*OptionalScore{}}
+	opt := func(t string) *OptionalScore {
+		if sc.OptionalByType[t] == nil {
+			sc.OptionalByType[t] = &OptionalScore{}
+		}
+		return sc.OptionalByType[t]
+	}
 	var lat []int64
 	bump := func(t string) *TypeScore {
 		if sc.ByType[t] == nil {
@@ -282,6 +294,12 @@ func ScoreSample(ctx context.Context, pool *pgxpool.Pool, s Sample, results map[
 	}
 	for _, item := range s.Items {
 		sc.Chunks++
+		for _, e := range item.Expected {
+			if e.Optional {
+				sc.OptionalExpected++
+				opt(e.Type).Expected++
+			}
+		}
 		r, ok := results[item.ID]
 		if !ok {
 			continue
@@ -317,7 +335,10 @@ func ScoreSample(ctx context.Context, pool *pgxpool.Pool, s Sample, results map[
 			b.TP, b.FP, b.FN = b.TP+x.TP, b.FP+x.FP, b.FN+x.FN
 			sc.Total.TP, sc.Total.FP, sc.Total.FN = sc.Total.TP+x.TP, sc.Total.FP+x.FP, sc.Total.FN+x.FN
 		}
-		sc.OptionalMatched += is.optional
+		for t, n := range is.optionalByType {
+			sc.OptionalMatched += n
+			opt(t).Matched += n
+		}
 		if is.required > 0 && is.hits == 0 {
 			sc.MissedChunks = append(sc.MissedChunks, item.ID)
 		}
@@ -333,8 +354,8 @@ func ScoreSample(ctx context.Context, pool *pgxpool.Pool, s Sample, results map[
 // itemScore is one chunk's comparison.
 type itemScore struct {
 	byType         map[string]TypeScore
-	required, hits int // required expected edges; of them, found
-	optional       int // model edges matching an optional expected edge
+	required, hits int            // required expected edges; of them, found
+	optionalByType map[string]int // model edges matching an optional expected edge, by type
 }
 
 // scoreItem compares the accepted model edges of one chunk with its expected
@@ -345,7 +366,7 @@ type itemScore struct {
 // already matched expected edge (for example under another alias) is a false
 // positive: it would create a duplicate node.
 func scoreItem(item SampleItem, docKey string, got []Edge) (itemScore, error) {
-	is := itemScore{byType: map[string]TypeScore{}}
+	is := itemScore{byType: map[string]TypeScore{}, optionalByType: map[string]int{}}
 	type want struct {
 		keys              []string
 		typ               string
@@ -389,7 +410,7 @@ func scoreItem(item SampleItem, docKey string, got []Edge) (itemScore, error) {
 			add(gotKeys[k], func(x *TypeScore) { x.FP++ })
 		case hit.optional:
 			hit.matched = true
-			is.optional++
+			is.optionalByType[hit.typ]++
 		default:
 			hit.matched = true
 			is.hits++

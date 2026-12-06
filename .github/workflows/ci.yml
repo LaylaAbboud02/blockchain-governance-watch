@@ -54,11 +54,13 @@ jobs:
     runs-on: ubuntu-latest
     services:
       postgres:
-        image: postgres:17-alpine
+        # The Phase 2 image and locale (D-89), as in docker-compose.yml.
+        image: pgvector/pgvector:0.8.7-pg17-bookworm@sha256:b513c48566e4777cd3370451400000c78eda6a08131d68f4c31d4a76f27bd8fd
         env:
           POSTGRES_USER: bgw
           POSTGRES_PASSWORD: bgw_ci_only
           POSTGRES_DB: bgw_test
+          POSTGRES_INITDB_ARGS: "--locale-provider=builtin --builtin-locale=C.UTF-8"
         ports:
           - 5432:5432
         options: >-
@@ -96,10 +98,16 @@ jobs:
   build:
     name: Container builds
     runs-on: ubuntu-latest
+    env:
+      # Required by docker-compose.yml (D-89); a throwaway value for CI.
+      BGW_DATA_ENV: ci
     steps:
       - uses: actions/checkout@v7
       - name: Validate docker-compose.yml
         run: docker compose config --quiet
+      - name: Phase 2 environment isolation checks (D-89)
+        # Runs only "docker compose config": no container is started.
+        run: scripts/phase2/compose_test.sh
       - name: CRAWLER_CONTACT reaches the workers, dispatcher and crawlctl
         # A dummy, non-routable address; Compose itself sets no default (D-54).
         env:

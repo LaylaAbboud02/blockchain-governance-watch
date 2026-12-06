@@ -34,6 +34,10 @@
     {
       "name": "sites",
       "description": "Registered sites"
+    },
+    {
+      "name": "ai",
+      "description": "Hybrid search and cited question answering (Phase 2). Every model call runs as a queued job on the ai-worker, never in the API."
     }
   ],
   "security": [
@@ -850,6 +854,377 @@
           }
         ]
       }
+    },
+    "/search/hybrid": {
+      "get": {
+        "summary": "Hybrid search",
+        "tags": [
+          "ai"
+        ],
+        "x-required-role": "viewer",
+        "security": [
+          {
+            "basicAuth": []
+          }
+        ],
+        "description": "Chunk-level full-text search (Phase 1's english configuration) and exact cosine similarity over the query embedding, fused with reciprocal rank fusion (20 + 20 candidates, k = 60). Only the latest, non-removed version of each document is searched. The query is embedded by a job on the ai-query queue; this endpoint waits for it (wait, default 10 s).",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "required": true,
+            "description": "The query, at most 1000 bytes.",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1000
+            }
+          },
+          {
+            "name": "site",
+            "in": "query",
+            "description": "Restrict to one indexed site.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "bips",
+                "bitcointalk",
+                "forkcast"
+              ]
+            }
+          },
+          {
+            "name": "config",
+            "in": "query",
+            "description": "Chunk configuration (default: the active one).",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "A",
+                "B"
+              ]
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Wait"
+          }
+        ],
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "503": {
+            "$ref": "#/components/responses/AIUnavailable"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "200": {
+            "description": "Finished: result holds the ranked hits with keyword, vector and fused scores.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AIJob"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "Still running: poll status_url.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AIJob"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid query, site, config or wait (code invalid_request).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/search/hybrid/{id}": {
+      "get": {
+        "summary": "Hybrid search job status and result",
+        "tags": [
+          "ai"
+        ],
+        "x-required-role": "viewer",
+        "security": [
+          {
+            "basicAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/JobID"
+          }
+        ],
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "503": {
+            "$ref": "#/components/responses/AIUnavailable"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "200": {
+            "description": "Finished.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AIJob"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "Not finished yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AIJob"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "description": "No such job, a job of another kind, or another user's job (code not_found).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/ask": {
+      "post": {
+        "summary": "Ask a question",
+        "tags": [
+          "ai"
+        ],
+        "x-required-role": "viewer",
+        "security": [
+          {
+            "basicAuth": []
+          }
+        ],
+        "description": "Submits a question as a job on the ai-query queue and answers 202 at once with its status and events URLs (or waits up to wait seconds). The answer cites only retrieved chunks; citations to anything else are removed, and if the sources do not contain the answer the job returns answerable=false with the insufficient-evidence message.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Wait"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AskRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "503": {
+            "$ref": "#/components/responses/AIUnavailable"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "200": {
+            "description": "Finished within wait.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AIJob"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "Accepted: follow events_url (server-sent events) or poll status_url.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AIJob"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid body, question, site, config, mode or wait (code invalid_request).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "mode graph is not available yet (code mode_not_available).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/ask/{id}": {
+      "get": {
+        "summary": "Question status and validated answer",
+        "tags": [
+          "ai"
+        ],
+        "x-required-role": "viewer",
+        "security": [
+          {
+            "basicAuth": []
+          }
+        ],
+        "description": "The durable way to recover a result after a disconnect: the job's status and, once finished, its validated answer. Optional wait.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/JobID"
+          },
+          {
+            "$ref": "#/components/parameters/Wait"
+          }
+        ],
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "503": {
+            "$ref": "#/components/responses/AIUnavailable"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "200": {
+            "description": "Finished.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AIJob"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "Not finished yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AIJob"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "description": "No such job, a job of another kind, or another user's job (code not_found).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/ask/{id}/events": {
+      "get": {
+        "summary": "Question progress (server-sent events)",
+        "tags": [
+          "ai"
+        ],
+        "x-required-role": "viewer",
+        "security": [
+          {
+            "basicAuth": []
+          }
+        ],
+        "description": "text/event-stream of the job's stored events in order: queued, started, retrieving, retrieved, generating, validating, then succeeded (data: the validated AskResult), failed or canceled, after which the stream ends. Each event's id is its sequence number: reconnecting with Last-Event-ID replays only what was missed, without recomputing anything; the job runs whether or not a client listens. Heartbeat comments keep the connection open; a stream ends after 10 minutes and the client reconnects.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/JobID"
+          },
+          {
+            "name": "Last-Event-ID",
+            "in": "header",
+            "description": "The last event sequence number received.",
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "503": {
+            "$ref": "#/components/responses/AIUnavailable"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "200": {
+            "description": "The event stream.",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "description": "No such job, a job of another kind, or another user's job (code not_found).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -898,6 +1273,26 @@
         "schema": {
           "type": "integer",
           "minimum": 1
+        }
+      },
+      "JobID": {
+        "name": "id",
+        "in": "path",
+        "required": true,
+        "description": "Job ID.",
+        "schema": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "Wait": {
+        "name": "wait",
+        "in": "query",
+        "description": "Seconds to wait for the job to finish (0-30). A finished job answers 200, an unfinished one 202 with its status URL.",
+        "schema": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 30
         }
       }
     },
@@ -962,6 +1357,16 @@
       },
       "InternalError": {
         "description": "Unexpected failure (code internal_error); details are only in the API log.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "AIUnavailable": {
+        "description": "API accounts or AI jobs are not configured (code auth_not_configured or ai_unavailable).",
         "content": {
           "application/json": {
             "schema": {
@@ -2230,6 +2635,410 @@
           "max_depth",
           "max_urls"
         ]
+      },
+      "Hit": {
+        "type": "object",
+        "description": "A retrieved chunk with its diagnostics.",
+        "properties": {
+          "chunk_id": {
+            "type": "integer"
+          },
+          "document_id": {
+            "type": "integer"
+          },
+          "document_version_id": {
+            "type": "integer"
+          },
+          "version": {
+            "type": "integer"
+          },
+          "url": {
+            "type": "string"
+          },
+          "site": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "heading_path": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "content",
+              "metadata"
+            ]
+          },
+          "provenance": {
+            "type": "string",
+            "enum": [
+              "spec_text",
+              "structured_metadata",
+              "forum_post",
+              "forum_quote",
+              "transcript_machine",
+              "editorial_ai"
+            ]
+          },
+          "snippet": {
+            "type": "string"
+          },
+          "token_estimate": {
+            "type": "integer"
+          },
+          "keyword_rank": {
+            "type": "integer",
+            "description": "1-based rank among the full-text candidates; absent if not one."
+          },
+          "keyword_score": {
+            "type": "number"
+          },
+          "vector_rank": {
+            "type": "integer"
+          },
+          "vector_score": {
+            "type": "number",
+            "description": "Cosine similarity."
+          },
+          "fused_score": {
+            "type": "number",
+            "description": "Reciprocal rank fusion score (k = 60)."
+          },
+          "in_context": {
+            "type": "boolean",
+            "description": "Given to the answer model."
+          }
+        }
+      },
+      "Retrieval": {
+        "type": "object",
+        "properties": {
+          "hits": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Hit"
+            }
+          },
+          "keyword_candidates": {
+            "type": "integer"
+          },
+          "vector_candidates": {
+            "type": "integer"
+          },
+          "context_tokens": {
+            "type": "integer"
+          },
+          "deduplicated": {
+            "type": "integer"
+          }
+        }
+      },
+      "AIUsage": {
+        "type": "object",
+        "properties": {
+          "input_tokens": {
+            "type": "integer"
+          },
+          "output_tokens": {
+            "type": "integer"
+          },
+          "reasoning_tokens": {
+            "type": "integer"
+          },
+          "cost_usd": {
+            "type": "number"
+          },
+          "query_embedding_cached": {
+            "type": "boolean"
+          }
+        }
+      },
+      "SearchResult": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string"
+          },
+          "config": {
+            "type": "string",
+            "enum": [
+              "A",
+              "B"
+            ]
+          },
+          "embedding_space": {
+            "type": "string"
+          },
+          "retrieval": {
+            "$ref": "#/components/schemas/Retrieval"
+          },
+          "usage": {
+            "$ref": "#/components/schemas/AIUsage"
+          },
+          "duration_ms": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "query",
+          "retrieval"
+        ]
+      },
+      "Citation": {
+        "type": "object",
+        "description": "A numbered source; URL and snippet come from the stored chunk, never from the model.",
+        "properties": {
+          "n": {
+            "type": "integer"
+          },
+          "evidence_id": {
+            "type": "string"
+          },
+          "chunk_id": {
+            "type": "integer"
+          },
+          "document_id": {
+            "type": "integer"
+          },
+          "document_version_id": {
+            "type": "integer"
+          },
+          "version": {
+            "type": "integer"
+          },
+          "url": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "site": {
+            "type": "string"
+          },
+          "heading_path": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "provenance": {
+            "type": "string"
+          },
+          "snippet": {
+            "type": "string"
+          }
+        }
+      },
+      "Answer": {
+        "type": "object",
+        "properties": {
+          "mode": {
+            "type": "string",
+            "enum": [
+              "rag"
+            ]
+          },
+          "answerable": {
+            "type": "boolean",
+            "description": "false: the sources do not contain the answer (a refusal)."
+          },
+          "answer": {
+            "type": "string",
+            "description": "The claims with their citation numbers, or the insufficient-evidence message."
+          },
+          "claims": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "text": {
+                  "type": "string"
+                },
+                "citations": {
+                  "type": "array",
+                  "items": {
+                    "type": "integer"
+                  }
+                }
+              }
+            }
+          },
+          "citations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Citation"
+            }
+          },
+          "reason": {
+            "type": "string"
+          },
+          "removed_citations": {
+            "type": "integer",
+            "description": "Citations to evidence that was not provided, removed."
+          },
+          "unsupported_claims": {
+            "type": "integer",
+            "description": "Claims dropped for lack of a valid citation."
+          },
+          "generation_attempts": {
+            "type": "integer"
+          },
+          "prompt_version": {
+            "type": "string"
+          }
+        }
+      },
+      "AskResult": {
+        "type": "object",
+        "properties": {
+          "question": {
+            "type": "string"
+          },
+          "config": {
+            "type": "string"
+          },
+          "embedding_space": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          },
+          "answer": {
+            "$ref": "#/components/schemas/Answer"
+          },
+          "retrieval": {
+            "$ref": "#/components/schemas/Retrieval"
+          },
+          "usage": {
+            "$ref": "#/components/schemas/AIUsage"
+          },
+          "timings_ms": {
+            "type": "object",
+            "properties": {
+              "retrieval": {
+                "type": "integer"
+              },
+              "generation": {
+                "type": "integer"
+              }
+            }
+          }
+        },
+        "required": [
+          "question",
+          "answer"
+        ]
+      },
+      "AIJob": {
+        "type": "object",
+        "description": "A search or ask job. result is present once status is succeeded.",
+        "required": [
+          "job_id",
+          "kind",
+          "status",
+          "status_url"
+        ],
+        "properties": {
+          "job_id": {
+            "type": "integer"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "search",
+              "ask"
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "queued",
+              "running",
+              "retrying",
+              "succeeded",
+              "failed",
+              "canceled"
+            ]
+          },
+          "attempts": {
+            "type": "integer"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "result": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SearchResult"
+              },
+              {
+                "$ref": "#/components/schemas/AskResult"
+              }
+            ]
+          },
+          "error": {
+            "type": "string"
+          },
+          "error_class": {
+            "type": "string"
+          },
+          "status_url": {
+            "type": "string"
+          },
+          "events_url": {
+            "type": "string"
+          }
+        }
+      },
+      "AskRequest": {
+        "type": "object",
+        "required": [
+          "question"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "question": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1000
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "rag",
+              "graph"
+            ],
+            "default": "rag",
+            "description": "graph (GraphRAG) answers 501 until Milestone 2."
+          },
+          "site": {
+            "type": "string",
+            "enum": [
+              "bips",
+              "bitcointalk",
+              "forkcast"
+            ]
+          },
+          "config": {
+            "type": "string",
+            "enum": [
+              "A",
+              "B"
+            ],
+            "description": "Chunk configuration (default: the active one)."
+          }
+        }
       }
     }
   }

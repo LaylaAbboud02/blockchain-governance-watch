@@ -1,0 +1,3 @@
+156 evidence records ({'block': 88, 'field': 68}) in 30 questions checked read-only against 69 document versions of the persistent Phase 2 database (bgw_p2, schema 11)
+checks: version exists; same URL, version number and content hash; latest version; page not removed; block type and passage present in the stored block, or field value present
+issues: 0

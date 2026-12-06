@@ -1,0 +1,410 @@
+// Package extract turns chunks into ontology-constrained relationships for
+// the GraphRAG knowledge graph (graph/ontology.md, D-96). Relationships the
+// stored metadata already states (authorship, requires, replaces,
+// participation) are extracted deterministically; the language model is asked
+// only for relationships stated in a chunk's text, as strict JSON, and every
+// edge is validated: allowed types and endpoints, required properties,
+// normalized keys and an evidence quote found in the stored chunk. Invalid
+// output is rejected with a reason. In Milestone 1 this runs only as the
+// isolated extraction pilot: results stay in the job records.
+package extract
+
+import (
+	"bytes"
+	_ "embed"
+	"encoding/json"
+	"fmt"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"unicode"
+
+	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/ai"
+)
+
+// PromptVersion identifies the extraction prompt and schema.
+const PromptVersion = "extract_v1"
+
+//go:embed prompts/extract_v1.md
+var instructions string
+
+// Edge types. The model may propose only LLMEdgeTypes; the others come from
+// stored metadata (deterministic).
+const (
+	Authored       = "AUTHORED"
+	DependsOn      = "DEPENDS_ON"
+	Supersedes     = "SUPERSEDES"
+	References     = "REFERENCES"
+	Discusses      = "DISCUSSES"
+	Specifies      = "SPECIFIES"
+	Targets        = "TARGETS"
+	ParticipatedIn = "PARTICIPATED_IN"
+)
+
+// LLMEdgeTypes are the relationship types the model may return.
+var LLMEdgeTypes = []string{DependsOn, Supersedes, References, Specifies, Targets, Discusses}
+
+// edgeRule lists the allowed source and target node types of an edge type.
+var edgeRule = map[string][2][]string{
+	Authored:       {{"Contributor"}, {"Proposal"}},
+	DependsOn:      {{"Proposal"}, {"Proposal"}},
+	Supersedes:     {{"Proposal"}, {"Proposal"}},
+	References:     {{"Proposal"}, {"Proposal"}},
+	Specifies:      {{"Proposal"}, {"Concept"}},
+	Targets:        {{"Proposal"}, {"Upgrade"}},
+	Discusses:      {{"DeveloperCall", "ForumThread"}, {"Proposal", "Concept", "Upgrade"}},
+	ParticipatedIn: {{"Contributor"}, {"DeveloperCall", "ForumThread"}},
+}
+
+var (
+	stages     = []string{"proposed", "considered", "scheduled", "declined", "activated"}
+	supStates  = []string{"proposed", "confirmed"}
+	nodeTypes  = []string{"Proposal", "Concept", "Upgrade", "DeveloperCall", "ForumThread", "Contributor"}
+	maxNameLen = 200
+)
+
+// schema is the strict JSON schema of a model response.
+var schema = json.RawMessage(`{
+  "type": "object", "additionalProperties": false, "required": ["edges"],
+  "properties": {"edges": {"type": "array", "items": {
+    "type": "object", "additionalProperties": false,
+    "required": ["type", "source", "target", "stage", "state", "role", "evidence"],
+    "properties": {
+      "type": {"type": "string", "enum": ["DEPENDS_ON", "SUPERSEDES", "REFERENCES", "SPECIFIES", "TARGETS", "DISCUSSES"]},
+      "source": {"$ref": "#/$defs/node"}, "target": {"$ref": "#/$defs/node"},
+      "stage": {"type": "string", "enum": ["", "proposed", "considered", "scheduled", "declined", "activated"]},
+      "state": {"type": "string", "enum": ["", "proposed", "confirmed"]},
+      "role": {"type": "string", "enum": ["", "headliner"]},
+      "evidence": {"type": "string"}}}}},
+  "$defs": {"node": {"type": "object", "additionalProperties": false, "required": ["type", "name"],
+    "properties": {"type": {"type": "string", "enum": ["Proposal", "Concept", "Upgrade", "DeveloperCall", "ForumThread"]},
+      "name": {"type": "string"}}}}
+}`)
+
+// Chunk is what extraction sees of one chunk.
+type Chunk struct {
+	Site, URL, Title string
+	HeadingPath      []string
+	Provenance       string
+	Evidence         string
+	// QuoteRanges are the evidence byte ranges inside forum quotations.
+	QuoteRanges [][2]int
+}
+
+// Node is a typed, keyed entity.
+type Node struct {
+	Type string `json:"type"`
+	Key  string `json:"key"`
+	Name string `json:"name"`
+}
+
+// Edge is one validated relationship.
+type Edge struct {
+	Type       string `json:"type"`
+	Source     Node   `json:"source"`
+	Target     Node   `json:"target"`
+	Stage      string `json:"stage,omitempty"`
+	State      string `json:"state,omitempty"`
+	Role       string `json:"role,omitempty"`
+	QuotedOnly bool   `json:"quoted_only,omitempty"`
+	Evidence   string `json:"evidence"`
+	// EvStart and EvEnd locate the evidence in the chunk (bytes), or are -1
+	// for structured fields; Field names the field path then.
+	EvStart, EvEnd int    `json:"-"`
+	Field          string `json:"field,omitempty"`
+	SourceKind     string `json:"source_kind"`
+}
+
+// CanonicalKey identifies an edge for comparison and deduplication.
+func (e Edge) CanonicalKey() string {
+	return strings.Join([]string{e.Type, e.Source.Key, e.Target.Key, e.Stage, e.State, e.Role}, "|")
+}
+
+// Rejection is one model edge that failed validation.
+type Rejection struct {
+	Reason string          `json:"reason"`
+	Raw    json.RawMessage `json:"raw"`
+}
+
+// Result is a validated model response.
+type Result struct {
+	Edges    []Edge      `json:"edges"`
+	Rejected []Rejection `json:"rejected"`
+}
+
+// BuildMessages builds the extraction request for one chunk; the model input
+// is redacted and the chunk is delimited as data.
+func BuildMessages(c Chunk) []ai.Message {
+	var b strings.Builder
+	fmt.Fprintf(&b, "Document: %s\nSite: %s (%s)\nSection: %s\nSource kind: %s\n\n<chunk>\n%s\n</chunk>\n",
+		ai.Redact(c.Title), c.Site, docType(c.Site), ai.Redact(strings.Join(c.HeadingPath, " > ")), c.Provenance, ai.Redact(c.Evidence))
+	return []ai.Message{{Role: "system", Content: instructions}, {Role: "user", Content: b.String()}}
+}
+
+// Schema returns the strict JSON schema of a response.
+func Schema() *ai.JSONSchema { return &ai.JSONSchema{Name: "graph_edges", Schema: schema} }
+
+// docType is the node type of a chunk's own document as a DISCUSSES source.
+func docType(site string) string {
+	switch site {
+	case "forkcast":
+		return "DeveloperCall"
+	case "bitcointalk":
+		return "ForumThread"
+	}
+	return "Proposal"
+}
+
+func ecosystem(site string) string {
+	if site == "forkcast" {
+		return "ethereum"
+	}
+	return "bitcoin"
+}
+
+type rawEdge struct {
+	Type   string `json:"type"`
+	Source struct {
+		Type string `json:"type"`
+		Name string `json:"name"`
+	} `json:"source"`
+	Target struct {
+		Type string `json:"type"`
+		Name string `json:"name"`
+	} `json:"target"`
+	Stage    string `json:"stage"`
+	State    string `json:"state"`
+	Role     string `json:"role"`
+	Evidence string `json:"evidence"`
+}
+
+// Validate parses a model response for chunk c. A response that is not
+// valid JSON for the schema is an error (counted as schema-invalid); each
+// edge that breaks the ontology or whose evidence is not in the chunk is
+// rejected with a reason. Duplicate edges are merged.
+func Validate(raw string, c Chunk, docKey string) (Result, error) {
+	var resp struct {
+		Edges []json.RawMessage `json:"edges"`
+	}
+	dec := json.NewDecoder(bytes.NewReader([]byte(strings.TrimSpace(raw))))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&resp); err != nil || resp.Edges == nil {
+		return Result{}, &ai.Error{Class: ai.ClassBadResponse, Message: "extraction response is not valid JSON for the schema", Err: err}
+	}
+	res := Result{Edges: []Edge{}, Rejected: []Rejection{}}
+	seen := map[string]bool{}
+	for _, rawEdge := range resp.Edges {
+		e, reason := validateEdge(rawEdge, c, docKey)
+		if reason != "" {
+			res.Rejected = append(res.Rejected, Rejection{Reason: reason, Raw: rawEdge})
+			continue
+		}
+		if seen[e.CanonicalKey()] {
+			continue
+		}
+		seen[e.CanonicalKey()] = true
+		res.Edges = append(res.Edges, e)
+	}
+	return res, nil
+}
+
+func validateEdge(data json.RawMessage, c Chunk, docKey string) (Edge, string) {
+	var r rawEdge
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&r); err != nil {
+		return Edge{}, "malformed edge"
+	}
+	if !slices.Contains(LLMEdgeTypes, r.Type) {
+		return Edge{}, "edge type not allowed for extraction: " + r.Type
+	}
+	rule := edgeRule[r.Type]
+	if !slices.Contains(rule[0], r.Source.Type) || !slices.Contains(rule[1], r.Target.Type) {
+		return Edge{}, fmt.Sprintf("%s cannot go from %s to %s", r.Type, r.Source.Type, r.Target.Type)
+	}
+	switch {
+	case r.Type == Targets && !slices.Contains(stages, r.Stage):
+		return Edge{}, "TARGETS needs a stage"
+	case r.Type != Targets && (r.Stage != "" || r.Role != ""):
+		return Edge{}, "stage and role apply only to TARGETS"
+	case r.Type == Supersedes && !slices.Contains(supStates, r.State):
+		return Edge{}, "SUPERSEDES needs a state"
+	case r.Type != Supersedes && r.State != "":
+		return Edge{}, "state applies only to SUPERSEDES"
+	case r.Role != "" && r.Role != "headliner":
+		return Edge{}, "unknown role " + r.Role
+	}
+	e := Edge{Type: r.Type, Stage: r.Stage, State: r.State, Role: r.Role, SourceKind: c.Provenance, Field: ""}
+	var reason string
+	if r.Type == Discusses {
+		if r.Source.Type != docType(c.Site) {
+			return Edge{}, fmt.Sprintf("DISCUSSES must come from this document (%s)", docType(c.Site))
+		}
+		e.Source = Node{Type: r.Source.Type, Key: docKey, Name: c.Title}
+	} else if e.Source, reason = normalize(r.Source.Type, r.Source.Name, c.Site); reason != "" {
+		return Edge{}, reason
+	}
+	if e.Target, reason = normalize(r.Target.Type, r.Target.Name, c.Site); reason != "" {
+		return Edge{}, reason
+	}
+	if e.Source.Key == e.Target.Key {
+		return Edge{}, "an edge cannot connect a node to itself"
+	}
+	start, end, ok := findEvidence(c.Evidence, r.Evidence)
+	if !ok {
+		return Edge{}, "evidence is not a quote from the chunk"
+	}
+	e.Evidence, e.EvStart, e.EvEnd = c.Evidence[start:end], start, end
+	switch quoteCoverage(c.Evidence, start, end, c.QuoteRanges) {
+	case quoteAll:
+		if r.Type != Discusses {
+			return Edge{}, "only DISCUSSES may come from a forum quotation"
+		}
+		e.QuotedOnly, e.SourceKind = true, "forum_quote"
+	case quoteSome:
+		// Evidence spanning a quotation and the post's own text would let
+		// quoted words support a relationship the poster did not state.
+		if r.Type != Discusses {
+			return Edge{}, "evidence mixes a forum quotation with the post's own text"
+		}
+	}
+	return e, ""
+}
+
+const (
+	quoteNone = iota
+	quoteSome
+	quoteAll
+)
+
+// quoteCoverage tells whether text[start:end] lies outside every forum
+// quotation, partly inside, or entirely inside (whitespace between adjacent
+// quotations, such as a quote header and its body, counts as inside).
+func quoteCoverage(text string, start, end int, quotes [][2]int) int {
+	in, out := false, false
+	for i, r := range text[start:end] {
+		if unicode.IsSpace(r) {
+			continue
+		}
+		pos := start + i
+		if slices.ContainsFunc(quotes, func(q [2]int) bool { return pos >= q[0] && pos < q[1] }) {
+			in = true
+		} else {
+			out = true
+		}
+	}
+	switch {
+	case in && out:
+		return quoteSome
+	case in:
+		return quoteAll
+	}
+	return quoteNone
+}
+
+var proposalRe = regexp.MustCompile(`(?i)^\s*(BIP|EIP|ERC)[\s\-_#]*0*(\d{1,5})\s*$`)
+
+// ProposalKey normalizes "BIP 341", "bip-0341" or "EIP-7805" to "BIP-341".
+func ProposalKey(name string) (string, bool) {
+	m := proposalRe.FindStringSubmatch(name)
+	if m == nil {
+		return "", false
+	}
+	return strings.ToUpper(m[1]) + "-" + m[2], true
+}
+
+// slug normalizes a name: lower case, words joined with hyphens.
+func slug(s string) string {
+	f := strings.FieldsFunc(strings.ToLower(s), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsNumber(r) })
+	return strings.Join(f, "-")
+}
+
+// conceptSlug folds a simple plural of the last word ("inclusion lists" ->
+// "inclusion-list"), only for lower-case words of five or more letters, so
+// acronyms such as "ePBS" or "BLS" are never changed.
+func conceptSlug(name string) string {
+	words := strings.Fields(name)
+	if n := len(words); n > 0 {
+		last := words[n-1]
+		if len(last) >= 5 && last == strings.ToLower(last) && strings.HasSuffix(last, "s") && !strings.HasSuffix(last, "ss") {
+			words[n-1] = strings.TrimSuffix(last, "s")
+		}
+	}
+	return slug(strings.Join(words, " "))
+}
+
+// normalize keys a node by the ontology's identity rules.
+func normalize(typ, name, site string) (Node, string) {
+	name = strings.TrimSpace(name)
+	if name == "" || len(name) > maxNameLen {
+		return Node{}, "empty or too long " + typ + " name"
+	}
+	switch typ {
+	case "Proposal":
+		key, ok := ProposalKey(name)
+		if !ok {
+			return Node{}, fmt.Sprintf("proposal %q has no BIP/EIP/ERC number", name)
+		}
+		return Node{Type: typ, Key: key, Name: strings.Replace(key, "-", " ", 1)}, ""
+	case "Concept":
+		s := conceptSlug(name)
+		if _, isProposal := ProposalKey(name); isProposal || s == "" {
+			return Node{}, fmt.Sprintf("concept %q is a proposal", name)
+		}
+		return Node{Type: typ, Key: "concept:" + s, Name: name}, ""
+	case "Upgrade":
+		return Node{Type: typ, Key: ecosystem(site) + ":" + slug(name), Name: name}, ""
+	}
+	if !slices.Contains(nodeTypes, typ) {
+		return Node{}, "unknown node type " + typ
+	}
+	return Node{}, typ + " nodes are not extracted from text"
+}
+
+// findEvidence finds quote in text, tolerating whitespace differences
+// (deterministic normalization), and returns its byte range in text.
+func findEvidence(text, quote string) (int, int, bool) {
+	words := strings.Fields(quote)
+	if len(words) == 0 {
+		return 0, 0, false
+	}
+	if i := strings.Index(text, quote); i >= 0 && strings.TrimSpace(quote) == quote {
+		return i, i + len(quote), true
+	}
+	// Match the words in order, separated by any whitespace.
+	parts := make([]string, len(words))
+	for i, w := range words {
+		parts[i] = regexp.QuoteMeta(w)
+	}
+	re, err := regexp.Compile(strings.Join(parts, `\s+`))
+	if err != nil {
+		return 0, 0, false
+	}
+	loc := re.FindStringIndex(text)
+	if loc == nil {
+		return 0, 0, false
+	}
+	return loc[0], loc[1], true
+}
+
+// DocumentKey is the node key of a chunk's own document.
+func DocumentKey(site, url string, fields map[string]any) string {
+	switch site {
+	case "forkcast":
+		return fmt.Sprintf("forkcast:%v/%v", fields["series"], num(fields["call_number"]))
+	case "bitcointalk":
+		return fmt.Sprintf("bitcointalk:%v", num(fields["topic_id"]))
+	}
+	if k, ok := ProposalKey(fmt.Sprintf("BIP %v", num(fields["bip"]))); ok {
+		return k
+	}
+	return url
+}
+
+func num(v any) string {
+	if f, ok := v.(float64); ok {
+		return strconv.FormatInt(int64(f), 10)
+	}
+	return fmt.Sprint(v)
+}

@@ -249,3 +249,15 @@ pre.raw { max-height: 32rem; white-space: pre-wrap; word-break: break-all; font-
   .stat-value { font-size: 1.3rem; }
   h1 { font-size: 1.35rem; }
 }
+
+/* Ask (Phase 2) */
+.banner-warn { background: var(--warn-bg); border-color: #f0d68a; color: #5c3d00; }
+.ask-form textarea { font-family: inherit; font-size: 1rem; width: 100%; }
+.ask-progress { margin: 0.5rem 0; padding-left: 1.4rem; color: var(--muted); }
+.ask-question { margin-top: 0; }
+.ask-answer p { margin: 0 0 0.6rem; line-height: 1.55; }
+.cite { font-size: 0.8em; vertical-align: super; text-decoration: none; margin-left: 0.15em; }
+.citations { padding-left: 0; list-style: none; }
+.citation { padding: 0.6rem 0; border-top: 1px solid #e3e6ea; }
+.cite-n { font-weight: 600; margin-right: 0.3rem; }
+.citation .snippet { margin: 0.3rem 0; padding-left: 0.8rem; border-left: 3px solid #d6dbe1; color: #2b313a; }

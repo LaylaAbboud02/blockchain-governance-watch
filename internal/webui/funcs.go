@@ -26,6 +26,13 @@ var templateFuncs = template.FuncMap{
 	"siteLabel": siteLabel,
 	"kb":        func(n int) string { return fmt.Sprintf("%.1f KB", float64(n)/1024) },
 	"stopOf":    func(site string, st *siteStop) siteInfo { return siteInfo{Name: site, SiteStop: st} },
+	"provenance": func(p string) string {
+		if l, ok := provenanceLabels[p]; ok {
+			return l
+		}
+		return p
+	},
+	"joinPath": func(p []string) string { return strings.Join(p, " › ") },
 }
 
 func fmtTime(t time.Time) string {

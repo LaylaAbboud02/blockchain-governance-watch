@@ -369,6 +369,12 @@ func TestHandlerResponsesMatchTheSpec(t *testing.T) {
 		key := r.method + " " + r.pattern
 		rec := a.asAdmin(t, r.method, r.target, r.body)
 		code := strconv.Itoa(rec.Code)
+		if r.pattern == "/ask/{id}/events" { // an event stream, not JSON
+			if code != "200" || rec.Header().Get("Content-Type") != "text/event-stream" {
+				t.Errorf("%s: %s %v", key, code, rec.Header())
+			}
+			continue
+		}
 		if r.pattern == "/dlq/{id}/retry" {
 			// The fake DLQ entry is a bips.dev job: refused (409) by design;
 			// the success body is checked in the end-to-end test.

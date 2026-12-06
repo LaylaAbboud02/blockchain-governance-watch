@@ -1,0 +1,169 @@
+# Controlled model pilot
+
+Status: **EXECUTED 2026-12-06** under the owner's authorization (D-92). Embeddings and answers met their acceptance criteria only in part, and extraction did not meet its criteria (§5). Full indexing, production graph extraction, final evaluation runs and Milestone 2 each need a separate approval.
+
+The private evidence (it contains corpus text) is in `../bgw-phase2-pilot-20261206/`:
+- `corpus-pilot/PILOT-REPORT.md` and its review package;
+- `PROBE-RUNS.md` for the synthetic probes;
+- `final/` for the frozen extraction gold set.
+
+Public metadata snapshots are in `../bgw-phase2-model-research-20261206/`.
+
+## 1. Authorized scope
+
+| Item | Value |
+|---|---|
+| Models | `openai/text-embedding-3-small` (1536 dimensions); `openai/gpt-6-luna`, reasoning `none` for extraction and `low` for answers. No model fallback. |
+| Routing (every request) | `provider.only: ["azure"]`, `allow_fallbacks: false`, `zdr: true`, `data_collection: "deny"`, `require_parameters: true`, `max_price` at the list price. A response from any other provider or model is rejected (`ai.SameModel`: the exact ID, the same without the vendor prefix, or a dated snapshot). |
+| Account (owner-confirmed 2026-12-06) | ZDR enforced as "ZDR only" for all model groups; training, provisional providers and private logging off; automatic top-up off; dedicated key with a $1 limit, stored only in `.env.phase2` and passed only to the ai-worker. |
+| Spending | $1 cumulative for both the application ledger and the key, including the synthetic probes; $0.10 indexing allowance. |
+| Inputs | Embedding sample (`aictl index -limit 20 -sample`, configurations A and B). The 6 source documents of DEV01–DEV07, indexed as a separate addition. 8 development questions × A/B. The frozen 43-chunk extraction gold set. |
+
+The persistent configuration stays in mock mode. Real-provider settings are set per command only:
+- `AI_PROVIDER=openrouter AI_EXTERNAL_CALLS=authorized AI_BUDGET_USD=1` on `compose.sh up ai-worker` and on `aictl … -execute`;
+- `aictl` itself never receives the key.
+
+## 2. Privacy and spending controls (implemented and tested)
+
+- **Strict routing** as in §1.
+- **Chat parameters:** each model sends only the parameters its endpoint accepts. GPT-6 Luna on Azure gets `max_completion_tokens` and no `temperature`; tests pin the exact request bodies.
+- **Eligibility before every paid run:** `aiworker probe -execute`, `aictl index -execute` and `aictl extract-run -execute` first re-check OpenRouter's public ZDR list and fail closed. The check covers the Azure endpoint, `safety_retention: false`, status, price under the cap and accepted parameters.
+- **Budget ledger:**
+  - every call reserves its estimated cost first;
+  - calls settle at the reported cost; an unpriced call settles at no less than its list-price cost;
+  - a response that is billed and then rejected by the application keeps its usage, cost and routing evidence.
+- **Input hygiene:** e-mail addresses are redacted from all model input, and only stored block text is sent.
+- **Key and evaluation isolation:**
+  - the key is required only where a model client is built (the ai-worker);
+  - `.env.phase2` is mode 600 and Git-ignored;
+  - the frozen evaluation set never reaches a prompt (`eval.TestOnlyTheQuestionTextReachesTheApplication`).
+- **Endpoint status (re-checked 2026-12-06):** both Azure endpoints are strict ZDR at $0.02 and $0.10/$0.50 per million tokens. Microsoft ends Modified Abuse Monitoring only for models made available on or after 2026-11-01, with at least 30 days' notice; both of our models predate that. Gemini 3.1 Flash-Lite is no longer a strict-ZDR alternative (Google Safety Retention since 2026-10-18).
+
+## 3. Synthetic endpoint verification ([synthetic-endpoint-check.md](synthetic-endpoint-check.md))
+
+- **Run 1 (53c1ed9): FAIL**, stopped without retry. Two application bugs:
+  - the embeddings response named the model without its vendor prefix;
+  - the probe checked cost against OpenRouter's normalized token counts.
+
+  Both GPT-6 Luna requests were served by Azure.
+- **Run 2 (a8bbf0e, the single authorized re-run): PASS**, 25/25 checks. All three invented requests were served by Azure with one attempt each, as the generation records show. Each cost equals the list price on native tokens: $0.00000064, $0.0001446 and $0.0000729.
+
+## 4. Pilot results (2026-12-06)
+
+### Embeddings
+
+| | Approved sample (60 documents, A and B) | Development sources (6 documents, A and B) | Total |
+|---|---:|---:|---:|
+| Chunks | 2,272 | 134 | 2,406 |
+| Vectors (distinct texts) | 2,019 | 102 | 2,121 |
+| Requests | 114 | 12 | 126 |
+| Native input tokens | 884,971 | 42,850 | 927,821 |
+| Cost (reported) | $0.017702 | $0.000859 | $0.018561 |
+
+- **Vectors:** all chunks have a vector; all vectors have 1536 finite values; L2 norms 0.9994–1.0007.
+- **Cache reuse:** 11% of the sample's chunks reused a vector shared by both configurations.
+- **Calibration:** native / estimated tokens = 1.023.
+- **Throughput and latency:** 120 sample jobs in 108 s (concurrency 2, about 63 requests per minute, no 429); request latency p50 1.45 s, p95 3.65 s.
+- **Reliability:** no retry and no failure.
+
+### Development questions (actual API, `evalrun`)
+
+| | A | B |
+|---|---|---|
+| Recall@5 (7 answerable) | 6/7 | 7/7 |
+| Correct answers (of 8) | 6 | 4 |
+| Semantic errors | none | 1 incomplete answer, 1 misattribution of a forum quotation |
+| False refusals | 2 (one retrieval miss, one over-refusal) | 2 (the same) |
+
+**In both configurations:**
+- no invented URLs or citations, unsupported claims or removed citations;
+- correct refusal of the unanswerable question;
+- 16 answers for $0.006684; average job time 2.5 s.
+
+### Extraction (frozen 43 chunks, prompt `extract_v1`)
+
+**Metrics on required edges:**
+- schema-valid outputs: 42 of 43 (one output was truncated at the 800-token cap);
+- precision 0.78 (36 of 46); recall 0.35 (36 of 102);
+- TARGETS 12 found, 3 false (stages that were not stated); DISCUSSES 19 of 72; SPECIFIES 0 of 7.
+
+**Other results:**
+- **Optional edges:** 2 of 26 matched, reported separately.
+- **Negatives:** all 13 negative chunks returned nothing.
+- **Attribution:** no relationship came from quoted text.
+- **Cost:** 43 billed calls, $0.007641, about 1,075 input and 109 output tokens per call.
+- **Rate limit:** OpenRouter's new-account limit is 20 requests per minute for GPT-6 Luna. It caused 38 unbilled HTTP 429 attempts; 7 jobs were resubmitted after the `extract-run` fix (f01333a), and all 43 then succeeded.
+
+**Total pilot spend:** about $0.0333 as reported by the provider, including the synthetic probes. The application ledger shows $0.0529 because it conservatively keeps estimates for the unbilled 429 attempts.
+
+## 5. Acceptance criteria and assessment
+
+| Area | Criterion | Result |
+|---|---|---|
+| Embeddings | 1536 finite values; usage and cost reported; served by Azure; token estimate calibrated; Recall@5 for both configurations | **Met.** Azure routing is enforced on every request and was shown per endpoint by the probe; per-request generation IDs are not yet stored for corpus calls. |
+| Extraction | ≥ 99% schema-valid; ≥ 85% precision as raw counts; recall examined; 100% of supporting spans found; stages and attribution checked by hand | **Not met**: 97.7% schema-valid, 78% precision, 35% recall. Spans: 100% for accepted edges (1 of 50 proposed rejected). Stages: 3 errors. Attribution: no errors. |
+| Answers | correctness, citation support, synthesis and refusals; no invented URLs or citations | **Partly met.** No invented citations and correct refusals, but 1 misattribution, 1 incomplete answer and 4 false refusals in 16 answers. |
+
+The 30-question evaluation set was not used for the pilot, for prompts or for tuning.
+
+## 6. Recommendations and readiness
+
+1. **Full embedding indexing: ready**, pending approval. Estimated cost about $0.15; embeddings hit no rate limit.
+2. **Before full indexing:**
+   - store each call's generation ID and reported provider in the ledger, for per-request provider audits;
+   - release reservations of HTTP 429 attempts (not billed);
+   - pace requests per model.
+3. **Graph extraction: not ready.** Before it:
+   - revise the prompt: SUPERSEDES direction; DISCUSSES alongside TARGETS (or derive DISCUSSES deterministically, an architecture decision); non-stage examples (deferral, aim, intent); SPECIFIES and Concept guidance; DISCUSSES from quotations;
+   - raise the output cap and handle `finish_reason: length`;
+   - measure prompt v2 on a fresh held-out sample, not on the frozen gold set;
+   - plan for the rate limit: at 20 requests per minute, configuration A (14,406 calls) would take about 12 hours and B (9,642) about 8, unless OpenRouter raises the account limit.
+4. **Answers:**
+   - mark forum quotations explicitly in the answer evidence;
+   - allow supported partial answers;
+   - improve chunk-level retrieval of transcript passages and of metadata for multi-source questions.
+
+## 6a. Pilot fixes and authorized runs (2026-12-07, D-98)
+
+The fixes recommended in §6 (except extraction, deferred to Milestone 2) were implemented, tested and CI-green (head 367e289) before any paid call. Then, as authorized by the owner:
+
+- **Development questions** (8 × A/B, same pilot index): correct A 6/8 (was 6/8), B 6/8 (was 4/8); Recall@5 7/7 in both (A was 6/7). DEV04 B is now complete; the DEV06 B misattribution is gone (quoted text attributed to the quoted user); DEV07 is a supported partial answer naming the missing BIP 173 status (was an over-refusal); DEV08 still refused; DEV05 is still a retrieval miss. 0 unverified excerpts. Cost $0.010926 (18 calls).
+- **Full embedding** (both configurations, pilot vectors reused): 1,604 of 1,608 jobs succeeded, $0.146258 (allowance $0.25), 7,223,006 native tokens (estimate ratio 1.065). Vectors: A 15,218 of 15,276 chunks, B 10,464 of 10,512. The 4 failures are two BitcoinTalk topics (5574940, 5572446) in each configuration whose chunk exceeds the model's 8,192-token input limit although its estimate is below it; neither is an evaluation source. No 429s.
+- **Comparative evaluation** (frozen 30 questions × A/B): all 60 answered; Recall@5 73% in both; refusal accuracy 75% in both; $0.055897 (100 calls). Correctness awaits the owner's manual grading; results are private and were not used for any change.
+- **Ledger:** cumulative $0.266015, no open reservation; every served call since migration 12 records its generation ID and Azure as the serving provider.
+- **M1 closure (D-99):** graded results, configuration B selection and failure cases are in [eval/RESULTS-M1.md](../../eval/RESULTS-M1.md). The two failed topics were repaired after the snapshot with bounded embedding inputs (4 jobs, 4 requests, $0.001217); all 25,788 current chunks have vectors. Cumulative ledger $0.267232.
+
+## 7. Measurements without real calls (2026-12-05, mock provider)
+
+**Full corpus, chunker version 2:**
+
+| Config | Chunks | Chunk tokens | Of which metadata chunks |
+|---|---:|---:|---:|
+| A | 15,276 | 4,553,846 | 870 (72,162 tokens) |
+| B | 10,512 | 4,460,680 | 870 (72,162 tokens) |
+
+- **Distinct embedding texts:** 19,197 (7,315,597 tokens), because both configurations share identical texts.
+- **Estimated full embedding cost:** $0.15 at $0.02 per million tokens; ×1.023 measured calibration.
+- **Mock full indexing:** 1,740 jobs in 83 s with no failure; a rerun finds nothing to do.
+- **Spans:** every span of every chunk was verified against the stored source.
+
+## 8. Projected extraction budget (Milestone 2)
+
+These projections use the pilot's measured averages: about 1,075 input and 109 output tokens per call on chunks of at most 450 tokens, at $0.10/$0.50 per million tokens. Longer chunks raise the input cost.
+
+| | Config A | Config B |
+|---|---:|---:|
+| Content chunks (LLM calls) | 14,406 | 9,642 |
+| Estimated cost at the pilot's averages | ≈ $2.3 | ≈ $1.6 |
+| With the full chunk length (average 311 / 455 tokens plus about 640 of instructions) | ≈ $2.2 | ≈ $1.6 |
+| Time at 20 requests per minute | ≈ 12 h | ≈ 8 h |
+
+**Deterministic, with no model call:**
+- BIP preamble fields;
+- Forkcast call metadata and speakers;
+- BitcoinTalk topics, starters, posters and dates.
+
+**Whole Phase 2 within the $10 budget:**
+- embeddings ≈ $0.15;
+- extraction ≈ $1.6–2.3;
+- evaluation answers ≈ $0.15.

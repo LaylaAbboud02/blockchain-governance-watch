@@ -172,6 +172,19 @@ type ExpectedEdge struct {
 	Stage string `json:"stage"`
 	State string `json:"state"`
 	Role  string `json:"role"`
+	// TargetAliases are other acceptable names of the target (for example
+	// a concept's synonyms); a model edge naming any of them matches.
+	TargetAliases []string `json:"target_aliases,omitempty"`
+	// Evidence is the exact quote from the chunk that states the edge.
+	Evidence string `json:"evidence"`
+	// EvidenceSource is where the evidence lies: the chunk's provenance, or
+	// forum_quote inside a forum quotation (filled in by CheckSample).
+	EvidenceSource string `json:"evidence_source,omitempty"`
+	// Optional marks an ambiguous edge: whether the model finds it or not,
+	// it counts as neither a hit, a miss nor a false positive.
+	Optional bool `json:"optional,omitempty"`
+	// Review says why a person should check this edge.
+	Review string `json:"review,omitempty"`
 }
 
 // SampleItem is one chunk of the reviewable pilot sample.
@@ -186,6 +199,7 @@ type SampleItem struct {
 	Evidence    string         `json:"evidence"`
 	Expected    []ExpectedEdge `json:"expected"`
 	Notes       string         `json:"notes"`
+	Review      string         `json:"review,omitempty"` // why a person should check this chunk's annotation
 }
 
 // Sample is the reviewable extraction sample.
@@ -204,19 +218,28 @@ func LoadSample(path string) (Sample, error) {
 	return s, json.Unmarshal(data, &s)
 }
 
-// expectedKey normalizes an expected edge like a model edge.
-func expectedKey(e ExpectedEdge, item SampleItem, docKey string) (string, error) {
-	var src, dst Node
+// expectedKeys normalizes an expected edge like a model edge: one key for
+// the target name and one for each alias.
+func expectedKeys(e ExpectedEdge, item SampleItem, docKey string) ([]string, error) {
+	var src Node
 	var reason string
 	if e.Type == Discusses {
 		src = Node{Key: docKey}
 	} else if src, reason = normalize(e.Source.Type, e.Source.Name, item.Site); reason != "" {
-		return "", fmt.Errorf("%s: expected source: %s", item.ID, reason)
+		return nil, fmt.Errorf("%s: expected source: %s", item.ID, reason)
 	}
-	if dst, reason = normalize(e.Target.Type, e.Target.Name, item.Site); reason != "" {
-		return "", fmt.Errorf("%s: expected target: %s", item.ID, reason)
+	var keys []string
+	for _, name := range append([]string{e.Target.Name}, e.TargetAliases...) {
+		dst, reason := normalize(e.Target.Type, name, item.Site)
+		if reason != "" {
+			return nil, fmt.Errorf("%s: expected target: %s", item.ID, reason)
+		}
+		k := Edge{Type: e.Type, Source: src, Target: dst, Stage: e.Stage, State: e.State, Role: e.Role}.CanonicalKey()
+		if !slices.Contains(keys, k) {
+			keys = append(keys, k)
+		}
 	}
-	return Edge{Type: e.Type, Source: src, Target: dst, Stage: e.Stage, State: e.State, Role: e.Role}.CanonicalKey(), nil
+	return keys, nil
 }
 
 // TypeScore counts true positives, false positives and false negatives.
@@ -229,7 +252,8 @@ type Score struct {
 	RejectedByReason               map[string]int
 	ByType                         map[string]*TypeScore
 	Total                          TypeScore
-	MissedChunks                   []string // chunks with expected edges and no correct edge
+	OptionalMatched                int      // model edges matching an optional (ambiguous) expected edge: not counted
+	MissedChunks                   []string // chunks with required expected edges and no correct edge
 	LatencyP50MS                   int64
 	CostUSD                        float64
 	InputTokens, OutputTokens      int
@@ -284,36 +308,17 @@ func ScoreSample(ctx context.Context, pool *pgxpool.Pool, s Sample, results map[
 			return sc, err
 		}
 		docKey := DocumentKey(s2.site, s2.url, s2.fields)
-		want := map[string]string{}
-		for _, e := range item.Expected {
-			k, err := expectedKey(e, item, docKey)
-			if err != nil {
-				return sc, err
-			}
-			want[k] = e.Type
+		is, err := scoreItem(item, docKey, r.Edges)
+		if err != nil {
+			return sc, err
 		}
-		got := map[string]string{}
-		for _, e := range r.Edges {
-			got[e.CanonicalKey()] = e.Type
+		for t, x := range is.byType {
+			b := bump(t)
+			b.TP, b.FP, b.FN = b.TP+x.TP, b.FP+x.FP, b.FN+x.FN
+			sc.Total.TP, sc.Total.FP, sc.Total.FN = sc.Total.TP+x.TP, sc.Total.FP+x.FP, sc.Total.FN+x.FN
 		}
-		hit := 0
-		for k, t := range got {
-			if _, ok := want[k]; ok {
-				bump(t).TP++
-				sc.Total.TP++
-				hit++
-			} else {
-				bump(t).FP++
-				sc.Total.FP++
-			}
-		}
-		for k, t := range want {
-			if _, ok := got[k]; !ok {
-				bump(t).FN++
-				sc.Total.FN++
-			}
-		}
-		if len(want) > 0 && hit == 0 {
+		sc.OptionalMatched += is.optional
+		if is.required > 0 && is.hits == 0 {
 			sc.MissedChunks = append(sc.MissedChunks, item.ID)
 		}
 	}
@@ -323,4 +328,78 @@ func ScoreSample(ctx context.Context, pool *pgxpool.Pool, s Sample, results map[
 	}
 	sort.Strings(sc.MissedChunks)
 	return sc, nil
+}
+
+// itemScore is one chunk's comparison.
+type itemScore struct {
+	byType         map[string]TypeScore
+	required, hits int // required expected edges; of them, found
+	optional       int // model edges matching an optional expected edge
+}
+
+// scoreItem compares the accepted model edges of one chunk with its expected
+// edges. A model edge matches an expected edge when its canonical key equals
+// the key of the target name or of an alias. Required edges count as hits or
+// misses; optional (ambiguous) ones count as neither, and a model edge
+// matching one is not a false positive. A second model edge matching an
+// already matched expected edge (for example under another alias) is a false
+// positive: it would create a duplicate node.
+func scoreItem(item SampleItem, docKey string, got []Edge) (itemScore, error) {
+	is := itemScore{byType: map[string]TypeScore{}}
+	type want struct {
+		keys              []string
+		typ               string
+		optional, matched bool
+	}
+	var wants []*want
+	for _, e := range item.Expected {
+		keys, err := expectedKeys(e, item, docKey)
+		if err != nil {
+			return is, err
+		}
+		wants = append(wants, &want{keys: keys, typ: e.Type, optional: e.Optional})
+		if !e.Optional {
+			is.required++
+		}
+	}
+	gotKeys := map[string]string{}
+	for _, e := range got {
+		gotKeys[e.CanonicalKey()] = e.Type
+	}
+	keys := make([]string, 0, len(gotKeys))
+	for k := range gotKeys {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys) // deterministic matching when aliases overlap
+	add := func(t string, f func(*TypeScore)) {
+		x := is.byType[t]
+		f(&x)
+		is.byType[t] = x
+	}
+	for _, k := range keys {
+		var hit *want
+		for _, w := range wants {
+			if !w.matched && slices.Contains(w.keys, k) {
+				hit = w
+				break
+			}
+		}
+		switch {
+		case hit == nil:
+			add(gotKeys[k], func(x *TypeScore) { x.FP++ })
+		case hit.optional:
+			hit.matched = true
+			is.optional++
+		default:
+			hit.matched = true
+			is.hits++
+			add(hit.typ, func(x *TypeScore) { x.TP++ })
+		}
+	}
+	for _, w := range wants {
+		if !w.optional && !w.matched {
+			add(w.typ, func(x *TypeScore) { x.FN++ })
+		}
+	}
+	return is, nil
 }

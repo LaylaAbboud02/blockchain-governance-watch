@@ -83,6 +83,41 @@ func TestPilotRunValidatesAndScores(t *testing.T) {
 		t.Errorf("score %+v", sc)
 	}
 
+	// The checker validates hand-written expected edges like model output.
+	goodEdge := func(typ, tt, tn, stage, ev string) ExpectedEdge {
+		var e ExpectedEdge
+		e.Type, e.Target.Type, e.Target.Name, e.Stage, e.Evidence = typ, tt, tn, stage, ev
+		if typ == Discusses {
+			e.Source.Type, e.Source.Name = "DeveloperCall", "this"
+		} else {
+			e.Source.Type, e.Source.Name = "Proposal", "EIP 7805"
+		}
+		return e
+	}
+	item := SampleItem{ID: "X01", Ref: ref, URL: "https://forkcast.org/calls/acdc/166/", Site: "forkcast", Provenance: chunks[1].Provenance,
+		Evidence: chunks[1].Evidence, Expected: []ExpectedEdge{
+			goodEdge(Discusses, "Proposal", "EIP 7805", "", "FOCIL (EIP-7805)"),
+			goodEdge(Targets, "Upgrade", "Glamsterdam", "scheduled", "moved to SFI for Fusaka"), // not in the chunk
+			goodEdge(Discusses, "Proposal", "EIP-7805", "", "FOCIL"),                            // the same edge twice
+		}}
+	changed := item
+	changed.ID, changed.Evidence, changed.Expected = "X02", "edited text", nil
+	checked := Sample{Items: []SampleItem{item, changed}}
+	rep, err := CheckSample(ctx, pool, &checked, Exclusions{URLs: map[string]bool{"https://forkcast.org/calls/acdc/166/": true}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	problems := strings.Join(rep.Problems, "\n")
+	for _, want := range []string{"X01: uses an excluded document", "X01 edge 2 (TARGETS → Glamsterdam): evidence is not a quote",
+		"X01 edge 3 (DISCUSSES → EIP-7805): the same edge", "X02: sample text, site, URL or provenance differs"} {
+		if !strings.Contains(problems, want) {
+			t.Errorf("missing problem %q in\n%s", want, problems)
+		}
+	}
+	if len(rep.Problems) != 5 || checked.Items[0].Expected[0].EvidenceSource != "editorial_ai" || rep.Required[Discusses] != 2 || rep.Negative != 0 {
+		t.Errorf("report %+v", rep)
+	}
+
 	// A changed chunk and a metadata chunk are refused before any call.
 	bad := ref
 	bad.ContentHash = strings.Repeat("0", 64)

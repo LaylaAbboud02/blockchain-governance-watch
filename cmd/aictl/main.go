@@ -47,7 +47,7 @@ func main() {
 
 func run(ctx context.Context, args []string, out io.Writer) error {
 	if len(args) == 0 {
-		return errors.New("usage: aictl index [flags] | aictl status | aictl extract-sample|extract-run|extract-score [flags]")
+		return errors.New("usage: aictl index [flags] | aictl status | aictl extract-sample|extract-run|extract-score|extract-check [flags]")
 	}
 	cfg, err := config.Load(os.Getenv)
 	if err != nil {
@@ -70,7 +70,7 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		return indexCmd(ctx, args[1:], out, pool, cfg, aiCfg)
 	case "status":
 		return status(ctx, out, pool, aiCfg)
-	case "extract-sample", "extract-run", "extract-score":
+	case "extract-sample", "extract-run", "extract-score", "extract-check":
 		return extractCmd(ctx, args[0], args[1:], out, pool, cfg, aiCfg)
 	}
 	return fmt.Errorf("unknown command %q", args[0])

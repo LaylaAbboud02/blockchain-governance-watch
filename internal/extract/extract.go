@@ -256,19 +256,51 @@ func validateEdge(data json.RawMessage, c Chunk, docKey string) (Edge, string) {
 		return Edge{}, "evidence is not a quote from the chunk"
 	}
 	e.Evidence, e.EvStart, e.EvEnd = c.Evidence[start:end], start, end
-	inQuote := false
-	for _, q := range c.QuoteRanges {
-		if start >= q[0] && end <= q[1] {
-			inQuote = true
-		}
-	}
-	if inQuote {
+	switch quoteCoverage(c.Evidence, start, end, c.QuoteRanges) {
+	case quoteAll:
 		if r.Type != Discusses {
 			return Edge{}, "only DISCUSSES may come from a forum quotation"
 		}
 		e.QuotedOnly, e.SourceKind = true, "forum_quote"
+	case quoteSome:
+		// Evidence spanning a quotation and the post's own text would let
+		// quoted words support a relationship the poster did not state.
+		if r.Type != Discusses {
+			return Edge{}, "evidence mixes a forum quotation with the post's own text"
+		}
 	}
 	return e, ""
+}
+
+const (
+	quoteNone = iota
+	quoteSome
+	quoteAll
+)
+
+// quoteCoverage tells whether text[start:end] lies outside every forum
+// quotation, partly inside, or entirely inside (whitespace between adjacent
+// quotations, such as a quote header and its body, counts as inside).
+func quoteCoverage(text string, start, end int, quotes [][2]int) int {
+	in, out := false, false
+	for i, r := range text[start:end] {
+		if unicode.IsSpace(r) {
+			continue
+		}
+		pos := start + i
+		if slices.ContainsFunc(quotes, func(q [2]int) bool { return pos >= q[0] && pos < q[1] }) {
+			in = true
+		} else {
+			out = true
+		}
+	}
+	switch {
+	case in && out:
+		return quoteSome
+	case in:
+		return quoteAll
+	}
+	return quoteNone
 }
 
 var proposalRe = regexp.MustCompile(`(?i)^\s*(BIP|EIP|ERC)[\s\-_#]*0*(\d{1,5})\s*$`)

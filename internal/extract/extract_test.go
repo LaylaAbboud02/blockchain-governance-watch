@@ -1,7 +1,9 @@
 package extract
 
 import (
+	"encoding/json"
 	"fmt"
+	"os"
 	"strings"
 	"testing"
 
@@ -130,5 +132,75 @@ func TestConceptKeys(t *testing.T) {
 	}
 	if _, reason := normalize("Concept", "BIP 341", "bips"); reason == "" {
 		t.Error("a proposal number accepted as a concept")
+	}
+}
+
+func TestEvidenceMixingQuoteAndPostIsRejected(t *testing.T) {
+	ev := "Post 2 by bob\nQuote from: alice on May 1\nBIP 341 depends on BIP 340\nI agree, and BIP 342 builds on both."
+	h0 := strings.Index(ev, "Quote from")
+	h1 := strings.Index(ev, "\nBIP 341")
+	b0 := h1 + 1
+	b1 := strings.Index(ev, "\nI agree")
+	c := Chunk{Site: "bitcointalk", Title: "T", Provenance: "forum_post", Evidence: ev, QuoteRanges: [][2]int{{h0, h1}, {b0, b1}}}
+	raw := `{"edges":[` + strings.Join([]string{
+		edge("DEPENDS_ON", "Proposal", "BIP 341", "Proposal", "BIP 340", "", "", "", "BIP 341 depends on BIP 340\nI agree"),                   // straddles
+		edge("DISCUSSES", "ForumThread", "this", "Proposal", "BIP 340", "", "", "", "Quote from: alice on May 1\nBIP 341 depends on BIP 340"), // header + body: quoted
+		edge("DISCUSSES", "ForumThread", "this", "Proposal", "BIP 341", "", "", "", "BIP 341 depends on BIP 340\nI agree"),                    // mixed: allowed, not quoted only
+		edge("DEPENDS_ON", "Proposal", "BIP 342", "Proposal", "BIP 341", "", "", "", "BIP 342 builds on both"),                                // the post's own text
+	}, ",") + `]}`
+	res, err := Validate(raw, c, "bitcointalk:1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Rejected) != 1 || !strings.Contains(res.Rejected[0].Reason, "mixes a forum quotation") || len(res.Edges) != 3 {
+		t.Fatalf("edges %+v rejected %+v", res.Edges, res.Rejected)
+	}
+	if !res.Edges[0].QuotedOnly || res.Edges[1].QuotedOnly || res.Edges[2].QuotedOnly || res.Edges[2].SourceKind != "forum_post" {
+		t.Errorf("attribution %+v", res.Edges)
+	}
+}
+
+func TestScoreItemHandlesOptionalEdgesAndAliases(t *testing.T) {
+	var item SampleItem
+	if err := json.Unmarshal([]byte(`{"id":"X1","site":"forkcast","expected":[
+		{"type":"DISCUSSES","source":{"type":"DeveloperCall","name":"this"},"target":{"type":"Concept","name":"post-quantum cryptography"},"target_aliases":["PQ","post-quantum"]},
+		{"type":"DISCUSSES","source":{"type":"DeveloperCall","name":"this"},"target":{"type":"Proposal","name":"EIP 8148"},"optional":true},
+		{"type":"DISCUSSES","source":{"type":"DeveloperCall","name":"this"},"target":{"type":"Upgrade","name":"Hegota"}}]}`), &item); err != nil {
+		t.Fatal(err)
+	}
+	disc := func(typ, name string) Edge {
+		n, reason := normalize(typ, name, "forkcast")
+		if reason != "" {
+			t.Fatal(reason)
+		}
+		return Edge{Type: Discusses, Source: Node{Key: "forkcast:acdc/190"}, Target: n}
+	}
+	got := []Edge{disc("Concept", "PQ"), disc("Concept", "post-quantum"), disc("Proposal", "EIP-8148"), disc("Concept", "deposit contract")}
+	is, err := scoreItem(item, "forkcast:acdc/190", got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// PQ matches the concept; its second alias is a duplicate node (FP); the
+	// optional EIP is neutral; "deposit contract" is a FP; Hegota is missed.
+	if is.required != 2 || is.hits != 1 || is.optional != 1 || is.byType[Discusses] != (TypeScore{TP: 1, FP: 2, FN: 1}) {
+		t.Errorf("score %+v", is)
+	}
+	none, _ := scoreItem(item, "forkcast:acdc/190", nil)
+	if none.byType[Discusses] != (TypeScore{FN: 2}) {
+		t.Errorf("optional edge counted as a miss: %+v", none)
+	}
+}
+
+func TestLoadExclusions(t *testing.T) {
+	path := t.TempDir() + "/q.json"
+	if err := os.WriteFile(path, []byte(`[{"expected_sources":["https://bips.dev/21/"],"evidence":[{"document_version_id":20,"url":"https://forkcast.org/calls/acdc/184/"}],"n":7}]`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ex, err := LoadExclusions(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !ex.URLs["https://bips.dev/21/"] || !ex.URLs["https://forkcast.org/calls/acdc/184/"] || !ex.Versions[20] || ex.Versions[7] || len(ex.URLs) != 2 {
+		t.Errorf("exclusions %+v", ex)
 	}
 }

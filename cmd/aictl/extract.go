@@ -28,15 +28,17 @@ import (
 //	aictl extract-run -sample sample.json            # dry run: calls and cost estimate
 //	aictl extract-run -sample sample.json -execute [-max-usd 0.10]
 //	aictl extract-score -sample sample.json          # precision, recall, validity, cost
+//	aictl extract-check -sample sample.json -exclude eval/questions.json [-out checked.json]
 func extractCmd(ctx context.Context, name string, args []string, out io.Writer, pool *pgxpool.Pool, cfg config.Config, aiCfg ai.Config) error {
 	fs := flag.NewFlagSet(name, flag.ContinueOnError)
 	samplePath := fs.String("sample", "", "sample file")
-	outPath := fs.String("out", "", "sample file to write (extract-sample)")
+	outPath := fs.String("out", "", "sample file to write (extract-sample; extract-check: with evidence sources filled in)")
 	configs := fs.String("config", "A,B", "configurations to sample")
 	limit := fs.Int("limit", 20, "documents per site, as in the embedding pilot sample")
 	maxTokens := fs.Int("max-tokens", 450, "largest chunk to sample (estimated tokens)")
 	execute := fs.Bool("execute", false, "submit the pilot jobs (default: dry run)")
 	maxUSD := fs.Float64("max-usd", 0, "with a real provider: the most this run may cost")
+	exclude := fs.String("exclude", "", "extract-check: JSON file whose URLs and version IDs the sample must not use")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -67,6 +69,33 @@ func extractCmd(ctx context.Context, name string, args []string, out io.Writer, 
 		return err
 	}
 	switch name {
+	case "extract-check":
+		ex := extract.Exclusions{}
+		if *exclude != "" {
+			if ex, err = extract.LoadExclusions(*exclude); err != nil {
+				return err
+			}
+		}
+		rep, err := extract.CheckSample(ctx, pool, &s, ex)
+		if err != nil {
+			return err
+		}
+		if *outPath != "" {
+			data, err := extract.MarshalSample(s)
+			if err != nil {
+				return err
+			}
+			if err := os.WriteFile(*outPath, append(data, '\n'), 0o600); err != nil {
+				return err
+			}
+		}
+		if err := write(out, rep.Format()); err != nil {
+			return err
+		}
+		if len(rep.Problems) > 0 {
+			return fmt.Errorf("the sample has %d problems", len(rep.Problems))
+		}
+		return nil
 	case "extract-run":
 		var est float64
 		var refs []extract.ChunkRef

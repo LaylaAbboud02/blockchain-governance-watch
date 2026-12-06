@@ -60,6 +60,11 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		if err != nil {
 			return err
 		}
+		if *ids == "" { // a full run must use a complete, valid set
+			if err := eval.ValidateDataset(qs); err != nil {
+				return fmt.Errorf("invalid evaluation set %s: %w", *questions, err)
+			}
+		}
 		f, err := os.OpenFile(*outPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 		if err != nil {
 			return err

@@ -24,7 +24,15 @@ import (
 	"time"
 )
 
+// Fact is one gradable fact of a question.
+type Fact struct {
+	ID   string `json:"id"`
+	Fact string `json:"fact"`
+}
+
 // Question is one evaluation question (the eval/questions.json format).
+// Only Question (the text) is ever sent to the application; the rest is
+// gold data for scoring and manual grading.
 type Question struct {
 	ID              string   `json:"id"`
 	Category        string   `json:"category"`
@@ -32,6 +40,55 @@ type Question struct {
 	ExpectedAnswer  string   `json:"expected_answer"`
 	Answerable      bool     `json:"answerable"`
 	ExpectedSources []string `json:"expected_sources"`
+	// ExpectedFacts are mandatory for a correct answer; OptionalFacts are
+	// allowed context, never required.
+	ExpectedFacts []Fact `json:"expected_facts"`
+	OptionalFacts []Fact `json:"optional_facts"`
+	// ContextualEvidence and AbsenceCheck explain a refusal (unanswerable
+	// questions only); they are not retrieval targets.
+	ContextualEvidence []json.RawMessage `json:"contextual_evidence"`
+	AbsenceCheck       json.RawMessage   `json:"absence_check"`
+}
+
+// RequiredDistribution is the assignment's question mix (Part B).
+var RequiredDistribution = map[string]int{"single_fact": 10, "multi_source": 6, "multi_hop": 8, "listing": 2, "unanswerable": 4}
+
+// ValidateDataset checks a full evaluation set: the required distribution,
+// unique IDs, at least one expected source and one mandatory fact for every
+// answerable question, and no expected sources (but refusal context) for
+// every unanswerable one.
+func ValidateDataset(qs []Question) error {
+	var errs []error
+	counts := map[string]int{}
+	ids := map[string]bool{}
+	for _, q := range qs {
+		counts[q.Category]++
+		if q.ID == "" || ids[q.ID] {
+			errs = append(errs, fmt.Errorf("question ID %q is empty or repeated", q.ID))
+		}
+		ids[q.ID] = true
+		if strings.TrimSpace(q.Question) == "" {
+			errs = append(errs, fmt.Errorf("%s: empty question", q.ID))
+		}
+		if (q.Category == "unanswerable") == q.Answerable {
+			errs = append(errs, fmt.Errorf("%s: category %s but answerable=%v", q.ID, q.Category, q.Answerable))
+		}
+		if q.Answerable && (len(q.ExpectedSources) == 0 || len(q.ExpectedFacts) == 0) {
+			errs = append(errs, fmt.Errorf("%s: an answerable question needs expected sources and mandatory facts", q.ID))
+		}
+		if !q.Answerable && (len(q.ExpectedSources) != 0 || len(q.ContextualEvidence) == 0 && len(q.AbsenceCheck) == 0) {
+			errs = append(errs, fmt.Errorf("%s: an unanswerable question has no expected sources and keeps refusal context", q.ID))
+		}
+	}
+	for c, n := range RequiredDistribution {
+		if counts[c] != n {
+			errs = append(errs, fmt.Errorf("category %s has %d questions, want %d", c, counts[c], n))
+		}
+	}
+	if len(qs) != 30 {
+		errs = append(errs, fmt.Errorf("%d questions, want 30", len(qs)))
+	}
+	return errors.Join(errs...)
 }
 
 // LoadQuestions reads {"questions": [...]} or a bare array.
@@ -80,6 +137,8 @@ type Result struct {
 	ExpectedAnswer  string     `json:"expected_answer"`
 	Answerable      bool       `json:"answerable"`
 	ExpectedSources []string   `json:"expected_sources"`
+	ExpectedFacts   []Fact     `json:"expected_facts"`
+	OptionalFacts   []Fact     `json:"optional_facts,omitempty"`
 	Mode            string     `json:"mode"`
 	Config          string     `json:"config"`
 	JobID           int64      `json:"job_id,omitempty"`
@@ -177,7 +236,7 @@ func (c *Client) call(ctx context.Context, method, path string, body any) (jobVi
 // Ask runs one question through POST /ask and GET /ask/{id} until it ends.
 func (c *Client) Ask(ctx context.Context, q Question, mode, config string) Result {
 	r := Result{ID: q.ID, Category: q.Category, Question: q.Question, ExpectedAnswer: q.ExpectedAnswer, Answerable: q.Answerable,
-		ExpectedSources: q.ExpectedSources, Mode: mode, Config: config, At: time.Now().UTC()}
+		ExpectedSources: q.ExpectedSources, ExpectedFacts: q.ExpectedFacts, OptionalFacts: q.OptionalFacts, Mode: mode, Config: config, At: time.Now().UTC()}
 	start := time.Now()
 	ctx, cancel := context.WithTimeout(ctx, c.Timeout)
 	defer cancel()
@@ -279,13 +338,22 @@ func LoadGrades(path string) (Grades, error) {
 // WriteGradingSheet writes a CSV for manual grading of results.
 func WriteGradingSheet(w io.Writer, results []Result) error {
 	cw := csv.NewWriter(w)
-	_ = cw.Write([]string{"id", "category", "mode", "config", "question", "expected_answer", "system_answer", "cited_urls", "grade", "notes"})
+	_ = cw.Write([]string{"id", "category", "mode", "config", "question", "expected_answer", "mandatory_facts", "optional_facts",
+		"system_answer", "cited_urls", "grade", "notes"})
+	facts := func(fs []Fact) string {
+		parts := make([]string, len(fs))
+		for i, f := range fs {
+			parts[i] = f.ID + ": " + f.Fact
+		}
+		return strings.Join(parts, "\n")
+	}
 	for _, r := range results {
 		var urls []string
 		for _, c := range r.Citations {
 			urls = append(urls, c.URL)
 		}
-		_ = cw.Write([]string{r.ID, r.Category, r.Mode, r.Config, r.Question, r.ExpectedAnswer, r.Answer, strings.Join(urls, " "), "", ""})
+		_ = cw.Write([]string{r.ID, r.Category, r.Mode, r.Config, r.Question, r.ExpectedAnswer, facts(r.ExpectedFacts), facts(r.OptionalFacts),
+			r.Answer, strings.Join(urls, " "), "", ""})
 	}
 	cw.Flush()
 	return cw.Error()

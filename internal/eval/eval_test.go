@@ -2,6 +2,7 @@ package eval
 
 import (
 	"context"
+	"encoding/csv"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -60,12 +61,7 @@ func TestSummarizePerCategory(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = f.Close()
-	sheet, _ := os.ReadFile(path)
-	graded := strings.Replace(string(sheet), "Q1,single_fact,rag,A,,,,,,", "Q1,single_fact,rag,A,,,,,1,", 1)
-	graded = strings.Replace(graded, "Q2,single_fact,rag,A,,,,,,", "Q2,single_fact,rag,A,,,,,0.5,", 1)
-	if err := os.WriteFile(path, []byte(graded), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	setGrades(t, path, map[string]string{"Q1": "1", "Q2": "0.5"})
 	g, err := LoadGrades(path)
 	if err != nil || len(g) != 2 {
 		t.Fatalf("grades %v %v", g, err)
@@ -91,5 +87,171 @@ func TestSummarizePerCategory(t *testing.T) {
 	}
 	if _, err := LoadGrades(path); err == nil {
 		t.Error("grade 0.7 accepted")
+	}
+}
+
+// setGrades fills the grade column of a grading sheet by question ID.
+func setGrades(t *testing.T, path string, grades map[string]string) {
+	t.Helper()
+	f, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows, err := csv.NewReader(f).ReadAll()
+	_ = f.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	col := map[string]int{}
+	for i, h := range rows[0] {
+		col[h] = i
+	}
+	for _, r := range rows[1:] {
+		if g, ok := grades[r[col["id"]]]; ok {
+			r[col["grade"]] = g
+		}
+	}
+	out, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := csv.NewWriter(out)
+	if err := w.WriteAll(rows); err != nil {
+		t.Fatal(err)
+	}
+	_ = out.Close()
+}
+
+// TestFrozenDatasetLoadsAndValidates loads the committed eval/questions.json.
+func TestFrozenDatasetLoadsAndValidates(t *testing.T) {
+	qs, err := LoadQuestions("../../eval/questions.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ValidateDataset(qs); err != nil {
+		t.Fatal(err)
+	}
+	mandatory, optional, context := 0, 0, 0
+	for _, q := range qs {
+		mandatory += len(q.ExpectedFacts)
+		optional += len(q.OptionalFacts)
+		context += len(q.ContextualEvidence)
+	}
+	if mandatory != 76 || optional != 7 || context != 13 {
+		t.Errorf("facts: %d mandatory, %d optional; %d contextual evidence records", mandatory, optional, context)
+	}
+	broken := append([]Question(nil), qs...)
+	broken[0].Category = "listing"
+	broken[29].ExpectedSources = []string{"https://bips.dev/1/"}
+	if err := ValidateDataset(broken); err == nil || !strings.Contains(err.Error(), "single_fact has 9") || !strings.Contains(err.Error(), "unanswerable question") {
+		t.Errorf("broken set: %v", err)
+	}
+}
+
+// TestOnlyTheQuestionTextReachesTheApplication: the request body carries
+// the question, mode and configuration and nothing from the gold data.
+func TestOnlyTheQuestionTextReachesTheApplication(t *testing.T) {
+	qs, err := LoadQuestions("../../eval/questions.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var bodies []map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var b map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&b)
+		bodies = append(bodies, b)
+		_ = json.NewEncoder(w).Encode(map[string]any{"job_id": 1, "status": "succeeded", "result": map[string]any{
+			"answer": map[string]any{"answerable": false, "answer": "x"}, "retrieval": map[string]any{"hits": []any{}}}})
+	}))
+	defer srv.Close()
+	c := &Client{BaseURL: srv.URL, User: "u", Password: "p", HTTP: srv.Client(), Wait: time.Second, Timeout: 5 * time.Second}
+	for _, q := range qs {
+		c.Ask(context.Background(), q, "rag", "B")
+	}
+	for i, b := range bodies {
+		q := qs[i]
+		if len(b) != 3 || b["question"] != q.Question || b["mode"] != "rag" || b["config"] != "B" {
+			t.Fatalf("%s: request body %v", q.ID, b)
+		}
+		raw, _ := json.Marshal(b)
+		for _, gold := range append([]string{q.ExpectedAnswer}, factTexts(q)...) {
+			if len(gold) > 12 && strings.Contains(string(raw), gold) {
+				t.Errorf("%s: gold text in the request: %q", q.ID, gold)
+			}
+		}
+	}
+	if len(bodies) != 30 {
+		t.Errorf("%d requests", len(bodies))
+	}
+}
+
+func factTexts(q Question) []string {
+	var out []string
+	for _, f := range append(q.ExpectedFacts, q.OptionalFacts...) {
+		out = append(out, f.Fact)
+	}
+	return out
+}
+
+// TestMetricsOnTheFrozenDataset scores synthetic results for all 30
+// questions: perfect retrieval and refusals, then a mixed case.
+func TestMetricsOnTheFrozenDataset(t *testing.T) {
+	qs, err := LoadQuestions("../../eval/questions.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := func(hit func(q Question) []Hit, answerable func(q Question) bool) []Row {
+		var rs []Result
+		for _, q := range qs {
+			r := Result{ID: q.ID, Category: q.Category, Answerable: q.Answerable, ExpectedSources: q.ExpectedSources,
+				Status: "succeeded", Hits: hit(q), PredAnswerable: answerable(q), Mode: "rag", Config: "A"}
+			Score(&r)
+			rs = append(rs, r)
+		}
+		return Summarize(rs, nil)
+	}
+	byCat := func(rows []Row) map[string]Row {
+		m := map[string]Row{}
+		for _, r := range rows {
+			m[r.Category] = r
+		}
+		return m
+	}
+	// Perfect: every expected source first; refusals exactly on unanswerable.
+	perfect := byCat(run(func(q Question) []Hit {
+		var hs []Hit
+		for i, u := range q.ExpectedSources {
+			hs = append(hs, Hit{Rank: i + 1, URL: u, InContext: true})
+		}
+		return hs
+	}, func(q Question) bool { return q.Answerable }))
+	all := perfect["all"]
+	if all.N != 30 || all.RecallN != 26 || all.RefusalN != 4 || all.Refusal != 1 || all.FalseRefusals != 0 {
+		t.Fatalf("perfect totals %+v", all)
+	}
+	for _, c := range []string{"single_fact", "multi_source", "multi_hop", "listing"} {
+		if r := perfect[c]; r.RecallAt5 != 1 || r.N != RequiredDistribution[c] {
+			t.Errorf("%s: %+v", c, r)
+		}
+	}
+	if u := perfect["unanswerable"]; u.RecallN != 0 || u.Refusal != 1 {
+		t.Errorf("unanswerable recall must be n/a: %+v", u)
+	}
+	// Nothing retrieved, everything refused: recall 0, refusal accuracy 1,
+	// and all 26 answerable questions counted as false refusals.
+	none := byCat(run(func(Question) []Hit { return nil }, func(Question) bool { return false }))["all"]
+	if none.RecallAt5 != 0 || none.Refusal != 1 || none.FalseRefusals != 26 {
+		t.Errorf("empty run %+v", none)
+	}
+	// An expected source at rank 6 is not a Recall@5 hit but counts in the URL share.
+	far := byCat(run(func(q Question) []Hit {
+		if len(q.ExpectedSources) == 0 {
+			return nil
+		}
+		hs := []Hit{{Rank: 1, URL: "a"}, {Rank: 2, URL: "b"}, {Rank: 3, URL: "c"}, {Rank: 4, URL: "d"}, {Rank: 5, URL: "e"}}
+		return append(hs, Hit{Rank: 6, URL: q.ExpectedSources[0]})
+	}, func(q Question) bool { return q.Answerable }))["all"]
+	if far.RecallAt5 != 0 || far.URLFraction <= 0 {
+		t.Errorf("rank 6: %+v", far)
 	}
 }

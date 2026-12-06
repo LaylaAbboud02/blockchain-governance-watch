@@ -286,7 +286,7 @@ Source: `docs/assignment/Distributed Web Scraper — Phase 2 RAG and GraphRAG.pd
 
 | ID | Requirement | Source | Status |
 |---|---|---|---|
-| P2-EV-1 | 30 questions in `eval/questions.json` (10 single fact, 6 multi-source, 8 multi-hop, 2 listing, 4 unanswerable), each with expected answer and source URLs, every one checked against the pages. | PDF p.2 | IN PROGRESS — draft of 30 preserved outside the repository; manual verification with the project owner pending; then frozen. |
+| P2-EV-1 | 30 questions in `eval/questions.json` (10 single fact, 6 multi-source, 8 multi-hop, 2 listing, 4 unanswerable), each with expected answer and source URLs, every one checked against the pages. | PDF p.2 | DONE — owner-verified in four rounds (16 unchanged, 14 revised), frozen (SHA-256 b6c18ae7…6152); all 156 evidence records checked against the Phase 2 database; see `eval/README.md`. |
 | P2-EV-2 | A script runs all questions against the API and reports Recall@5 per category. | PDF p.3 | IN PROGRESS — `evalrun` (run, grades, summarize) done and tested; results after the authorized run. |
 | P2-EV-3 | Answer correctness graded by hand (or an LLM judge with 10 hand-checked answers and the agreement reported). | PDF p.3 | IN PROGRESS — manual grading sheet and strict/partial metrics done; no LLM judge. |
 | P2-EV-4 | Refusals: the share of unanswerable questions correctly refused. | PDF p.3 | IN PROGRESS — computed by `evalrun summarize`; results pending. |

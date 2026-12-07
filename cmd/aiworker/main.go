@@ -30,6 +30,7 @@ import (
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/aiprobe"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/config"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/extract"
+	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/graph"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/index"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/migrations"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/queue"
@@ -144,6 +145,7 @@ func run() error {
 	}
 	(&rag.Service{Pool: pool, Provider: provider, Ledger: ix.Ledger, Cfg: aiCfg, MaxAttempts: 2}).Register(runner)
 	runner.Register(extract.JobKind, (&extract.Pilot{Pool: pool, Provider: provider, Ledger: ix.Ledger, Cfg: aiCfg}).Handler())
+	runner.Register(graph.JobKind, (&graph.Extractor{Pool: pool, Provider: provider, Ledger: ix.Ledger, Cfg: aiCfg, Logger: logger.With("component", "graph")}).Handler())
 
 	mux := asynq.NewServeMux()
 	mux.Handle(aijobs.TaskType, runner)

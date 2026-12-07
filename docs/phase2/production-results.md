@@ -98,23 +98,34 @@ Not an evaluation: 8 owner-approved development questions plus 3 fresh questions
 
 ## 7. Entity resolution (P2-GR-3)
 
+**Method (AI-assisted, owner-reviewed).** Claude generated the cases from the stored data (`aictl graph-entities` and the production graph), collected the source evidence for every spelling, applied the written identity rules and drafted each decision. The owner reviewed and decided every case; the senior reviewer verified the review packages (checksums) and, for the upgrade aliases, all 96 decisions. No model judged an identity, and no rule uses fuzzy similarity.
+
+**Result: 31 hand-checked cases (23 merges, 8 kept separate) → 20 accepted merges, 2 rejected (ER01, ER26), 1 partly rejected (ER11); 8 of 8 negative cases accepted.** All three rejections changed a rule, and the graph now follows them.
+
+| Cases | Merges accepted | Merges rejected | Negatives accepted |
+|---|---|---|---|
+| ER01–ER20 (2026-12-07) | 10 of 12 | ER01 (`alex` / `alex (ultra sound)`); ER11 partly (`Emma`/`emma` accepted, merge with `emma (reth)` rejected) | 8 of 8 |
+| ER21–ER30 (2026-12-08) | 9 of 10 | ER26 (`Karim T.` / `Karim T. (matkt)`) | — |
+| ER31 (2026-12-08) | 1 of 1 (`Schnorr Signature`/`signature`/`signatures`) | — | — |
+| **Total** | **20** | **2 + 1 partly** | **8 of 8** |
+
+**Upgrade aliases (owner decision 2026-12-08):** all 96 decisions approved: 42 aliases applied, 54 variants kept separate. The one clarification asked for, `Hogota` → Hegota (its quote also names H-star), was settled from the stored source of the same call (ACDE 226): a speaker corrects the name ("Hagota. Not Hogota, Hegota."), and Forkcast's summary records "FOCIL CFI'd for Hegotá (H-star)" and "Fork name finalized: Heze (CL) + Bogotá (EL) = Hegotá". H-star is the call's placeholder for Hegotá, so the alias stays and no rebuild was needed. Verdict files: `../bgw-phase2-m2-closure-20261208/owner-verdicts-20261208/`.
+
 - **ER01–ER20 (recorded 2026-12-07):** 10 of 12 merges and all 8 negative cases accepted; ER01 and ER11 affiliation merges rejected, which changed the rule (an affiliation is removed only when ≥ 2 name words remain).
-- **ER21–ER30 (owner verdicts recorded 2026-12-08):** ER21–ER25 and ER27–ER30 accepted; **ER26 rejected** (`Karim T.` / `Karim T. (matkt)`): an ambiguous affiliation merge, because an initial does not establish two name words. Accepted merges: **19**.
-- **ER31 (for owner review):** `concept:schnorr-signature` merges `Schnorr Signature`, `Schnorr signature`, `Schnorr signatures` (case and plural only; 3, 12 and 19 chunks; related concepts such as `Schnorr`, `Schnorr signing` and `Schnorr signature verification` stay separate). If accepted, P2-GR-3 has its 20 hand-checked merges.
+- **ER21–ER30 (owner verdicts recorded 2026-12-08):** ER21–ER25 and ER27–ER30 accepted; **ER26 rejected** (`Karim T.` / `Karim T. (matkt)`): an ambiguous affiliation merge, because an initial does not establish two name words.
+- **ER31 (accepted 2026-12-08):** `concept:schnorr-signature` merges `Schnorr Signature`, `Schnorr signature`, `Schnorr signatures` (case and plural only; 3, 12 and 19 chunks; related concepts such as `Schnorr`, `Schnorr signing` and `Schnorr signature verification` stay separate).
 - The rejected cases are preserved in the review files. **ER26 is corrected** (§9, authorized 2026-12-08): an initial no longer counts as a name word, so `Karim T. (matkt)` is its own speaker node. It was the only label in the corpus the rule changes (`Greg K` has no affiliation variant).
 
 ### Unresolved identity limitations
 
 1. **ER26:** corrected (§9).
-2. **Upgrade names from machine transcripts, partly corrected (§9).** Before: 220 Upgrade nodes, 165 supported only by machine transcripts, at least 56 recognisable mistranscriptions of Glamsterdam, Fusaka and Hegota. 42 reviewed aliases were applied. **Still separate: 54 variants** with 76 edges, left so because they are ambiguous (`Lamsterdam` could be Amsterdam, `Husaka` could be Osaka, `HECA`/`Heka` is the separate star name of the consensus fork), truncations (`Glam`, `Glamster`), devnet or testnet names, or outside the sound rule (`Glamstrom`, `Glam Slam`); all are listed with evidence for the owner. 124 of the 178 Upgrade nodes are still supported only by machine transcripts, and some are not upgrades at all (client versions, `mainnet`); 2 look like misspelled devnets (`Bald Devna 3`, `DefNet 6`) that the devnet check misses.
+2. **Upgrade names from machine transcripts, partly corrected (§9).** Before: 220 Upgrade nodes, 165 supported only by machine transcripts, at least 56 recognisable mistranscriptions of Glamsterdam, Fusaka and Hegota. 42 reviewed aliases were applied. **Still separate: 54 variants** with 76 edges, left so because they are ambiguous (`Lamsterdam` could be Amsterdam, `Husaka` could be Osaka, `HECA`/`Heka` is the separate star name of the consensus fork), truncations (`Glam`, `Glamster`), devnet or testnet names, or outside the sound rule (`Glamstrom`, `Glam Slam`); all are listed with evidence, and the owner approved keeping them separate. 124 of the 178 Upgrade nodes are still supported only by machine transcripts, and some are not upgrades at all (client versions, `mainnet`); 2 look like misspelled devnets (`Bald Devna 3`, `DefNet 6`) that the devnet check misses.
 3. **Concept fragmentation:** concepts are the noisiest model output (2,808 nodes; e.g. 16 Schnorr-related nodes). Case and plural variants merge; near-synonyms do not.
 4. Speaker-label limitations in [graph/ontology.md](../../graph/ontology.md) (no cross-namespace linking, first-name case merges, handles vs. names) are unchanged.
 
 ## 8. Outstanding before M2 can be merged
 
-- Senior review of this closure report; then the owner authorizes the PR (not opened).
-- Owner verdict on ER31.
-- Owner verdicts on the upgrade alias decisions (`upgrade-aliases-v1.csv`, 42 applied, 54 left separate).
+- Senior review of the M2 PR (opened 2026-12-08 after the owner's verdicts; not merged).
 - M3 (formal RAG vs GraphRAG comparison on the frozen 30, P2-GR-7) not started.
 
 ## 9. Identity correction batch (2026-12-08)
@@ -142,4 +153,4 @@ Authorized after the senior review: fix ER26, add conservative upgrade aliases, 
 
 **Backups:** `../bgw-phase2-backups/phase2-db-20261208b-identity-corrections/`: dump before (9d0a6e5a…) and after (3fb7628e…) the correction, with corpus and graph fingerprints. The after-dump restored into a disposable database with identical fingerprints; that database was dropped. The production backup of §5 still verifies against its checksum.
 
-**For the owner:** `../bgw-phase2-m2-closure-20261208/owner-review.zip` (sha b4c1d03f…): ER31 with evidence, and `upgrade-aliases-v1.csv` with all 96 decisions (42 applied, 54 left separate), the support counts and an example quote each.
+**Owner review (verdicts in §7):** `../bgw-phase2-m2-closure-20261208/owner-review.zip` (sha b4c1d03f…): ER31 with evidence, and `upgrade-aliases-v1.csv` with all 96 decisions (42 applied, 54 left separate), the support counts and an example quote each.

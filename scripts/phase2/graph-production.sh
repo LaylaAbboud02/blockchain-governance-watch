@@ -84,6 +84,7 @@ fail() { status "STOPPED: $*"; printf '%s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 
 [ -f "$RUN_DIR/RUN_START" ] || date -u +%Y-%m-%dT%H:%M:%SZ > "$RUN_DIR/RUN_START"
 SINCE=$(cat "$RUN_DIR/RUN_START")
+status "RUNNING (pid $$)"
 log "runner start (pid $$): budget \$$BUDGET_USD, batch bound \$$BATCH_USD, max batches ${MAX_BATCHES:-0}, audit since $SINCE"
 
 "$COMPOSE" check >>"$LOG" 2>&1 || fail "compose.sh check failed (isolation or configuration)"

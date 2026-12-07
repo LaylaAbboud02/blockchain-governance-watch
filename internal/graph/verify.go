@@ -190,15 +190,16 @@ func Verify(ctx context.Context, pool *pgxpool.Pool, since string, budgetUSD flo
 	r.add("audit: sent calls without a response (estimate kept)", fmt.Sprintf("%d of %d settled", unanswered, settled),
 		unanswered > max(2, settled*2/100))
 	r.add("audit: open reservations", fmt.Sprint(open), false)
-	// Every paid call is cached before the next: a resumed batch never pays
-	// for the same input twice (a few uncached calls are interrupted ones).
+	// Every answered call is cached before the next, so a resumed batch
+	// never pays for the same input twice. Unanswered calls (counted above)
+	// have no response to cache and are not compared here.
 	var cachedSince int64
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM graph_extractions WHERE created_at >= $1`, sinceT).Scan(&cachedSince); err != nil {
 		return r, err
 	}
-	paidTwice := settled - cachedSince
-	r.add("audit: paid calls without a cached response", fmt.Sprintf("%d (%d paid, %d cached)", max(paidTwice, 0), settled, cachedSince),
-		paidTwice > max(2, settled/100))
+	uncached := answered - cachedSince
+	r.add("audit: answered calls without a cached response", fmt.Sprintf("%d (%d answered, %d cached)", max(uncached, 0), answered, cachedSince),
+		uncached > max(2, answered/100))
 	var spent float64
 	if err := pool.QueryRow(ctx, `SELECT coalesce(sum(CASE state WHEN 'settled' THEN cost_usd WHEN 'reserved' THEN reserved_usd ELSE 0 END), 0)::float8 FROM ai_usage`).Scan(&spent); err != nil {
 		return r, err

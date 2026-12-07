@@ -158,8 +158,8 @@ func (x *Extractor) ExtractVersion(ctx context.Context, jobID int64, p Payload, 
 			return res, err
 		}
 		var model []extract.Edge
-		switch {
-		case cached.finish == "length":
+		switch cached.finish {
+		case "length":
 			res.Truncated++
 		default:
 			r, err := extract.Validate(cached.response, c, docKey)
@@ -204,7 +204,7 @@ type cachedResponse struct {
 func InputHash(msgs []ai.Message) string {
 	h := sha256.New()
 	for _, m := range msgs {
-		fmt.Fprintf(h, "%s\x00%s\x00", m.Role, m.Content)
+		_, _ = h.Write([]byte(m.Role + "\x00" + m.Content + "\x00")) // hash.Hash.Write never fails
 	}
 	return hex.EncodeToString(h.Sum(nil))
 }

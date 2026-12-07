@@ -51,7 +51,7 @@ Run these from the repository root. `compose.sh` refuses to start Phase 2 contai
    ```
    Check each body:
    - `provider` is `{"only":["azure"],"allow_fallbacks":false,"require_parameters":true,"data_collection":"deny","zdr":true,"max_price":{…}}`;
-   - the chat bodies have `max_completion_tokens` (800 and 1200) and no `temperature`;
+   - the chat bodies have `max_completion_tokens` (2000 for extraction since `extract_v2`, 800 before; 1200 for answers) and no `temperature`;
    - the reasoning efforts are `none` and `low`;
    - `response_format` is a strict `json_schema`;
    - the embedding body has `encoding_format: "float"`;

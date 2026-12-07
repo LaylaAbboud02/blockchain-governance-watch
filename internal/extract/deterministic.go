@@ -11,7 +11,7 @@ import (
 // ContributorKey is a namespaced contributor key (bip-author, bitcointalk or
 // forkcast-speaker): case-folded, diacritics transliterated, whitespace
 // collapsed, and a parenthetical affiliation removed only when at least two
-// name words remain. Names are never merged across namespaces (D-96) and
+// full name words (not initials) remain. Names are never merged across namespaces (D-96) and
 // never by first name alone.
 func ContributorKey(namespace, name string) string {
 	return namespace + ":" + ContributorName(name)
@@ -22,14 +22,29 @@ func ContributorKey(namespace, name string) string {
 // the name before it has two or more words; a single-word label keeps it
 // ("alex (ultra sound)" stays apart from "alex"), because removing it would
 // leave a first name, which is not an identity (owner decision, M2 Batch B).
-// Case differences alone still merge ("Emma" and "emma").
+// Case differences alone still merge ("Emma" and "emma"). An initial
+// ("t.", "k") is not a full name word: "Karim T. (matkt)" keeps its
+// affiliation, because "Karim T." alone does not show that the labels name
+// the same person (ER26, owner decision 2026-12-08).
 func ContributorName(name string) string {
 	if i := strings.IndexByte(name, '('); i > 0 {
-		if base := normName(name[:i]); len(strings.Fields(base)) >= 2 {
+		if base := normName(name[:i]); fullNameWords(base) >= 2 {
 			return base
 		}
 	}
 	return normName(name)
+}
+
+// fullNameWords counts the words of a normalized name that are not an
+// initial (one letter, with or without a period).
+func fullNameWords(name string) int {
+	n := 0
+	for _, w := range strings.Fields(name) {
+		if len([]rune(strings.TrimSuffix(w, "."))) > 1 {
+			n++
+		}
+	}
+	return n
 }
 
 func normName(s string) string { return strings.Join(strings.Fields(strings.ToLower(Fold(s))), " ") }

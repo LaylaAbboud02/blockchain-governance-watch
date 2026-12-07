@@ -557,7 +557,7 @@ func normalize(typ, name, site string) (Node, string) {
 		if devnetRe.MatchString(name) || slices.Contains(testnetNames, s) {
 			return Node{}, fmt.Sprintf("upgrade %q is a devnet or testnet", name)
 		}
-		return Node{Type: typ, Key: ecosystem(site) + ":" + s, Name: name}, ""
+		return Node{Type: typ, Key: CanonicalUpgradeKey(ecosystem(site) + ":" + s), Name: name}, ""
 	}
 	if !slices.Contains(nodeTypes, typ) {
 		return Node{}, "unknown node type " + typ

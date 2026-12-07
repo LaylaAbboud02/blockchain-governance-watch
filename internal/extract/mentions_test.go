@@ -104,6 +104,13 @@ func TestIdentityFoldsDiacritics(t *testing.T) {
 		"emma":               "emma",
 		"Alex Stokes (EF)":   "alex stokes",
 		"(anon)":             "(anon)",
+		// A surname initial is not a full name word (ER26, owner
+		// decision 2026-12-08): the affiliation stays.
+		"Karim T. (matkt)":           "karim t. (matkt)",
+		"Karim T.":                   "karim t.",
+		"Greg K (geth)":              "greg k (geth)",
+		"J. Smith (EF)":              "j. smith (ef)",
+		"Jeffrey C. Garzik (bitpay)": "jeffrey c. garzik",
 	} {
 		if got := ContributorName(name); got != want {
 			t.Errorf("ContributorName(%q) = %q, want %q", name, got, want)

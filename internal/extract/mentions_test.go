@@ -94,6 +94,20 @@ func TestIdentityFoldsDiacritics(t *testing.T) {
 	if ContributorKey("bitcointalk", "Łukasz") == ContributorKey("forkcast-speaker", "Łukasz") {
 		t.Error("contributors merged across namespaces")
 	}
+	// A single-word label keeps its affiliation: removing it would leave a
+	// first name. Case alone still merges.
+	for name, want := range map[string]string{
+		"alex (ultra sound)": "alex (ultra sound)",
+		"emma (reth)":        "emma (reth)",
+		"Emma":               "emma",
+		"emma":               "emma",
+		"Alex Stokes (EF)":   "alex stokes",
+		"(anon)":             "(anon)",
+	} {
+		if got := ContributorName(name); got != want {
+			t.Errorf("ContributorName(%q) = %q, want %q", name, got, want)
+		}
+	}
 }
 
 func TestBuildMessagesMarksQuotationsAndStripsMarkersFromEvidence(t *testing.T) {

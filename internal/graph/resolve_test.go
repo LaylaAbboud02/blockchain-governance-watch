@@ -11,9 +11,9 @@ import (
 func TestEntityResolutionIsConservative(t *testing.T) {
 	o := NewObservations()
 	o.Add("https://bips.dev/1/", extract.FromDocument("bips", "https://bips.dev/1/", "BIP 1", map[string]any{"bip": 1.0,
-		"authors": []any{"Łukasz Rozmej", "Alex Stokes (EF)"}}, nil))
+		"authors": []any{"Łukasz Rozmej", "Alex Stokes (EF)", "emma"}}, nil))
 	o.Add("https://bips.dev/2/", extract.FromDocument("bips", "https://bips.dev/2/", "BIP 2", map[string]any{"bip": 2.0,
-		"authors": []any{"Lukasz  Rozmej", "alex stokes", "Alex"}}, nil))
+		"authors": []any{"Lukasz  Rozmej", "alex stokes", "Alex", "emma (reth)", "Emma"}}, nil))
 	o.Add("https://forkcast.org/calls/acdc/1/", extract.FromDocument("forkcast", "u", "ACDC 1", map[string]any{"series": "acdc", "call_number": 1.0},
 		[]document.Block{{Type: document.BlockParagraph, Text: "[00:00:01] Alex Stokes: hi"}}))
 	call := extract.Chunk{Site: "forkcast", Evidence: "EIP-7805 and eip 07805 and ERC-7805 and BIP 7805.", DocKey: "forkcast:acdc/1"}
@@ -38,6 +38,8 @@ func TestEntityResolutionIsConservative(t *testing.T) {
 		"separate bip-author:alex,bip-author:alex stokes":              "contributor-first-name",
 		"separate bip-author:alex stokes,forkcast-speaker:alex stokes": "contributor-cross-namespace",
 		"separate EIP-7805,ERC-7805":                                   "proposal-scheme",
+		"merged bip-author:emma":                                       "contributor-case-space",
+		"separate bip-author:emma,bip-author:emma (reth)":              "contributor-affiliation-kept",
 		"separate ethereum:amsterdam,ethereum:glamsterdam":             "upgrade-containment",
 	} {
 		if got[k].Category != cat {

@@ -9,20 +9,30 @@ import (
 )
 
 // ContributorKey is a namespaced contributor key (bip-author, bitcointalk or
-// forkcast-speaker): case-folded, diacritics transliterated, parenthetical
-// suffixes removed, whitespace collapsed. Names are never merged across
-// namespaces (D-96) and never by first name alone.
+// forkcast-speaker): case-folded, diacritics transliterated, whitespace
+// collapsed, and a parenthetical affiliation removed only when at least two
+// name words remain. Names are never merged across namespaces (D-96) and
+// never by first name alone.
 func ContributorKey(namespace, name string) string {
 	return namespace + ":" + ContributorName(name)
 }
 
-// ContributorName is the normalized name part of a contributor key.
+// ContributorName is the normalized name part of a contributor key. A
+// parenthetical suffix ("Łukasz Rozmej (Nethermind)") is removed only when
+// the name before it has two or more words; a single-word label keeps it
+// ("alex (ultra sound)" stays apart from "alex"), because removing it would
+// leave a first name, which is not an identity (owner decision, M2 Batch B).
+// Case differences alone still merge ("Emma" and "emma").
 func ContributorName(name string) string {
 	if i := strings.IndexByte(name, '('); i > 0 {
-		name = name[:i]
+		if base := normName(name[:i]); len(strings.Fields(base)) >= 2 {
+			return base
+		}
 	}
-	return strings.Join(strings.Fields(strings.ToLower(Fold(name))), " ")
+	return normName(name)
 }
+
+func normName(s string) string { return strings.Join(strings.Fields(strings.ToLower(Fold(s))), " ") }
 
 var (
 	postHeading = regexp.MustCompile(`^Post (\d+) by (.+?), [A-Z][a-z]+ \d{1,2}, \d{4}`)

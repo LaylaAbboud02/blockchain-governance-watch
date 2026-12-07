@@ -143,7 +143,7 @@ func mergeRule(typ string, names []string) (string, string) {
 	case "Contributor":
 		for _, n := range names {
 			if strings.ContainsRune(n, '(') {
-				return "contributor-affiliation", "same namespace; parenthetical suffix removed"
+				return "contributor-affiliation", "same namespace; parenthetical suffix removed (two or more name words remain)"
 			}
 		}
 		for _, n := range names {
@@ -177,6 +177,8 @@ func nearMiss(typ string, a, b extract.Node) (string, string) {
 			return "contributor-cross-namespace", "same name in different namespaces: never merged across namespaces"
 		case nsA != nsB && compact(nameA) == compact(nameB) && len(compact(nameA)) >= 4:
 			return "contributor-cross-namespace", "same letters in different namespaces: never merged across namespaces"
+		case nsA == nsB && affiliationKept(nameA, nameB):
+			return "contributor-affiliation-kept", "a one-word name keeps its parenthetical affiliation: never reduced to a first name"
 		case nsA == nsB && firstNameOf(nameA, nameB):
 			return "contributor-first-name", "one name is a first name or a prefix of the other: never merged by first name"
 		case nsA == nsB && compact(nameA) == compact(nameB):
@@ -222,6 +224,16 @@ func firstNameOf(a, b string) bool {
 		a, b = b, a
 	}
 	return len(strings.Fields(a)) == 1 && len(strings.Fields(b)) > 1 && strings.HasPrefix(b, a+" ") && len(a) >= 3
+}
+
+// affiliationKept tells whether one name is a single word and the other is
+// that word with a parenthetical affiliation ("alex", "alex (ultra sound)"),
+// which ContributorName keeps apart.
+func affiliationKept(a, b string) bool {
+	if len(a) > len(b) {
+		a, b = b, a
+	}
+	return len(strings.Fields(a)) == 1 && strings.HasPrefix(b, a+" (")
 }
 
 func editDistance(a, b string) int {

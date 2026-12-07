@@ -428,8 +428,8 @@ func TestVerifyPassesAndDetectsIntegrityFailures(t *testing.T) {
 	if len(rep.Failures) != 0 || !strings.Contains(rep.Format(), "All checks passed") {
 		t.Fatalf("clean graph failed verification (%+v):\n%s", res, rep.Format())
 	}
-	// The mock calls are not served by Azure: the audit fails.
-	if rep, _ := Verify(ctx, f.pool, "", 1); !strings.Contains(strings.Join(rep.Failures, ";"), "served by Azure") {
+	// The mock calls are served by another provider ("mock"): the audit fails.
+	if rep, _ := Verify(ctx, f.pool, "", 1); !strings.Contains(strings.Join(rep.Failures, ";"), "provider other than Azure") {
 		t.Errorf("audit of non-Azure calls passed:\n%s", rep.Format())
 	}
 	// A corrupted span, a devnet upgrade and an exceeded budget all fail.

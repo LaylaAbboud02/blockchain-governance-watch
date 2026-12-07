@@ -64,6 +64,10 @@ unfinished() { echo "SELECT count(*) FROM ai_jobs WHERE kind = 'graph_extract' A
 finished() { echo "SELECT count(*) FROM ai_jobs WHERE kind = 'graph_extract' AND payload->>'policy' IS NOT NULL AND state IN ('succeeded', 'failed', 'canceled');" | psql_q; }
 
 stop_worker() {
+	# Keep the worker's log (errors of failed calls) before removing it.
+	if docker ps -a --format '{{.Names}}' | grep -qx bgw-p2-ai-worker-1; then
+		docker logs bgw-p2-ai-worker-1 > "$RUN_DIR/worker-$(date -u +%Y%m%dT%H%M%SZ).log" 2>&1 || true
+	fi
 	"$COMPOSE" stop ai-worker >>"$LOG" 2>&1 || true
 	"$COMPOSE" rm -f ai-worker >>"$LOG" 2>&1 || true
 }

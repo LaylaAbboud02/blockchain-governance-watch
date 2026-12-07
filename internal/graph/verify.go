@@ -166,18 +166,29 @@ func Verify(ctx context.Context, pool *pgxpool.Pool, since string, budgetUSD flo
 	}
 	r.add("graph size", fmt.Sprintf("%d nodes, %d edges, %d evidence rows (%d model)", nodes, edges, evidence, modelEv), false)
 	// Provider audit of extraction calls settled since the run started.
-	var calls, azure, withGen, open int64
-	if err := pool.QueryRow(ctx, `SELECT count(*), count(*) FILTER (WHERE lower(served_by) = 'azure'), count(*) FILTER (WHERE generation_id IS NOT NULL),
+	// A settled call either answered (tokens counted, served_by and a
+	// generation ID recorded) or was sent without any response (an
+	// uncertain failure: no tokens, no provider, its estimate kept by the
+	// ledger, D-98). Any provider but Azure is a privacy failure; an answer
+	// without its audit record is an audit failure; unanswered calls stop
+	// the run only when systematic.
+	var settled, answered, azure, otherProvider, answeredWithGen, unanswered, open int64
+	if err := pool.QueryRow(ctx, `SELECT count(*) FILTER (WHERE state = 'settled'),
+			count(*) FILTER (WHERE state = 'settled' AND (input_tokens > 0 OR served_by IS NOT NULL OR generation_id IS NOT NULL)),
+			count(*) FILTER (WHERE state = 'settled' AND lower(served_by) = 'azure'),
+			count(*) FILTER (WHERE state = 'settled' AND served_by IS NOT NULL AND lower(served_by) <> 'azure'),
+			count(*) FILTER (WHERE state = 'settled' AND (input_tokens > 0 OR served_by IS NOT NULL) AND generation_id IS NOT NULL),
+			count(*) FILTER (WHERE state = 'settled' AND input_tokens = 0 AND served_by IS NULL AND generation_id IS NULL),
 			count(*) FILTER (WHERE state = 'reserved')
-		FROM ai_usage WHERE operation = 'extract' AND created_at >= $1`, sinceT).Scan(&calls, &azure, &withGen, &open); err != nil {
+		FROM ai_usage WHERE operation = 'extract' AND created_at >= $1`, sinceT).Scan(&settled, &answered, &azure, &otherProvider,
+		&answeredWithGen, &unanswered, &open); err != nil {
 		return r, err
 	}
-	var settled int64
-	if err := pool.QueryRow(ctx, `SELECT count(*) FROM ai_usage WHERE operation = 'extract' AND created_at >= $1 AND state = 'settled'`, sinceT).Scan(&settled); err != nil {
-		return r, err
-	}
-	r.add("audit: extraction calls served by Azure", fmt.Sprintf("%d of %d settled", azure, settled), azure != settled)
-	r.add("audit: settled calls with a generation ID", fmt.Sprintf("%d of %d", withGen, settled), withGen != settled)
+	r.add("audit: calls served by a provider other than Azure", fmt.Sprint(otherProvider), otherProvider != 0)
+	r.add("audit: answered calls served by Azure", fmt.Sprintf("%d of %d answered", azure, answered), azure != answered)
+	r.add("audit: answered calls with a generation ID", fmt.Sprintf("%d of %d", answeredWithGen, answered), answeredWithGen != answered)
+	r.add("audit: sent calls without a response (estimate kept)", fmt.Sprintf("%d of %d settled", unanswered, settled),
+		unanswered > max(2, settled*2/100))
 	r.add("audit: open reservations", fmt.Sprint(open), false)
 	// Every paid call is cached before the next: a resumed batch never pays
 	// for the same input twice (a few uncached calls are interrupted ones).

@@ -34,7 +34,7 @@ var foldExtra = map[rune]string{'ß': "ss", 'ø': "o", 'Ø': "O", 'æ': "ae", '�
 // prefix and a number ("BIP 341", "EIP-7805", "eip7805", "ERC #20"). Bare
 // numbers, nicknames and lists after a single prefix are left to the model:
 // whether they name a proposal depends on context (annotation rule 2.2).
-var mentionRe = regexp.MustCompile(`(?i)\b(BIP|EIP|ERC)(?:[ \t]?[-_#:][ \t]?|[ \t])?0{0,4}([0-9]{1,5})\b`)
+var mentionRe = regexp.MustCompile(`(?i)\b(BIP|EIP|ERC)(?:[ \t]?[-_#:][ \t]?|[ \t])?0{0,4}([0-9]{1,4})\b`)
 
 // MentionForms returns every explicitly numbered proposal as written.
 func MentionForms(text string) []string {

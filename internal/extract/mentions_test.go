@@ -165,3 +165,23 @@ func TestMentionEvidenceNeverSplitsACharacter(t *testing.T) {
 		}
 	}
 }
+
+// Five-digit tokens are malformed in this corpus (highest number EIP-8483):
+// mistranscriptions name no proposal; zero-padded BIPs still do.
+func TestFiveDigitNumbersAreNotProposals(t *testing.T) {
+	c := Chunk{Site: "forkcast", Title: "ACDE #239", Provenance: "transcript_machine", DocKey: "forkcast:acde/239",
+		Evidence: "feedback on both EIP18105, which is encrypted, and an alternative EIP47923. Also BIP 00111 and EIP-8483."}
+	var got []string
+	for _, e := range Mentions(c) {
+		got = append(got, e.Target.Key)
+	}
+	if strings.Join(got, ",") != "BIP-111,EIP-8483" {
+		t.Errorf("mentions %v", got)
+	}
+	if _, ok := ProposalKey("EIP 18105"); ok {
+		t.Error("a five-digit number normalized")
+	}
+	if k, ok := ProposalKey("bip-00111"); !ok || k != "BIP-111" {
+		t.Errorf("padded BIP %q %v", k, ok)
+	}
+}

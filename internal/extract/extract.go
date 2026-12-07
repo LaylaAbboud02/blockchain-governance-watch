@@ -491,7 +491,12 @@ func quoteCoverage(text string, start, end int, quotes [][2]int) int {
 	return quoteNone
 }
 
-var proposalRe = regexp.MustCompile(`(?i)^\s*(BIP|EIP|ERC)[\s\-_#]*0*(\d{1,5})\s*$`)
+// proposalRe accepts proposal numbers of at most 4 digits (leading zeros
+// aside): the corpus's highest is EIP-8483, and every 5-digit token in it is
+// malformed, a mistranscription ("EIP18105") or a number glued to a
+// timestamp ("EIP-80451:12:44"); such a token names no proposal and no
+// number is guessed (D-102).
+var proposalRe = regexp.MustCompile(`(?i)^\s*(BIP|EIP|ERC)[\s\-_#]*0*(\d{1,4})\s*$`)
 
 // ProposalKey normalizes "BIP 341", "bip-0341" or "EIP-7805" to "BIP-341".
 func ProposalKey(name string) (string, bool) {

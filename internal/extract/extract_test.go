@@ -231,7 +231,7 @@ func TestValidateV3EvidenceRules(t *testing.T) {
 		{edge("DISCUSSES", "DeveloperCall", "this", "Upgrade", "Glamsterdam DevNet 0", "", "", "", "Glamsterdam DevNet 0 next"), "devnet or testnet"},
 		{edge("DISCUSSES", "DeveloperCall", "this", "Upgrade", "Platåberget", "", "", "", "devnet-8 / Platåberget testnet launch held"), "devnet or testnet"},
 		{edge("DISCUSSES", "DeveloperCall", "this", "Upgrade", "Sepolia", "", "", "", "EIP-7997 moved to CFI for Glamsterdam"), "devnet or testnet"},
-		{edge("DISCUSSES", "DeveloperCall", "this", "Proposal", "EIP 80451", "", "", "", "for EIP-80451:12:44"), "no number in the evidence"},
+		{edge("DISCUSSES", "DeveloperCall", "this", "Proposal", "EIP 80451", "", "", "", "for EIP-80451:12:44"), "has no BIP/EIP/ERC number"}, // 5 digits (D-102)
 		{edge("DISCUSSES", "DeveloperCall", "this", "Proposal", "EIP 8045", "", "", "", "for EIP-80451:12:44"), "no number in the evidence"},
 		{edge("DISCUSSES", "DeveloperCall", "this", "Proposal", "EIP 444", "", "", "", "EAP444, was saying one year."), "no number in the evidence"},
 		{edge("TARGETS", "Proposal", "EIP 8205", "Upgrade", "Hegota", "declined", "", "", "the timing of Hegota, not optimal"), "no number in the evidence"},

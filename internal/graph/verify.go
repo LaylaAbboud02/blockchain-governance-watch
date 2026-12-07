@@ -99,8 +99,8 @@ func Verify(ctx context.Context, pool *pgxpool.Pool, since string, budgetUSD flo
 		{"model TARGETS outside developer calls", `SELECT count(*) FROM graph_evidence x JOIN graph_edges e ON e.id = x.edge_id JOIN pages p ON p.id = x.page_id
 			WHERE e.type = 'TARGETS' AND x.method = 'model' AND p.site <> 'forkcast'`},
 		{"devnet or testnet upgrade nodes", `SELECT count(*) FROM graph_nodes WHERE type = 'Upgrade' AND name ~* '(dev|test)[ _-]?net'`},
-		{"malformed proposal keys", `SELECT count(*) FROM graph_nodes WHERE type = 'Proposal' AND key !~ '^(BIP|EIP|ERC)-[1-9][0-9]{0,4}$|^(BIP|EIP|ERC)-0$'`},
-		{"proposal keys of 5 digits (timestamp-joined?)", `SELECT count(*) FROM graph_nodes WHERE type = 'Proposal' AND key ~ '-[0-9]{5}$'`},
+		{"malformed proposal keys", `SELECT count(*) FROM graph_nodes WHERE type = 'Proposal' AND key !~ '^(BIP|EIP|ERC)-[1-9][0-9]{0,3}$|^(BIP|EIP|ERC)-0$'`},
+		{"proposal keys of 5 digits (malformed)", `SELECT count(*) FROM graph_nodes WHERE type = 'Proposal' AND key ~ '-[0-9]{5}$'`},
 	}
 	for _, c := range checks {
 		if err := zero(c.name, c.q); err != nil {

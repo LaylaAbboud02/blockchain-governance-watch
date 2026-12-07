@@ -116,19 +116,11 @@ func (o *Observations) Cases() []Case {
 		cat, rule := mergeRule(x.node.Type, names)
 		out = append(out, Case{Decision: "merged", Category: cat, Type: x.node.Type, Keys: []string{x.node.Key}, Names: names, Rule: rule, URLs: x.urls})
 	}
-	byType := map[string][]*observed{}
-	for _, k := range keys {
-		x := o.nodes[k]
-		byType[x.node.Type] = append(byType[x.node.Type], x)
-	}
-	for typ, xs := range byType {
-		for i := range xs {
-			for j := i + 1; j < len(xs); j++ {
-				if cat, rule := nearMiss(typ, xs[i].node, xs[j].node); cat != "" {
-					out = append(out, Case{Decision: "separate", Category: cat, Type: typ, Keys: []string{xs[i].node.Key, xs[j].node.Key},
-						Names: []string{xs[i].node.Name, xs[j].node.Name}, Rule: rule, URLs: append(slices.Clone(xs[i].urls[:min(1, len(xs[i].urls))]), xs[j].urls[:min(1, len(xs[j].urls))]...)})
-				}
-			}
+	for _, pr := range candidatePairs(o.nodes, keys) {
+		a, b := pr[0], pr[1]
+		if cat, rule := nearMiss(a.node.Type, a.node, b.node); cat != "" {
+			out = append(out, Case{Decision: "separate", Category: cat, Type: a.node.Type, Keys: []string{a.node.Key, b.node.Key},
+				Names: []string{a.node.Name, b.node.Name}, Rule: rule, URLs: append(slices.Clone(a.urls[:min(1, len(a.urls))]), b.urls[:min(1, len(b.urls))]...)})
 		}
 	}
 	sort.SliceStable(out, func(i, j int) bool {
@@ -302,4 +294,82 @@ func abs(x int) int {
 		return -x
 	}
 	return x
+}
+
+// candidatePairs returns the pairs of nodes of one type that could be near
+// misses, found through shared buckets instead of comparing all pairs (the
+// corpus has thousands of forum posters): the same letters and digits, a
+// first name and a longer name starting with it, and one deleted character
+// (every pair one edit apart shares such a variant). Upgrades and concepts,
+// which are few, are compared pairwise for containment.
+func candidatePairs(nodes map[string]*observed, keys []string) [][2]*observed {
+	seen := map[[2]string]bool{}
+	var out [][2]*observed
+	add := func(a, b *observed) {
+		ka, kb := a.node.Type+"|"+a.node.Key, b.node.Type+"|"+b.node.Key
+		if ka == kb || a.node.Type != b.node.Type {
+			return
+		}
+		if kb < ka {
+			a, b, ka, kb = b, a, kb, ka
+		}
+		if !seen[[2]string{ka, kb}] {
+			seen[[2]string{ka, kb}] = true
+			out = append(out, [2]*observed{a, b})
+		}
+	}
+	buckets := map[string][]*observed{}
+	var few []*observed
+	for _, k := range keys {
+		x := nodes[k]
+		name := x.node.Key
+		if _, rest, ok := strings.Cut(name, ":"); ok {
+			name = rest
+		}
+		if x.node.Type == "Proposal" {
+			_, num, _ := strings.Cut(x.node.Key, "-")
+			buckets["num|"+num] = append(buckets["num|"+num], x)
+			continue
+		}
+		if x.node.Type == "Upgrade" || x.node.Type == "Concept" {
+			few = append(few, x)
+		}
+		c := compact(name)
+		buckets["c|"+x.node.Type+"|"+c] = append(buckets["c|"+x.node.Type+"|"+c], x)
+		if f := strings.Fields(name); len(f) > 1 {
+			buckets["first|"+x.node.Type+"|"+f[0]] = append(buckets["first|"+x.node.Type+"|"+f[0]], x)
+		} else if len(f) == 1 {
+			buckets["first|"+x.node.Type+"|"+f[0]] = append(buckets["first|"+x.node.Type+"|"+f[0]], x)
+		}
+		r := []rune(name)
+		if len(r) >= 5 {
+			buckets["del|"+x.node.Type+"|"+name] = append(buckets["del|"+x.node.Type+"|"+name], x)
+			for i := range r {
+				v := string(r[:i]) + string(r[i+1:])
+				buckets["del|"+x.node.Type+"|"+v] = append(buckets["del|"+x.node.Type+"|"+v], x)
+			}
+		}
+	}
+	bk := make([]string, 0, len(buckets))
+	for k := range buckets {
+		bk = append(bk, k)
+	}
+	sort.Strings(bk)
+	for _, k := range bk {
+		xs := buckets[k]
+		if len(xs) > 50 {
+			xs = xs[:50] // a degenerate bucket (very common first name) adds nothing reviewable
+		}
+		for i := range xs {
+			for j := i + 1; j < len(xs); j++ {
+				add(xs[i], xs[j])
+			}
+		}
+	}
+	for i := range few {
+		for j := i + 1; j < len(few); j++ {
+			add(few[i], few[j])
+		}
+	}
+	return out
 }

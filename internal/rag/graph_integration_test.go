@@ -45,7 +45,7 @@ func graphEnv(t *testing.T) env {
 		Ledger: e.ledger, Cfg: e.cfg, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
 	for _, v := range []int64{v1[0], v2[0], v3[0]} {
 		if _, err := x.ExtractVersion(context.Background(), 0, graph.Payload{VersionID: v, Config: graph.Config, Chunker: chunk.Version,
-			Model: e.cfg.Extract.Model, Prompt: extract.PromptVersion}, nil); err != nil {
+			Model: e.cfg.Extract.Model, Prompt: extract.PromptVersion, Policy: graph.PolicyVersion}, nil); err != nil {
 			t.Fatal(err)
 		}
 	}

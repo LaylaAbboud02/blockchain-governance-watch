@@ -16,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/ai"
+	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/ai/openrouter"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/aijobs"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/aiprobe"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/chunk"
@@ -29,8 +30,12 @@ import (
 
 // graphCmd runs the graph commands:
 //
+//	aictl graph-populate                                             # deterministic graph of every version, no call
 //	aictl graph-extract [-sites bips,forkcast] [-limit N]          # dry run: calls, cost, paced duration
+//	aictl graph-extract -skip-done -batch-max-usd 0.60              # dry run of the next bounded batch
 //	aictl graph-extract ... -execute [-max-usd 0.50]                # submit one job per version
+//	aictl graph-verify [-since RFC3339] [-budget 4.50]              # integrity, provenance, coverage, audit, spending
+//	aictl key-status [-need 0.60]                                    # key limit and account credits (no model call)
 //	aictl graph-entities -out cases.json [-csv review.csv] [-sample s.json -prompt extract_v3]
 func graphCmd(ctx context.Context, name string, args []string, out io.Writer, pool *pgxpool.Pool, cfg config.Config, aiCfg ai.Config) error {
 	fs := flag.NewFlagSet(name, flag.ContinueOnError)
@@ -43,12 +48,18 @@ func graphCmd(ctx context.Context, name string, args []string, out io.Writer, po
 	csvPath := fs.String("csv", "", "graph-entities: the 20 selected review cases (CSV, with blank verdict columns)")
 	samplePath := fs.String("sample", "", "graph-entities: also observe the model edges of this extraction sample's pilot jobs")
 	prompt := fs.String("prompt", extract.PromptVersion, "graph-entities: prompt version of the sample's pilot jobs")
+	skipDone := fs.Bool("skip-done", false, "graph-extract: leave out versions whose job already succeeded")
+	batchMax := fs.Float64("batch-max-usd", 0, "graph-extract: bound the batch's worst-case reservation (versions in site order)")
+	since := fs.String("since", "", "graph-verify: audit model calls settled since this RFC 3339 time")
+	budget := fs.Float64("budget", 0, "graph-verify: fail when the ledger exceeds this amount (0: AI_BUDGET_USD)")
+	need := fs.Float64("need", 0, "key-status: fail unless the key and the account have at least this much left")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	switch name {
 	case "graph-extract":
-		p, err := graph.BuildPlan(ctx, pool, aiCfg, split(*sites), *limit, *avgOut)
+		p, err := graph.BuildPlan(ctx, pool, aiCfg, graph.PlanOptions{Sites: split(*sites), Limit: *limit, AvgOut: *avgOut,
+			SkipDone: *skipDone, BatchMaxUSD: *batchMax})
 		if err != nil {
 			return err
 		}
@@ -80,6 +91,26 @@ func graphCmd(ctx context.Context, name string, args []string, out io.Writer, po
 		}
 		return write(out, report+fmt.Sprintf("Submitted %d new extraction jobs, resubmitted %d failed or canceled ones (%d already queued or done).\n",
 			created, reset, len(p.Payloads)-created-reset))
+	case "graph-populate":
+		return populate(ctx, out, pool, aiCfg, split(*sites))
+	case "graph-verify":
+		limit := *budget
+		if limit <= 0 {
+			limit = aiCfg.BudgetUSD
+		}
+		rep, err := graph.Verify(ctx, pool, *since, limit)
+		if err != nil {
+			return err
+		}
+		if err := write(out, rep.Format()); err != nil {
+			return err
+		}
+		if len(rep.Failures) > 0 {
+			return fmt.Errorf("graph verification failed: %s", strings.Join(rep.Failures, "; "))
+		}
+		return nil
+	case "key-status":
+		return keyStatus(ctx, out, aiCfg, *need)
 	case "graph-entities":
 		if *outPath == "" {
 			return errors.New("-out is required")
@@ -219,4 +250,70 @@ func writeReviewCSV(path string, cases []graph.Case) error {
 		return err
 	}
 	return f.Close()
+}
+
+// populate writes the deterministic graph (structured and mention edges)
+// of every current version, without any model call or cache lookup. It is
+// idempotent, and a version whose graph already holds model evidence is
+// left as it is (enriched).
+func populate(ctx context.Context, out io.Writer, pool *pgxpool.Pool, aiCfg ai.Config, sites []string) error {
+	ids, err := index.Eligible(ctx, pool, sites)
+	if err != nil {
+		return err
+	}
+	x := &graph.Extractor{Pool: pool, Cfg: aiCfg, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	var written, enriched, obsolete, notIndexed, evidence, structured, mentions int
+	for _, id := range ids {
+		res, err := x.ExtractVersion(ctx, 0, graph.Payload{VersionID: id, Config: graph.Config, Chunker: chunk.Version, Deterministic: true}, nil)
+		var e *ai.Error
+		switch {
+		case errors.As(err, &e) && e.Class == ai.ClassInvalid && strings.Contains(e.Message, "no stored"):
+			notIndexed++
+			continue
+		case err != nil:
+			return fmt.Errorf("version %d: %w", id, err)
+		case res.Skipped == "enriched":
+			enriched++
+		case res.Skipped == "obsolete":
+			obsolete++
+		default:
+			written++
+			evidence += res.Write.Evidence
+			structured += res.Structured
+			mentions += res.Mentions
+		}
+	}
+	return write(out, fmt.Sprintf("Deterministic graph: %d versions written (%d structured, %d mention edges, %d evidence rows); %d already enriched by model extraction (kept); %d obsolete; %d not indexed\n",
+		written, structured, mentions, evidence, enriched, obsolete, notIndexed))
+}
+
+// keyStatus reports the OpenRouter key's limit and the account's credits.
+func keyStatus(ctx context.Context, out io.Writer, aiCfg ai.Config, need float64) error {
+	if aiCfg.OpenRouterKey == "" {
+		return errors.New("no OpenRouter key configured")
+	}
+	ks, err := openrouter.New(aiCfg.OpenRouterURL, aiCfg.OpenRouterKey).Key(ctx)
+	if err != nil {
+		return err
+	}
+	f := func(v *float64) string {
+		if v == nil {
+			return "n/a"
+		}
+		return fmt.Sprintf("$%.4f", *v)
+	}
+	msg := fmt.Sprintf("Key: limit %s, used $%.4f, remaining %s; account credits %s, used %s\n", f(ks.LimitUSD), ks.UsageUSD, f(ks.RemainingUSD),
+		f(ks.CreditsUSD), f(ks.CreditsUsedUSD))
+	if err := write(out, msg); err != nil {
+		return err
+	}
+	if need > 0 {
+		if ks.RemainingUSD != nil && *ks.RemainingUSD < need {
+			return fmt.Errorf("the key has $%.4f left, less than the $%.4f needed", *ks.RemainingUSD, need)
+		}
+		if ks.CreditsUSD != nil && ks.CreditsUsedUSD != nil && *ks.CreditsUSD-*ks.CreditsUsedUSD < need {
+			return fmt.Errorf("the account has $%.4f of credits left, less than the $%.4f needed", *ks.CreditsUSD-*ks.CreditsUsedUSD, need)
+		}
+	}
+	return nil
 }

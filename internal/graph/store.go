@@ -39,6 +39,10 @@ type VersionGraph struct {
 	Doc      extract.Node
 	DocProps map[string]any
 	Evidence []Evidence
+	// DeterministicOnly marks a write without model edges: it is refused
+	// (ErrEnriched) when the page already holds model evidence of this
+	// version, so a deterministic pass never replaces an enriched graph.
+	DeterministicOnly bool
 }
 
 // WriteStats counts what one write changed.
@@ -53,6 +57,11 @@ type WriteStats struct {
 // graph is (or will be) written by its own job, never overwritten by an
 // older one.
 var ErrObsolete = fmt.Errorf("a newer version of the page exists")
+
+// ErrEnriched is returned for a deterministic-only write over model
+// evidence of the same version: the enriched graph already contains every
+// deterministic edge, and it is kept.
+var ErrEnriched = fmt.Errorf("the version's graph already holds model evidence")
 
 // Write replaces the page's graph evidence with the version's, in one
 // transaction serialized per page.
@@ -69,6 +78,16 @@ func Write(ctx context.Context, pool *pgxpool.Pool, g VersionGraph) (WriteStats,
 		}
 		if !latest {
 			return ErrObsolete
+		}
+		if g.DeterministicOnly {
+			var enriched bool
+			if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM graph_evidence WHERE page_id = $1 AND document_version_id = $2 AND method = 'model')`,
+				g.PageID, g.VersionID).Scan(&enriched); err != nil {
+				return err
+			}
+			if enriched {
+				return ErrEnriched
+			}
 		}
 		// Old-version (and this version's previous) evidence goes first.
 		rows, err := tx.Query(ctx, `DELETE FROM graph_evidence WHERE page_id = $1 RETURNING edge_id`, g.PageID)

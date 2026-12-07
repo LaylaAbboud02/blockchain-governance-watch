@@ -20,6 +20,7 @@ import (
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/aiprobe"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/config"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/extract"
+	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/graph"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/queue"
 )
 
@@ -44,6 +45,7 @@ func extractCmd(ctx context.Context, name string, args []string, out io.Writer, 
 	prompt := fs.String("prompt", extract.PromptVersion, "extract-score: prompt version of the results to score, or none (no model output)")
 	validation := fs.Bool("validation", false, "extract-sample: draw the fresh validation sample (ValidationStrata, all documents, new seed); use with -config B -limit 0 -exclude")
 	mentions := fs.Bool("mentions", false, "extract-score: add the deterministic numbered-proposal mentions to the model output (combined score)")
+	policy := fs.Bool("policy", false, "extract-score: filter the model edges with the production policy (graph_policy_v1) first")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -161,6 +163,13 @@ func extractCmd(ctx context.Context, name string, args []string, out io.Writer, 
 		return write(out, report+fmt.Sprintf("Submitted %d new pilot jobs, resubmitted %d failed or canceled ones (%d already queued or done).\n",
 			created, reset, len(refs)-created-reset))
 	case "extract-score":
+		var pol graph.Policy
+		dropped := map[string]int{}
+		if *policy {
+			if pol, err = graph.LoadPolicy(ctx, pool); err != nil {
+				return err
+			}
+		}
 		results := map[string]extract.PilotResult{}
 		pending := 0
 		for _, it := range s.Items {
@@ -176,6 +185,13 @@ func extractCmd(ctx context.Context, name string, args []string, out io.Writer, 
 				}
 				if err := json.Unmarshal(raw, &r); err != nil {
 					return err
+				}
+			}
+			if *policy {
+				var d map[string]int
+				r.Edges, d = pol.Filter(r.Edges, it.Site)
+				for k, n := range d {
+					dropped[k] += n
 				}
 			}
 			if *mentions {
@@ -203,6 +219,9 @@ func extractCmd(ctx context.Context, name string, args []string, out io.Writer, 
 		var b strings.Builder
 		fmt.Fprintf(&b, "Model %s, prompt %s, deterministic mentions %v: %d chunks, %d results (%d missing or unfinished)\n",
 			aiCfg.Extract.Model, *prompt, *mentions, sc.Chunks, sc.Responses, pending)
+		if *policy {
+			fmt.Fprintf(&b, "Production policy %s applied to model edges; dropped: %s\n", pol.Version, graph.FormatDropped(dropped))
+		}
 		fmt.Fprintf(&b, "Schema-valid responses: %d of %d\nEdges proposed %d, accepted %d\n", sc.SchemaValid, sc.Responses, sc.Proposed, sc.Accepted)
 		fmt.Fprintf(&b, "Precision %.2f (%d of %d), recall %.2f (%d of %d)\n", sc.Precision(), sc.Total.TP, sc.Total.TP+sc.Total.FP,
 			sc.Recall(), sc.Total.TP, sc.Total.TP+sc.Total.FN)

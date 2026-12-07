@@ -34,6 +34,22 @@ type Plan struct {
 	ExpectedUSD, MaxUSD float64
 	AvgOutputTokens     int
 	RPM                 int
+	// Done counts versions whose job for this model, prompt and policy
+	// already succeeded (skipped with SkipDone); Remaining counts versions
+	// left out of a bounded batch.
+	Done, Remaining int
+}
+
+// PlanOptions select what a plan covers.
+type PlanOptions struct {
+	Sites  []string // default: every production site, in this order
+	Limit  int      // at most this many versions per site (0: all)
+	AvgOut int      // expected output tokens per call, for the estimate
+	// SkipDone leaves out versions whose extraction job already succeeded.
+	SkipDone bool
+	// BatchMaxUSD (> 0) bounds a batch: versions are taken in site order
+	// while the batch's worst-case reservation stays at most this amount.
+	BatchMaxUSD float64
 }
 
 // Hours is the paced duration at the model's requests per minute.
@@ -44,19 +60,45 @@ func (p Plan) Hours() float64 {
 	return float64(p.Calls) / float64(p.RPM) / 60
 }
 
-// BuildPlan plans extraction of the latest version of every page of sites
-// (limit > 0: the first limit versions per site by ID), from stored
-// configuration-B chunks.
-func BuildPlan(ctx context.Context, pool *pgxpool.Pool, cfg ai.Config, sites []string, limit, avgOut int) (Plan, error) {
-	p := Plan{BySite: map[string]*SitePlan{}, AvgOutputTokens: avgOut, RPM: cfg.Extract.RPM}
-	ids, err := index.Eligible(ctx, pool, sites)
-	if err != nil {
-		return p, err
+// BuildPlan plans extraction of the latest version of every page of the
+// sites, from stored configuration-B chunks: in site order, versions by
+// page; done versions skipped and the batch bounded when asked.
+func BuildPlan(ctx context.Context, pool *pgxpool.Pool, cfg ai.Config, opt PlanOptions) (Plan, error) {
+	p := Plan{BySite: map[string]*SitePlan{}, AvgOutputTokens: opt.AvgOut, RPM: cfg.Extract.RPM}
+	avgOut, limit := opt.AvgOut, opt.Limit
+	sites := opt.Sites
+	if len(sites) == 0 {
+		sites = index.Sites
+	}
+	var ids []int64
+	for _, s := range sites {
+		x, err := index.Eligible(ctx, pool, []string{s})
+		if err != nil {
+			return p, err
+		}
+		ids = append(ids, x...)
 	}
 	if err := pool.QueryRow(ctx, `SELECT to_regclass('graph_extractions') IS NOT NULL`).Scan(&p.CacheTable); err != nil {
 		return p, err
 	}
+	full := false
 	for _, id := range ids {
+		if full {
+			p.Remaining++
+			continue
+		}
+		payload := Payload{VersionID: id, Config: Config, Chunker: chunk.Version, Model: cfg.Extract.Model, Prompt: extract.PromptVersion, Policy: PolicyVersion}
+		if opt.SkipDone {
+			var done bool
+			if err := pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM ai_jobs WHERE dedupe_key = $1 AND state = 'succeeded')`,
+				DedupeKey(payload)).Scan(&done); err != nil {
+				return p, err
+			}
+			if done {
+				p.Done++
+				continue
+			}
+		}
 		v, err := loadVersion(ctx, pool, id)
 		if err != nil {
 			return p, err
@@ -77,8 +119,7 @@ func BuildPlan(ctx context.Context, pool *pgxpool.Pool, cfg ai.Config, sites []s
 			sp.NotIndexed++
 			continue
 		}
-		sp.Versions++
-		p.Payloads = append(p.Payloads, Payload{VersionID: id, Config: Config, Chunker: chunk.Version, Model: cfg.Extract.Model, Prompt: extract.PromptVersion})
+		var batchMax float64
 		docKey := extract.DocumentKey(v.site, v.url, v.fields)
 		var hashes []string
 		tokens := map[string]int{}
@@ -121,6 +162,22 @@ func BuildPlan(ctx context.Context, pool *pgxpool.Pool, cfg ai.Config, sites []s
 			}
 		}
 		for _, h := range hashes {
+			if !cached[h] {
+				batchMax += cfg.Extract.CostUSD(tokens[h]*5/4, extract.MaxOutputTokens)
+			}
+		}
+		if opt.BatchMaxUSD > 0 && p.MaxUSD+batchMax > opt.BatchMaxUSD {
+			if len(p.Payloads) == 0 {
+				return p, fmt.Errorf("version %d alone may reserve $%.4f, more than the batch bound $%.4f", id, batchMax, opt.BatchMaxUSD)
+			}
+			full = true
+			p.Remaining++
+			sp.Chunks -= len(hashes)
+			continue
+		}
+		sp.Versions++
+		p.Payloads = append(p.Payloads, payload)
+		for _, h := range hashes {
 			if cached[h] {
 				sp.Cached++
 				continue
@@ -153,6 +210,7 @@ func (p Plan) Format(cfg ai.Config) string {
 		fmt.Fprintf(&b, "  %-12s versions %5d (not indexed %d)  content chunks %6d  cached %6d  est. input tokens %9d\n",
 			s, x.Versions, x.NotIndexed, x.Chunks, x.Cached, x.InputTokens)
 	}
+	fmt.Fprintf(&b, "Policy %s; versions in this plan %d; already done %d; left for later batches %d\n", PolicyVersion, len(p.Payloads), p.Done, p.Remaining)
 	fmt.Fprintf(&b, "Model calls %d; estimated input %d tokens\n", p.Calls, p.InputTokens)
 	fmt.Fprintf(&b, "Expected cost $%.4f (at %d output tokens per call); ledger reservations up to $%.4f\n", p.ExpectedUSD, p.AvgOutputTokens, p.MaxUSD)
 	fmt.Fprintf(&b, "Paced duration at %d requests/min: %.1f h\n", p.RPM, p.Hours())

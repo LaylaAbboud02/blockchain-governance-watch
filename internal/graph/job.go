@@ -37,29 +37,42 @@ type Payload struct {
 	Chunker   int    `json:"chunker_version"`
 	Model     string `json:"model"`
 	Prompt    string `json:"prompt_version"`
+	// Policy is the production filtering policy of model edges (D-102).
+	Policy string `json:"policy,omitempty"`
+	// Deterministic writes only structured and mention edges, without any
+	// model response (no call, no cache lookup); it never replaces a
+	// version's graph that already holds model evidence.
+	Deterministic bool `json:"deterministic,omitempty"`
 }
 
 // DedupeKey identifies one extraction job.
 func DedupeKey(p Payload) string {
-	return fmt.Sprintf("%s:v%d:%s:c%d:%s:%s", JobKind, p.VersionID, p.Config, p.Chunker, p.Model, p.Prompt)
+	if p.Deterministic {
+		return fmt.Sprintf("%s:v%d:%s:c%d:deterministic", JobKind, p.VersionID, p.Config, p.Chunker)
+	}
+	return fmt.Sprintf("%s:v%d:%s:c%d:%s:%s:%s", JobKind, p.VersionID, p.Config, p.Chunker, p.Model, p.Prompt, p.Policy)
 }
 
 // Result is what one extraction job did.
 type Result struct {
-	Skipped       string     `json:"skipped,omitempty"` // "obsolete" when the version is no longer current
-	Chunks        int        `json:"content_chunks"`
-	ModelCalls    int        `json:"model_calls"`
-	CacheHits     int        `json:"cache_hits"`
-	Truncated     int        `json:"truncated"`      // responses cut at the output cap (no edges used)
-	SchemaInvalid int        `json:"schema_invalid"` // responses that are not valid JSON for the schema
-	Rejected      int        `json:"rejected_edges"` // model edges rejected by validation
-	Structured    int        `json:"structured_edges"`
-	Mentions      int        `json:"mention_edges"`
-	ModelEdges    int        `json:"model_edges"`
-	InputTokens   int        `json:"input_tokens"`
-	OutputTokens  int        `json:"output_tokens"`
-	CostUSD       float64    `json:"cost_usd"`
-	Write         WriteStats `json:"write"`
+	Skipped       string `json:"skipped,omitempty"` // "obsolete" (no longer current) or "enriched" (deterministic pass over model evidence)
+	Deterministic bool   `json:"deterministic,omitempty"`
+	Policy        string `json:"policy,omitempty"`
+	// PolicyDropped counts validated model edges the policy left out, by reason.
+	PolicyDropped map[string]int `json:"policy_dropped,omitempty"`
+	Chunks        int            `json:"content_chunks"`
+	ModelCalls    int            `json:"model_calls"`
+	CacheHits     int            `json:"cache_hits"`
+	Truncated     int            `json:"truncated"`      // responses cut at the output cap (no edges used)
+	SchemaInvalid int            `json:"schema_invalid"` // responses that are not valid JSON for the schema
+	Rejected      int            `json:"rejected_edges"` // model edges rejected by validation
+	Structured    int            `json:"structured_edges"`
+	Mentions      int            `json:"mention_edges"`
+	ModelEdges    int            `json:"model_edges"`
+	InputTokens   int            `json:"input_tokens"`
+	OutputTokens  int            `json:"output_tokens"`
+	CostUSD       float64        `json:"cost_usd"`
+	Write         WriteStats     `json:"write"`
 }
 
 // Extractor runs extraction jobs.
@@ -105,7 +118,9 @@ func (x *Extractor) ExtractVersion(ctx context.Context, jobID int64, p Payload, 
 		return res, &ai.Error{Class: ai.ClassInvalid, Message: fmt.Sprintf("the graph is extracted from configuration %s, not %q", Config, p.Config)}
 	case p.Chunker != chunk.Version:
 		return res, &ai.Error{Class: ai.ClassInvalid, Message: fmt.Sprintf("job is for chunker %d, this worker runs %d", p.Chunker, chunk.Version)}
-	case p.Model != x.Cfg.Extract.Model || p.Prompt != extract.PromptVersion:
+	case !p.Deterministic && p.Policy != PolicyVersion:
+		return res, &ai.Error{Class: ai.ClassInvalid, Message: fmt.Sprintf("job is for policy %q, this worker applies %s", p.Policy, PolicyVersion)}
+	case !p.Deterministic && (p.Model != x.Cfg.Extract.Model || p.Prompt != extract.PromptVersion):
 		return res, &ai.Error{Class: ai.ClassInvalid, Message: fmt.Sprintf("job is for %s/%s, this worker extracts with %s/%s",
 			p.Model, p.Prompt, x.Cfg.Extract.Model, extract.PromptVersion)}
 	}
@@ -124,8 +139,17 @@ func (x *Extractor) ExtractVersion(ctx context.Context, jobID int64, p Payload, 
 	if len(chunks) == 0 {
 		return res, &ai.Error{Class: ai.ClassInvalid, Message: fmt.Sprintf("version %d has no stored configuration-%s chunks: index it first", v.id, p.Config)}
 	}
+	var pol Policy
+	if p.Deterministic {
+		res.Deterministic = true
+	} else {
+		if pol, err = LoadPolicy(ctx, x.Pool); err != nil {
+			return res, err
+		}
+		res.Policy, res.PolicyDropped = pol.Version, map[string]int{}
+	}
 	docKey := extract.DocumentKey(v.site, v.url, v.fields)
-	g := VersionGraph{PageID: v.pageID, VersionID: v.id, URL: v.url}
+	g := VersionGraph{PageID: v.pageID, VersionID: v.id, URL: v.url, DeterministicOnly: p.Deterministic}
 	g.Doc, g.DocProps = DocNode(v.site, docKey, v.title, v.fields)
 	docDate := documentDate(v.site, v.fields)
 
@@ -153,6 +177,12 @@ func (x *Extractor) ExtractVersion(ctx context.Context, jobID int64, p Payload, 
 				return res, err
 			}
 		}
+		if p.Deterministic {
+			for _, e := range mentions {
+				g.Evidence = append(g.Evidence, Evidence{Edge: e, ChunkID: sc.id, Date: date})
+			}
+			continue
+		}
 		cached, err := x.response(ctx, jobID, c, sc, &res)
 		if err != nil {
 			return res, err
@@ -172,7 +202,11 @@ func (x *Extractor) ExtractVersion(ctx context.Context, jobID int64, p Payload, 
 			for _, rej := range r.Rejected {
 				x.Logger.Info("extracted edge rejected", "version_id", v.id, "chunk_id", sc.id, "reason", rej.Reason)
 			}
-			model = r.Edges
+			var dropped map[string]int
+			model, dropped = pol.Filter(r.Edges, v.site)
+			for k, n := range dropped {
+				res.PolicyDropped[k] += n
+			}
 		}
 		for _, e := range extract.Combine(mentions, model) {
 			ev := Evidence{Edge: e, ChunkID: sc.id, Date: date}
@@ -186,6 +220,10 @@ func (x *Extractor) ExtractVersion(ctx context.Context, jobID int64, p Payload, 
 	res.Write, err = Write(ctx, x.Pool, g)
 	if errors.Is(err, ErrObsolete) {
 		res.Skipped = "obsolete"
+		return res, nil
+	}
+	if errors.Is(err, ErrEnriched) {
+		res.Skipped = "enriched"
 		return res, nil
 	}
 	if err == nil && prog != nil {

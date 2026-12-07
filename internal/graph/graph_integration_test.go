@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -30,9 +31,10 @@ func TestMain(m *testing.M) { os.Exit(testenv.RunSerialized(m)) }
 // summary chunk, nothing elsewhere; it can fail one call or truncate.
 type scripted struct {
 	ai.Mock
-	calls    atomic.Int64
-	failCall int64  // this call fails (retryable)
-	truncate string // a user message containing this is cut at the output cap
+	calls     atomic.Int64
+	failCall  int64  // this call fails (retryable)
+	truncate  string // a user message containing this is cut at the output cap
+	dependsOn bool   // also return a supported model DEPENDS_ON (the policy drops it)
 }
 
 func (s *scripted) Chat(ctx context.Context, req ai.ChatRequest) (ai.ChatResponse, error) {
@@ -46,6 +48,9 @@ func (s *scripted) Chat(ctx context.Context, req ai.ChatRequest) (ai.ChatRespons
 	switch {
 	case s.truncate != "" && strings.Contains(user, s.truncate):
 		resp.Content, resp.FinishReason = `{"edges":[{"type":"DISC`, "length"
+	case s.dependsOn && strings.Contains(user, "builds on EIP-7732"):
+		resp.Content = `{"edges":[{"type":"DEPENDS_ON","source":{"type":"Proposal","name":"EIP 7805"},"target":{"type":"Proposal","name":"EIP 7732"},"stage":"","state":"","role":"","evidence":"EIP-7805 builds on EIP-7732."},
+			{"type":"DISCUSSES","source":{"type":"DeveloperCall","name":"this"},"target":{"type":"Concept","name":"ePBS"},"stage":"","state":"","role":"","evidence":"We looked at EIP-7732 again. EIP-7805 builds on EIP-7732."}]}`
 	case strings.Contains(user, "moved to SFI"):
 		resp.Content = `{"edges":[
 			{"type":"TARGETS","source":{"type":"Proposal","name":"EIP 7805"},"target":{"type":"Upgrade","name":"Glamsterdam"},"stage":"scheduled","state":"","role":"","evidence":"FOCIL (EIP-7805) moved to SFI for Glamsterdam"},
@@ -114,7 +119,7 @@ func (f fixture) addVersion(t *testing.T, pageID int64, d document.Document) int
 func (f fixture) extract(t *testing.T, versionID int64) (Result, error) {
 	t.Helper()
 	return f.x.ExtractVersion(context.Background(), 0, Payload{VersionID: versionID, Config: Config, Chunker: chunk.Version,
-		Model: f.x.Cfg.Extract.Model, Prompt: extract.PromptVersion}, nil)
+		Model: f.x.Cfg.Extract.Model, Prompt: extract.PromptVersion, Policy: PolicyVersion}, nil)
 }
 
 func callDoc(extraTranscript string) document.Document {
@@ -344,4 +349,135 @@ func TestEvidenceConstraintsRejectBrokenProvenance(t *testing.T) {
 	if n := count(t, f.pool, `SELECT count(*) FROM graph_nodes`); n != 0 {
 		t.Errorf("a failed write left %d nodes", n)
 	}
+}
+
+// D-102: the deterministic pass populates the graph without any call; the
+// later model extraction enriches it (every deterministic edge kept, model
+// edges filtered by the production policy); a deterministic pass never
+// replaces an enriched graph; a failed model job leaves the deterministic
+// graph untouched.
+func TestDeterministicPassThenModelEnrichment(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	pageID := f.page(t, "forkcast", "https://forkcast.org/calls/acdc/166/")
+	v := f.addVersion(t, pageID, callDoc("EIP-7805 builds on EIP-7732."))
+	det := func() (Result, error) {
+		return f.x.ExtractVersion(ctx, 0, Payload{VersionID: v, Config: Config, Chunker: chunk.Version, Deterministic: true}, nil)
+	}
+	res, err := det()
+	if err != nil || !res.Deterministic || res.ModelCalls != 0 || res.CacheHits != 0 || f.prov.calls.Load() != 0 {
+		t.Fatalf("deterministic pass %+v %v (%d calls)", res, err, f.prov.calls.Load())
+	}
+	detEvidence := count(t, f.pool, `SELECT count(*) FROM graph_evidence WHERE method <> 'model'`)
+	if detEvidence == 0 || count(t, f.pool, `SELECT count(*) FROM graph_evidence WHERE method = 'model'`) != 0 {
+		t.Fatalf("deterministic evidence %d", detEvidence)
+	}
+	// A model job that fails (the provider refuses every call) writes
+	// nothing: the deterministic graph stays.
+	f.prov.failCall = 1
+	if _, err := f.extract(t, v); err == nil {
+		t.Fatal("the failing call did not fail the job")
+	}
+	if n := count(t, f.pool, `SELECT count(*) FROM graph_evidence`); n != detEvidence {
+		t.Errorf("a failed model job changed the graph: %d pieces of evidence, want %d", n, detEvidence)
+	}
+	f.prov.failCall = 0
+	f.prov.dependsOn = true
+	res, err = f.extract(t, v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Policy != PolicyVersion || res.PolicyDropped[DropModelDependsOn] != 1 || res.ModelEdges == 0 {
+		t.Errorf("model pass %+v", res)
+	}
+	if n := count(t, f.pool, `SELECT count(*) FROM graph_evidence WHERE method <> 'model'`); n != detEvidence {
+		t.Errorf("deterministic evidence after enrichment: %d, want %d", n, detEvidence)
+	}
+	if n := count(t, f.pool, `SELECT count(*) FROM graph_edges e JOIN graph_evidence x ON x.edge_id = e.id WHERE e.type = 'DEPENDS_ON' AND x.method = 'model'`); n != 0 {
+		t.Errorf("%d model DEPENDS_ON in the graph", n)
+	}
+	enriched := count(t, f.pool, `SELECT count(*) FROM graph_evidence`)
+	// The deterministic pass again: refused, the enriched graph is kept.
+	res, err = det()
+	if err != nil || res.Skipped != "enriched" || count(t, f.pool, `SELECT count(*) FROM graph_evidence`) != enriched {
+		t.Errorf("deterministic pass over an enriched graph: %+v %v", res, err)
+	}
+	// A job for another policy is refused before any work.
+	if _, err := f.x.ExtractVersion(ctx, 0, Payload{VersionID: v, Config: Config, Chunker: chunk.Version, Model: f.x.Cfg.Extract.Model,
+		Prompt: extract.PromptVersion, Policy: "graph_policy_v0"}, nil); ai.ClassOf(err) != ai.ClassInvalid {
+		t.Errorf("unknown policy: %v", err)
+	}
+}
+
+func TestVerifyPassesAndDetectsIntegrityFailures(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	pageID := f.page(t, "forkcast", "https://forkcast.org/calls/acdc/166/")
+	v := f.addVersion(t, pageID, callDoc("EIP-7805 builds on EIP-7732."))
+	f.prov.dependsOn = true
+	res, err := f.extract(t, v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The scripted provider is not Azure: audit only calls after now.
+	since := time.Now().Add(time.Minute).Format(time.RFC3339)
+	rep, err := Verify(ctx, f.pool, since, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rep.Failures) != 0 || !strings.Contains(rep.Format(), "All checks passed") {
+		t.Fatalf("clean graph failed verification (%+v):\n%s", res, rep.Format())
+	}
+	// The mock calls are not served by Azure: the audit fails.
+	if rep, _ := Verify(ctx, f.pool, "", 1); !strings.Contains(strings.Join(rep.Failures, ";"), "served by Azure") {
+		t.Errorf("audit of non-Azure calls passed:\n%s", rep.Format())
+	}
+	// A corrupted span, a devnet upgrade and an exceeded budget all fail.
+	if _, err := f.pool.Exec(ctx, `UPDATE graph_evidence SET supporting_text = supporting_text || 'x' WHERE id = (SELECT min(id) FROM graph_evidence WHERE chunk_id IS NOT NULL)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.pool.Exec(ctx, `INSERT INTO graph_nodes (type, key, name) VALUES ('Upgrade', 'ethereum:glamsterdam-devnet-5', 'glamsterdam-devnet-5')`); err != nil {
+		t.Fatal(err)
+	}
+	rep, err = Verify(ctx, f.pool, since, 0.0000001)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := strings.Join(rep.Failures, "; ")
+	for _, want := range []string{"chunk spans not equal", "devnet or testnet upgrade", "spending"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("failures %q lack %q", got, want)
+		}
+	}
+}
+
+func TestBatchesAreBoundedAndSkipDoneVersions(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	var vs []int64
+	for _, u := range []string{"https://forkcast.org/calls/acdc/166/", "https://forkcast.org/calls/acdc/167/"} {
+		vs = append(vs, f.addVersion(t, f.page(t, "forkcast", u), callDoc("")))
+	}
+	all, err := BuildPlan(ctx, f.pool, f.x.Cfg, PlanOptions{Sites: []string{"forkcast"}, AvgOut: 200})
+	if err != nil || len(all.Payloads) != 2 || all.MaxUSD <= 0 {
+		t.Fatalf("plan %+v %v", all, err)
+	}
+	// A bound that fits one version takes one; the other is left for later.
+	one, err := BuildPlan(ctx, f.pool, f.x.Cfg, PlanOptions{Sites: []string{"forkcast"}, AvgOut: 200, SkipDone: true, BatchMaxUSD: all.MaxUSD * 0.6})
+	if err != nil || len(one.Payloads) != 1 || one.Remaining != 1 || one.MaxUSD > all.MaxUSD*0.6 || one.Payloads[0].Policy != PolicyVersion {
+		t.Fatalf("bounded plan %+v %v", one, err)
+	}
+	if _, err := BuildPlan(ctx, f.pool, f.x.Cfg, PlanOptions{Sites: []string{"forkcast"}, BatchMaxUSD: 1e-9}); err == nil {
+		t.Error("a bound below one version was accepted")
+	}
+	// The first version's job succeeded: the next batch skips it.
+	if _, err := f.pool.Exec(ctx, `INSERT INTO ai_jobs (kind, queue, state, payload, max_attempts, dedupe_key) VALUES ($1, 'ai-index', 'succeeded', $2, 1, $3)`,
+		JobKind, one.Payloads[0], DedupeKey(one.Payloads[0])); err != nil {
+		t.Fatal(err)
+	}
+	next, err := BuildPlan(ctx, f.pool, f.x.Cfg, PlanOptions{Sites: []string{"forkcast"}, SkipDone: true, BatchMaxUSD: all.MaxUSD * 0.6})
+	if err != nil || next.Done != 1 || len(next.Payloads) != 1 || next.Payloads[0].VersionID == one.Payloads[0].VersionID || next.Remaining != 0 {
+		t.Errorf("next batch %+v %v", next, err)
+	}
+	_ = vs
 }

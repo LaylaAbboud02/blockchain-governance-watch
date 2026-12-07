@@ -427,3 +427,50 @@ func NewProvider(cfg ai.Config) (ai.Provider, error) {
 	}
 	return nil, fmt.Errorf("unknown AI provider %q", cfg.Provider)
 }
+
+// KeyStatus is the spending state of the API key and the account, without
+// anything that identifies them.
+type KeyStatus struct {
+	// LimitUSD is the key's spending limit (nil: no limit); UsageUSD what
+	// the key has spent; RemainingUSD the limit minus the usage.
+	LimitUSD, RemainingUSD *float64
+	UsageUSD               float64
+	// CreditsUSD and CreditsUsedUSD are the account's purchased and used
+	// credits (nil when the endpoint is not available to this key).
+	CreditsUSD, CreditsUsedUSD *float64
+}
+
+// Key reads the key's limit and usage (GET /key) and the account's credits
+// (GET /credits). No model is called and nothing is sent but the key.
+func (c *Client) Key(ctx context.Context) (KeyStatus, error) {
+	var ks KeyStatus
+	var key struct {
+		Data struct {
+			Limit          *float64 `json:"limit"`
+			Usage          float64  `json:"usage"`
+			LimitRemaining *float64 `json:"limit_remaining"`
+		} `json:"data"`
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.BaseURL+"/key", nil)
+	if err != nil {
+		return ks, &ai.Error{Class: ai.ClassInvalid, Err: err}
+	}
+	if err := c.do(ctx, req, &key); err != nil {
+		return ks, err
+	}
+	ks.LimitUSD, ks.UsageUSD, ks.RemainingUSD = key.Data.Limit, key.Data.Usage, key.Data.LimitRemaining
+	var credits struct {
+		Data struct {
+			Total float64 `json:"total_credits"`
+			Used  float64 `json:"total_usage"`
+		} `json:"data"`
+	}
+	req, err = http.NewRequestWithContext(ctx, http.MethodGet, c.BaseURL+"/credits", nil)
+	if err != nil {
+		return ks, &ai.Error{Class: ai.ClassInvalid, Err: err}
+	}
+	if err := c.do(ctx, req, &credits); err == nil {
+		ks.CreditsUSD, ks.CreditsUsedUSD = &credits.Data.Total, &credits.Data.Used
+	}
+	return ks, nil
+}

@@ -614,3 +614,30 @@ func NormalizeNode(typ, name, site string) (Node, bool) {
 	n, reason := normalize(typ, name, site)
 	return n, reason == ""
 }
+
+// TargetsStated re-checks a TARGETS edge's explicit evidence: the
+// proposal's number, the upgrade's name and a word or acronym of its stage
+// in the evidence quote (the production policy applies it to every model
+// TARGETS edge, whatever validator produced it). It returns "" when stated.
+func TargetsStated(e Edge) string {
+	switch {
+	case e.Type != Targets:
+		return "not a TARGETS edge"
+	case !numberInText(e.Evidence, e.Source.Key):
+		return "TARGETS evidence lacks the proposal number"
+	case !strings.Contains(compactFold(e.Evidence), compactFold(e.Target.Name)):
+		return "TARGETS evidence lacks the upgrade name"
+	case stageMarkers[e.Stage] == nil || !stageMarkers[e.Stage].MatchString(strings.ToLower(e.Evidence)):
+		return "TARGETS evidence lacks the stage"
+	}
+	return ""
+}
+
+// ConceptKey is the node key of a concept name ("" when it is not one).
+func ConceptKey(name string) string {
+	n, ok := NormalizeNode("Concept", name, "")
+	if !ok {
+		return ""
+	}
+	return n.Key
+}

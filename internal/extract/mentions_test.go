@@ -129,3 +129,20 @@ func TestBuildMessagesMarksQuotationsAndStripsMarkersFromEvidence(t *testing.T) 
 		t.Errorf("spec message %q", spec)
 	}
 }
+
+// Forkcast summaries glue a line's timestamp to its last word: such a token
+// names no proposal, and no number is guessed.
+func TestMentionsIgnoreNumbersJoinedToTimestamps(t *testing.T) {
+	c := Chunk{Site: "forkcast", Title: "ACDT #102", Provenance: "editorial_ai", DocKey: "forkcast:acdt/102",
+		Evidence: "Vet lookahead across forks for EIP-80451:12:44\nforced-exit split into separate future EIP00:18:25\nneeds paragraph in EIP1:17:50\nEIP-7688 at 0:41:07 and EIP-8045."}
+	var got []string
+	for _, e := range Mentions(c) {
+		got = append(got, e.Target.Key)
+	}
+	if strings.Join(got, ",") != "EIP-7688,EIP-8045" {
+		t.Errorf("mentions %v", got)
+	}
+	if f := MentionForms(c.Evidence); strings.Join(f, ",") != "EIP-7688,EIP-8045" {
+		t.Errorf("forms %v", f)
+	}
+}

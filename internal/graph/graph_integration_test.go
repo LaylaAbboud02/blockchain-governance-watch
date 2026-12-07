@@ -49,7 +49,7 @@ func (s *scripted) Chat(ctx context.Context, req ai.ChatRequest) (ai.ChatRespons
 	case strings.Contains(user, "moved to SFI"):
 		resp.Content = `{"edges":[
 			{"type":"TARGETS","source":{"type":"Proposal","name":"EIP 7805"},"target":{"type":"Upgrade","name":"Glamsterdam"},"stage":"scheduled","state":"","role":"","evidence":"FOCIL (EIP-7805) moved to SFI for Glamsterdam"},
-			{"type":"DISCUSSES","source":{"type":"DeveloperCall","name":"this"},"target":{"type":"Concept","name":"inclusion lists"},"stage":"","state":"","role":"","evidence":"inclusion lists"},
+			{"type":"DISCUSSES","source":{"type":"DeveloperCall","name":"this"},"target":{"type":"Concept","name":"inclusion lists"},"stage":"","state":"","role":"","evidence":"Client teams debated inclusion lists and EIP-7732."},
 			{"type":"DEPENDS_ON","source":{"type":"Proposal","name":"EIP 7805"},"target":{"type":"Proposal","name":"EIP 7732"},"stage":"","state":"","role":"","evidence":"not in the chunk"}]}`
 	}
 	return resp, nil

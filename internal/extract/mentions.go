@@ -37,7 +37,36 @@ var foldExtra = map[rune]string{'ß': "ss", 'ø': "o", 'Ø': "O", 'æ': "ae", '�
 var mentionRe = regexp.MustCompile(`(?i)\b(BIP|EIP|ERC)(?:[ \t]?[-_#:][ \t]?|[ \t])?0{0,4}([0-9]{1,5})\b`)
 
 // MentionForms returns every explicitly numbered proposal as written.
-func MentionForms(text string) []string { return mentionRe.FindAllString(text, -1) }
+func MentionForms(text string) []string {
+	var out []string
+	for _, m := range mentionMatches(text) {
+		out = append(out, text[m[0]:m[1]])
+	}
+	return out
+}
+
+// mentionMatches are the submatch indexes of mentionRe in text, without the
+// numbers joined to a timestamp. Forkcast summaries end some lines with a
+// call timestamp glued to the last word ("future EIP00:18:25", "for
+// EIP-80451:12:44"): which digits belong to the proposal cannot be known, so
+// such a token names no proposal (nothing is guessed).
+func mentionMatches(text string) [][]int {
+	var out [][]int
+	for _, m := range mentionRe.FindAllStringSubmatchIndex(text, -1) {
+		if !timestampJoined(text, m[1]) {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
+// timestampJoined tells whether the number ending at text[end] continues
+// as a clock time (":12" or ":12:44").
+func timestampJoined(text string, end int) bool {
+	return end+3 <= len(text) && text[end] == ':' && isDigit(text[end+1]) && isDigit(text[end+2])
+}
+
+func isDigit(b byte) bool { return b >= '0' && b <= '9' }
 
 // maxMentionEvidence bounds the supporting text of a mention (bytes).
 const maxMentionEvidence = 300
@@ -61,7 +90,7 @@ func Mentions(c Chunk) []Edge {
 		hasOwnMention bool
 	}
 	found := map[string]*agg{}
-	for _, m := range mentionRe.FindAllStringSubmatchIndex(c.Evidence, -1) {
+	for _, m := range mentionMatches(c.Evidence) {
 		key, ok := ProposalKey(c.Evidence[m[2]:m[3]] + " " + c.Evidence[m[4]:m[5]])
 		if !ok {
 			continue

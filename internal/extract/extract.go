@@ -23,12 +23,15 @@ import (
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/ai"
 )
 
-// PromptVersion identifies the extraction prompt and schema. extract_v1 (the
-// pilot's prompt) is kept in prompts/ as the record of the frozen pilot run;
-// extract_v2 revises it after the pilot's documented failures (D-100).
-const PromptVersion = "extract_v2"
+// PromptVersion identifies the extraction prompt, schema and validation
+// rules. extract_v1 (the pilot's prompt) and extract_v2 (D-100) are kept in
+// prompts/ as the record of their frozen runs; extract_v3 (D-101) answers
+// extract_v2's regression failures on the frozen 43-chunk sample: concept
+// over-generation, devnets as upgrades, cross-document relations without a
+// number, unsupported stages and runaway output.
+const PromptVersion = "extract_v3"
 
-//go:embed prompts/extract_v2.md
+//go:embed prompts/extract_v3.md
 var instructions string
 
 // Edge types. The model may propose only LLMEdgeTypes; the others come from
@@ -60,6 +63,26 @@ var edgeRule = map[string][2][]string{
 }
 
 var (
+	// maxConceptWords bounds a concept name: longer names are descriptions
+	// (extract_v2 regression: "third-party nonce and partial signature
+	// aggregation"); no gold concept of the frozen sample has more than 3.
+	maxConceptWords = 4
+	// minConceptEvidenceWords is the shortest evidence of a DISCUSSES edge
+	// to a concept: a statement about it, not a list item or a name.
+	minConceptEvidenceWords = 6
+	// devnetRe and testnetNames recognize devnets and testnets, which are
+	// never Upgrade nodes (ontology; annotation rule 3.3).
+	devnetRe     = regexp.MustCompile(`(?i)(dev|test)[ _-]?net`)
+	testnetNames = []string{"sepolia", "holesky", "hoodi", "goerli", "ropsten", "rinkeby", "kovan", "kiln", "mekong"}
+	// stageMarkers are the words or acronyms that must state a TARGETS stage
+	// in its evidence.
+	stageMarkers = map[string]*regexp.Regexp{
+		"proposed":   regexp.MustCompile(`\bpfi|propos`),
+		"considered": regexp.MustCompile(`\bcfi|consider`),
+		"scheduled":  regexp.MustCompile(`\bsfi|schedul|\bincluded\b|\binclusion\b`),
+		"declined":   regexp.MustCompile(`\bdfi|declin|reject`),
+		"activated":  regexp.MustCompile(`activat|\blive\b|mainnet`),
+	}
 	stages     = []string{"proposed", "considered", "scheduled", "declined", "activated"}
 	supStates  = []string{"proposed", "confirmed"}
 	nodeTypes  = []string{"Proposal", "Concept", "Upgrade", "DeveloperCall", "ForumThread", "Contributor"}
@@ -293,6 +316,9 @@ func validateEdge(data json.RawMessage, c Chunk, docKey string) (Edge, string) {
 		return Edge{}, "evidence is not a quote from the chunk"
 	}
 	e.Evidence, e.EvStart, e.EvEnd = c.Evidence[start:end], start, end
+	if reason := checkSupport(e, c, docKey); reason != "" {
+		return Edge{}, reason
+	}
 	switch quoteCoverage(c.Evidence, start, end, c.QuoteRanges) {
 	case quoteAll:
 		if r.Type != Discusses {
@@ -307,6 +333,131 @@ func validateEdge(data json.RawMessage, c Chunk, docKey string) (Edge, string) {
 		}
 	}
 	return e, ""
+}
+
+// checkSupport applies extract_v3's deterministic evidence rules to an edge
+// whose evidence was found in the chunk: every proposal other than the
+// document itself has its number in the evidence (not joined to a
+// timestamp); a TARGETS quote names the upgrade and states the stage; a
+// concept is not a numbered proposal's parenthetical description and a
+// discussed concept has a statement as evidence; an upgrade is not a devnet
+// or testnet in the evidence.
+func checkSupport(e Edge, c Chunk, docKey string) string {
+	for _, n := range []Node{e.Source, e.Target} {
+		if n.Type == "Proposal" && n.Key != docKey && !numberInText(e.Evidence, n.Key) {
+			return fmt.Sprintf("proposal %s has no number in the evidence", n.Name)
+		}
+	}
+	switch e.Target.Type {
+	case "Upgrade":
+		if followedByTestnet(e.Evidence, e.Target.Name) {
+			return fmt.Sprintf("upgrade %q is a devnet or testnet", e.Target.Name)
+		}
+		if e.Type == Targets {
+			if !strings.Contains(compactFold(e.Evidence), compactFold(e.Target.Name)) {
+				return "TARGETS evidence does not name the upgrade"
+			}
+			if !stageMarkers[e.Stage].MatchString(strings.ToLower(e.Evidence)) {
+				return "TARGETS evidence does not state the stage " + e.Stage
+			}
+		}
+	case "Concept":
+		if parentheticalOnly(c.Evidence, e.Target.Name) {
+			return fmt.Sprintf("concept %q is a proposal's parenthetical description", e.Target.Name)
+		}
+		if e.Type == Discusses && len(strings.Fields(e.Evidence)) < minConceptEvidenceWords {
+			return fmt.Sprintf("concept evidence has fewer than %d words", minConceptEvidenceWords)
+		}
+	}
+	return ""
+}
+
+// numberInText tells whether a proposal key's number occurs in text as a
+// numbered mention of the same proposal or as a bare number, never as part
+// of a longer word or number and never joined to a timestamp
+// ("EIP-80451:12:44").
+func numberInText(text, key string) bool {
+	for _, m := range mentionMatches(text) {
+		if k, ok := ProposalKey(text[m[2]:m[3]] + " " + text[m[4]:m[5]]); ok && k == key {
+			return true
+		}
+	}
+	_, num, _ := strings.Cut(key, "-")
+	for i := 0; ; {
+		j := strings.Index(text[i:], num)
+		if j < 0 {
+			return false
+		}
+		start, end := i+j, i+j+len(num)
+		for start > 0 && text[start-1] == '0' {
+			start--
+		}
+		if (start == 0 || !isWordByte(text[start-1])) && (end == len(text) || !isWordByte(text[end])) && !timestampJoined(text, end) {
+			return true
+		}
+		i = i + j + 1
+	}
+}
+
+func isWordByte(b byte) bool {
+	return b == '_' || b >= '0' && b <= '9' || b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= 0x80
+}
+
+// compactFold is text without diacritics, case and anything but letters and
+// digits ("Eip Proposals Hegotá" -> "eipproposalshegota").
+func compactFold(s string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			return unicode.ToLower(r)
+		}
+		return -1
+	}, Fold(s))
+}
+
+// followedByTestnet tells whether every occurrence of an upgrade name in
+// the evidence is directly followed by "testnet" ("Platåberget testnet").
+// Devnets are named after the upgrade they test ("glamsterdam-devnet-6",
+// "Glamsterdam DevNet 0"), so a following "devnet" does not make the name
+// itself a devnet; testnets have names of their own.
+func followedByTestnet(evidence, name string) bool {
+	low, n := strings.ToLower(evidence), strings.ToLower(strings.TrimSpace(name))
+	found := false
+	for i := 0; n != ""; {
+		j := strings.Index(low[i:], n)
+		if j < 0 {
+			break
+		}
+		found = true
+		rest := strings.TrimLeft(low[i+j+len(n):], " -_")
+		if !strings.HasPrefix(rest, "testnet") && !strings.HasPrefix(rest, "test net") {
+			return false
+		}
+		i += j + len(n)
+	}
+	return found
+}
+
+var proposalBefore = regexp.MustCompile(`(?i)\b(BIP|EIP|ERC)[ \t]?[-_#:]?[ \t]?\d{1,5}\s*\(\s*$`)
+
+// parentheticalOnly tells whether a concept name occurs in the chunk, and
+// only as the parenthetical description of a numbered proposal
+// ("EIP-7688 (progressive containers)").
+func parentheticalOnly(text, name string) bool {
+	low, n := strings.ToLower(text), strings.ToLower(strings.TrimSpace(name))
+	found := false
+	for i := 0; n != ""; {
+		j := strings.Index(low[i:], n)
+		if j < 0 {
+			break
+		}
+		found = true
+		start, end := i+j, i+j+len(n)
+		if !proposalBefore.MatchString(low[:start]) || !strings.HasPrefix(strings.TrimLeft(low[end:], " "), ")") {
+			return false
+		}
+		i = end
+	}
+	return found
 }
 
 const (
@@ -389,11 +540,17 @@ func normalize(typ, name, site string) (Node, string) {
 		if _, isProposal := ProposalKey(name); isProposal || s == "" {
 			return Node{}, fmt.Sprintf("concept %q is a proposal", name)
 		}
+		if len(strings.Fields(name)) > maxConceptWords {
+			return Node{}, fmt.Sprintf("concept %q is a description, not a name (more than %d words)", name, maxConceptWords)
+		}
 		return Node{Type: typ, Key: "concept:" + s, Name: name}, ""
 	case "Upgrade":
 		s := slug(Fold(name))
 		if s == "" {
 			return Node{}, fmt.Sprintf("upgrade %q has no name", name)
+		}
+		if devnetRe.MatchString(name) || slices.Contains(testnetNames, s) {
+			return Node{}, fmt.Sprintf("upgrade %q is a devnet or testnet", name)
 		}
 		return Node{Type: typ, Key: ecosystem(site) + ":" + s, Name: name}, ""
 	}

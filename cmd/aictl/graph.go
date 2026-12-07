@@ -31,7 +31,7 @@ import (
 //
 //	aictl graph-extract [-sites bips,forkcast] [-limit N]          # dry run: calls, cost, paced duration
 //	aictl graph-extract ... -execute [-max-usd 0.50]                # submit one job per version
-//	aictl graph-entities -out cases.json [-csv review.csv] [-sample s.json -prompt extract_v2]
+//	aictl graph-entities -out cases.json [-csv review.csv] [-sample s.json -prompt extract_v3]
 func graphCmd(ctx context.Context, name string, args []string, out io.Writer, pool *pgxpool.Pool, cfg config.Config, aiCfg ai.Config) error {
 	fs := flag.NewFlagSet(name, flag.ContinueOnError)
 	sites := fs.String("sites", "", "comma-separated sites (default: all production sites)")

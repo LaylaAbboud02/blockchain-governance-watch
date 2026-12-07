@@ -6,7 +6,7 @@ Closure report of Milestone 2 (Track 1 GraphRAG) on `feat/phase2-m2-graphrag`, f
 
 - **The extraction quality gate was not met.** extract_v3 measured precision **0.70** (recall 0.59) on the independent, frozen validation sample, below the **0.85** target (pilot-plan §10). The owner accepted extract_v3 **with documented limitations** (D-102); it was not tuned further.
 - **The production policy's effect was measured only retrospectively.** `graph_policy_v1` was chosen after the validation results were seen. Applied to the stored outputs it gives P 0.77 / R 0.58 on the validation sample and P 0.84 / R 0.75 on the regression sample (pilot-plan §11). These numbers are **not** an independent validation, and the production graph's model edges have no independently measured precision.
-- Model edges therefore carry an expected error rate of roughly one in four or five. Structured edges (BIP preambles, call speakers, forum posters) and numbered mentions are deterministic and were not filtered.
+- The sample precisions describe those samples only. They are **not** a measured error rate of the production graph, and none is claimed: the production graph's model edges have no independently measured precision. Structured edges (BIP preambles, call speakers, forum posters) and numbered mentions are deterministic and were not filtered.
 
 ## 2. Completion and independent verification
 
@@ -22,9 +22,9 @@ The unattended runner (`scripts/phase2/graph-production.sh`) finished with `STAT
 | Extraction cache | 9,638 extract_v3 responses = 9,638 answered calls; 0 duplicate inputs, 0 empty responses, 0 rows with an unknown job |
 | Corpus fingerprint ([corpus-fingerprint.sql](../../scripts/phase2/corpus-fingerprint.sql)) | identical to the pre-production fingerprint: schema 13, 1,026 pages, 883 versions, 25,788 chunks, 19,893 embeddings, 47,485 links, 2,005 non-graph AI jobs |
 
-## 3. Final graph statistics
+## 3. Graph statistics as produced by the run
 
-**5,380 nodes, 12,707 edges, 16,743 evidence rows** (9,009 model, 6,172 structured, 1,562 mention).
+After the identity corrections of §9 the graph has 5,339 nodes and 12,650 edges (Upgrade 178, Contributor 1,213, DISCUSSES 5,519); evidence is unchanged. As produced: **5,380 nodes, 12,707 edges, 16,743 evidence rows** (9,009 model, 6,172 structured, 1,562 mention).
 
 | Node type | Nodes | | Edge type | Edges | Structured | Mention | Model | Model only |
 |---|---|---|---|---|---|---|---|---|
@@ -101,12 +101,12 @@ Not an evaluation: 8 owner-approved development questions plus 3 fresh questions
 - **ER01–ER20 (recorded 2026-12-07):** 10 of 12 merges and all 8 negative cases accepted; ER01 and ER11 affiliation merges rejected, which changed the rule (an affiliation is removed only when ≥ 2 name words remain).
 - **ER21–ER30 (owner verdicts recorded 2026-12-08):** ER21–ER25 and ER27–ER30 accepted; **ER26 rejected** (`Karim T.` / `Karim T. (matkt)`): an ambiguous affiliation merge, because an initial does not establish two name words. Accepted merges: **19**.
 - **ER31 (for owner review):** `concept:schnorr-signature` merges `Schnorr Signature`, `Schnorr signature`, `Schnorr signatures` (case and plural only; 3, 12 and 19 chunks; related concepts such as `Schnorr`, `Schnorr signing` and `Schnorr signature verification` stay separate). If accepted, P2-GR-3 has its 20 hand-checked merges.
-- The rejected cases are preserved in the review files. **No ER rule was changed and the graph was not rewritten** for ER26 (not authorized): `forkcast-speaker:karim t.` remains merged in production (10 PARTICIPATED_IN edges). It is the only initial-plus-affiliation merge in the graph (`Greg K` has no affiliation variant).
+- The rejected cases are preserved in the review files. **ER26 is corrected** (§9, authorized 2026-12-08): an initial no longer counts as a name word, so `Karim T. (matkt)` is its own speaker node. It was the only label in the corpus the rule changes (`Greg K` has no affiliation variant).
 
 ### Unresolved identity limitations
 
-1. **ER26-type merges** stay until an approved rule change (an initial should not count as a name word) and a deterministic re-population of the affected call versions (no model calls needed).
-2. **Upgrade names from machine transcripts are fragmented.** Of 220 Upgrade nodes, 165 are supported only by machine-transcript evidence; at least 56 are recognisable mistranscriptions of Glamsterdam (31: `Glamstadom`, `Glam Center`, `Gram Slam`…), Fusaka (14) and Hegota (11), and 2 look like misspelled devnets (`Bald Devna 3`, `DefNet 6`) that the devnet check misses. 401 of the 752 edges touching Upgrade nodes attach to non-canonical names. Questions about upgrades see only the canonical node's edges. Not fixed: it needs an alias or ER decision, and the frozen evaluation contains upgrade questions, so a fix must not be tuned against it.
+1. **ER26:** corrected (§9).
+2. **Upgrade names from machine transcripts, partly corrected (§9).** Before: 220 Upgrade nodes, 165 supported only by machine transcripts, at least 56 recognisable mistranscriptions of Glamsterdam, Fusaka and Hegota. 42 reviewed aliases were applied. **Still separate: 54 variants** with 76 edges, left so because they are ambiguous (`Lamsterdam` could be Amsterdam, `Husaka` could be Osaka, `HECA`/`Heka` is the separate star name of the consensus fork), truncations (`Glam`, `Glamster`), devnet or testnet names, or outside the sound rule (`Glamstrom`, `Glam Slam`); all are listed with evidence for the owner. 124 of the 178 Upgrade nodes are still supported only by machine transcripts, and some are not upgrades at all (client versions, `mainnet`); 2 look like misspelled devnets (`Bald Devna 3`, `DefNet 6`) that the devnet check misses.
 3. **Concept fragmentation:** concepts are the noisiest model output (2,808 nodes; e.g. 16 Schnorr-related nodes). Case and plural variants merge; near-synonyms do not.
 4. Speaker-label limitations in [graph/ontology.md](../../graph/ontology.md) (no cross-namespace linking, first-name case merges, handles vs. names) are unchanged.
 
@@ -114,5 +114,32 @@ Not an evaluation: 8 owner-approved development questions plus 3 fresh questions
 
 - Senior review of this closure report; then the owner authorizes the PR (not opened).
 - Owner verdict on ER31.
-- Decisions on the identity limitations above (ER26 rule; Upgrade aliasing), if wanted before M3.
+- Owner verdicts on the upgrade alias decisions (`upgrade-aliases-v1.csv`, 42 applied, 54 left separate).
 - M3 (formal RAG vs GraphRAG comparison on the frozen 30, P2-GR-7) not started.
+
+## 9. Identity correction batch (2026-12-08)
+
+Authorized after the senior review: fix ER26, add conservative upgrade aliases, apply them only from the extraction cache and deterministic processing. No model call, no extraction, no prompt change, no evaluation question used.
+
+**Rules (code, with tests):**
+- *ER26:* `ContributorName` removes a parenthetical affiliation only when at least two **full** name words remain; an initial (`T.`, `K`) is not one. Corpus audit: `Karim T. (matkt)` is the only label this changes.
+- *Upgrade aliases (`upgrade_aliases_v1`, `internal/extract/upgrade_aliases.go`):* 42 explicit entries (Glamsterdam 21, Fusaka 5, Hegota 12, and HSTAR, ISTAR, Pektra, BP01). Every entry passed four tests: it is used as a fork name; every call in which it occurs also writes the canonical name correctly; it keeps the canonical name's whole sound pattern (or differs only by separators, c/k or 0/O); it is not another upgrade or component, a devnet or a truncation. No similarity score. Distinct names stay apart: Amsterdam, Gloas, Osaka, Fulu, Bogota, Heze and the star name Heka (the H-star consensus fork, per Forkcast's ACDC 168 summary). The written spelling stays the node's alias.
+- *Evidence kept:* a chunk naming both a variant and the canonical name gave two edges before the alias and one after. Validation still merges them (edge counts and scoring unchanged), and the merged edge keeps both evidence rows. Without this, the first rehearsal lost 19 evidence rows; the fix restored them.
+
+**Process:** `aictl graph-rebuild` lists the nodes and labels not under the current rules and the current versions holding them; `-execute` rewrites those versions through the normal extraction path with a cache-only extractor (a cache miss fails the version and writes nothing; it runs only in mock configuration, no key loaded), then moves stale contributor labels to their new node. `graph-verify` now fails when any node is not under the current rules.
+
+**Rehearsal** on a disposable database restored from the restore-verified production backup (which stays unchanged), then **production**, with identical results:
+
+| Check | Result |
+|---|---|
+| Versions rebuilt | 43 of 43 (all developer calls), 0 failed |
+| Model calls | 0; 960 cached responses reused; `graph_extractions`, `ai_usage` and `ai_jobs` unchanged (9,638 / ledger $1.659926) |
+| Evidence | 16,743 rows before and after; identical (chunk, span, text hash, method, source kind, provenance, extraction ID, stage, role, date) after mapping the 81 re-keyed rows to their new keys |
+| Aliases | 5,732 spellings before and after; none lost; `Karim T. (matkt)` moved to its own node |
+| Graph | nodes 5,380 → 5,339 (Upgrade 220 → 178, Contributor 1,212 → 1,213); edges 12,707 → 12,650 (variant edges merged into existing call→upgrade edges) |
+| graph-verify | all checks passed, including 0 nodes not under the current identity rules |
+| Corpus fingerprint | unchanged |
+
+**Backups:** `../bgw-phase2-backups/phase2-db-20261208b-identity-corrections/`: dump before (9d0a6e5a…) and after (3fb7628e…) the correction, with corpus and graph fingerprints. The after-dump restored into a disposable database with identical fingerprints; that database was dropped. The production backup of §5 still verifies against its checksum.
+
+**For the owner:** `../bgw-phase2-m2-closure-20261208/owner-review.zip` (sha b4c1d03f…): ER31 with evidence, and `upgrade-aliases-v1.csv` with all 96 decisions (42 applied, 54 left separate), the support counts and an example quote each.

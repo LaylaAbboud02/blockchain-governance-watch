@@ -166,10 +166,10 @@ func mentionSentence(c Chunk, start, end int) (int, int) {
 	if e-s > maxMentionEvidence {
 		half := (maxMentionEvidence - (end - start)) / 2
 		ns, ne := max(s, start-half), min(e, end+half)
-		for ns > s && ns < start && !unicode.IsSpace(rune(text[ns-1])) {
-			ns++ // move forward to a word start
+		for ns > s && ns < start && text[ns-1] != ' ' && text[ns-1] != '\t' && text[ns-1] != '\n' {
+			ns++ // move forward to a word start (ASCII whitespace only: never inside a character)
 		}
-		for ne < e && ne > end && !unicode.IsSpace(rune(text[ne])) {
+		for ne < e && ne > end && text[ne] != ' ' && text[ne] != '\t' && text[ne] != '\n' {
 			ne-- // move back to a word end
 		}
 		for ns < start && !utf8.RuneStart(text[ns]) {
@@ -180,11 +180,21 @@ func mentionSentence(c Chunk, start, end int) (int, int) {
 		}
 		s, e = ns, ne
 	}
-	for s < start && unicode.IsSpace(rune(text[s])) {
-		s++
+	// Trim whole runes: a byte of a multi-byte character (0xA0 of a
+	// no-break space) must never be taken for a space on its own.
+	for s < start {
+		r, n := utf8.DecodeRuneInString(text[s:])
+		if !unicode.IsSpace(r) {
+			break
+		}
+		s += n
 	}
-	for e > end && unicode.IsSpace(rune(text[e-1])) {
-		e--
+	for e > end {
+		r, n := utf8.DecodeLastRuneInString(text[:e])
+		if !unicode.IsSpace(r) {
+			break
+		}
+		e -= n
 	}
 	return s, e
 }

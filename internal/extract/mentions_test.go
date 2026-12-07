@@ -3,6 +3,7 @@ package extract
 import (
 	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 func TestMentionsFindNumberedProposals(t *testing.T) {
@@ -144,5 +145,23 @@ func TestMentionsIgnoreNumbersJoinedToTimestamps(t *testing.T) {
 	}
 	if f := MentionForms(c.Evidence); strings.Join(f, ",") != "EIP-7688,EIP-8045" {
 		t.Errorf("forms %v", f)
+	}
+}
+
+// Population of the corpus stopped on BitcoinTalk text where a no-break
+// space (C2 A0) followed a mention: trimming bytes left a lone C2.
+func TestMentionEvidenceNeverSplitsACharacter(t *testing.T) {
+	for _, ev := range []string{
+		"BIP 30\u00a0",
+		"\u00a0BIP 30 is old\u00a0\u00a0",
+		"See BIP 30\u2003and more",
+		strings.Repeat("ä", 200) + " BIP 30 " + strings.Repeat("\u00a0x", 200),
+	} {
+		c := Chunk{Site: "bitcointalk", Title: "T", Provenance: "forum_post", Evidence: ev, DocKey: "bitcointalk:1"}
+		for _, e := range Mentions(c) {
+			if !utf8.ValidString(e.Evidence) || ev[e.EvStart:e.EvEnd] != e.Evidence || !strings.Contains(e.Evidence, "BIP 30") {
+				t.Errorf("%q: evidence %q [%d:%d]", ev, e.Evidence, e.EvStart, e.EvEnd)
+			}
+		}
 	}
 }

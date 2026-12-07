@@ -187,3 +187,29 @@ Authorized by the owner: one `extract_v2` run on the frozen 43-chunk gold set (a
 **Revised production projection (dry run, configuration B, `extract_v2`):** 870 versions, 9,638 content chunks, ≈ 16.4 M estimated input tokens (× 1.08 measured native ratio) and 278 output tokens per call: **≈ $3.1** and **≈ 8.9 h** at 18 requests per minute. This is about twice the M1 projection (longer prompt and more edges per chunk) and exceeds the OpenRouter key's $1 limit.
 
 Quality is to be measured on the fresh validation sample (44 configuration-B chunks, disjoint from the pilot pool, the samples, the development and the evaluation sources), after the owner's review and annotation.
+
+## 10. M2 Batch B: extract_v3 regression and validation (2026-12-07, D-101)
+
+Authorized by the owner after green local tests and CI on the frozen extract_v3 (commit 4333c25, prompt SHA-256 d50bb974…): one regression run on the frozen 43-chunk sample and one validation run on the fresh 44-chunk sample (owner-corrected gold, frozen beforehand, SHA-256 7d074d18…9ab6: 109 required and 47 optional edges, 18 chunks without required edges). Strict ZDR, Azure only, 18 requests per minute; at most $0.10 more, enforced by the ledger. extract_v3 was designed from the regression failures only and was not changed after either run.
+
+| Run | Precision | Recall | Schema-valid | Truncated | Evidence verbatim |
+|---|---:|---:|---:|---:|---:|
+| Regression, `extract_v2` + mentions (§9) | 0.62 (83/134) | 0.81 (83/102) | 42/43 | 1 | — |
+| Regression, `extract_v3` model only | 0.83 (76/92) | 0.75 (76/102) | 43/43 | 0 | 98/98 |
+| Regression, `extract_v3` + mentions | 0.83 (78/94) | 0.76 (78/102) | 43/43 | 0 | 100/100 |
+| **Validation, `extract_v3` + mentions** | **0.70 (64/92)** | **0.59 (64/109)** | **44/44** | **0** | **102/102** |
+
+Validation per edge type (TP/FP/FN): DISCUSSES 51/18/27, SPECIFIES 10/4/3, REFERENCES 2/0/11, DEPENDS_ON 1/6/1, TARGETS 0/0/3, SUPERSEDES none expected. Optional edges matched 10 of 47 (DISCUSSES 9/43, SPECIFIES 1/4). Mentions added nothing on this sample (the model returned every numbered mention). Rejected by the validator: 4 of 106 proposed edges (one TARGETS without the upgrade in its evidence, one self-edge, one parenthetical concept, one numberless proposal).
+
+**The targets (precision ≥ 0.85, schema validity ≥ 99%, valid evidence 100%) are met for schema validity and evidence, not for precision; recall fell.** Failure classes on the validation sample (recorded, not tuned):
+- *DEPENDS_ON vs REFERENCES* (6 FP + 6 FN, VB09, VB16): the model types "deploys BIP 141/143/147" and "as required by BIP65" as dependencies; the owner's annotation is REFERENCES. Without this one disagreement precision would be 0.74.
+- *Under-emitted citations* in specification text: REFERENCES 2 of 13 (VB06, VB07, VB16).
+- *TARGETS 0 of 3*: VB02's summary line "DFI FOCIL (EIP-7805) for Glamsterdam; CFI for Hegota" became DISCUSSES only; v3's stricter stage wording made the model more conservative.
+- *Concepts*: 16 FP (proposal nicknames such as ePBS, BPO, quick slots taken as concepts; descriptive names) and 17 FN; upgrades missed 8 times (Heze, I-Star, Jstar, Amsterdam, Hegota).
+- VB17 "gas repricing" (required) is reachable only with longer evidence than its 3-word heading (v3's 6-word rule).
+
+What v3 fixed on both samples: no devnet or testnet Upgrade and no malformed proposal identity among the 200 accepted edges (the timestamp-joined `EIP-80451:12:44` in VB02 gave no proposal; `EIP-8045` came from its correctly written mention); no truncation (largest response 1,477 output tokens).
+
+**Cost:** regression $0.006423 (93,290 input, 7,363 output tokens), validation $0.008320 (108,060 / 8,314); 87 calls, all served by Azure, no 429s. Ledger $0.275665 → **$0.290415**; remaining under the $1 key limit ≈ $0.71.
+
+**Production projection (dry run, configuration B, `extract_v3`):** 870 versions, 9,638 calls, ≈ 21.6 M estimated input tokens (the prompt is longer), 180 output tokens per call (v3's measured mean): **≈ $3.0** (≈ $3.2 with the measured native-token ratio), **≈ 8.9 h** at 18 requests per minute; ledger reservations up to $12.34. Still above the key's remaining budget: an owner decision.

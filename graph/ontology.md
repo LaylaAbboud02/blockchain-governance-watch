@@ -50,4 +50,6 @@ Contributor identity comes from labels as the sources print them, without any di
 - **Different people with the same full name** in one namespace would be merged; nothing in the sources distinguishes them.
 - **Pipe affiliations** (`Ahmad Bitar | Nethermind`) are not stripped, and handles versus real names (`draganrakita` vs `Dragan Rakita`) are not linked: these stay separate nodes.
 - Labels are never linked across namespaces (a BIP author, a BitcoinTalk user and a call speaker), and initials are kept as written (`Karim T.`).
+- **Initials and affiliations (ER26, rejected by the owner 2026-12-08):** `Karim T.` and `Karim T. (matkt)` merge because the initial counts as a second name word; the owner judged this ambiguous. The merge remains in the production graph until a rule change is approved (an initial would no longer count as a name word).
+- **Upgrade names from machine transcripts** are taken as spoken and transcribed: `Glamstadom`, `Glam Center`, `Gram Slam`, `Hecota`, `Fushaka` and dozens more become separate Upgrade nodes (at least 56 of 220 in production). Upgrade keys are normalized but never fuzzy-matched; no alias list of known upgrades exists yet.
 - Speaker attribution itself depends on the machine transcript's turn labels; a mislabelled turn gives a wrong PARTICIPATED_IN edge that no rule can detect.

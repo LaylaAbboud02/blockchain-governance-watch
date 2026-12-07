@@ -163,6 +163,11 @@ type Rejection struct {
 type Result struct {
 	Edges    []Edge      `json:"edges"`
 	Rejected []Rejection `json:"rejected"`
+	// Aliased are valid edges merged into an edge of Edges only by a
+	// reviewed upgrade alias (their written upgrade names had different
+	// keys before upgrade_aliases_v1). They are not counted as edges; the
+	// graph keeps their evidence on the merged edge, as before the alias.
+	Aliased []Edge `json:"aliased,omitempty"`
 }
 
 // BuildMessages builds the extraction request for one chunk; the model input
@@ -251,20 +256,39 @@ func Validate(raw string, c Chunk, docKey string) (Result, error) {
 		return Result{}, &ai.Error{Class: ai.ClassBadResponse, Message: "extraction response is not valid JSON for the schema", Err: err}
 	}
 	res := Result{Edges: []Edge{}, Rejected: []Rejection{}}
-	seen := map[string]bool{}
+	seen, written := map[string]bool{}, map[string]bool{}
 	for _, rawEdge := range resp.Edges {
 		e, reason := validateEdge(rawEdge, c, docKey)
 		if reason != "" {
 			res.Rejected = append(res.Rejected, Rejection{Reason: reason, Raw: rawEdge})
 			continue
 		}
+		w := e.writtenKey()
 		if seen[e.CanonicalKey()] {
+			if !written[w] {
+				res.Aliased = append(res.Aliased, e)
+				written[w] = true
+			}
 			continue
 		}
-		seen[e.CanonicalKey()] = true
+		seen[e.CanonicalKey()], written[w] = true, true
 		res.Edges = append(res.Edges, e)
 	}
 	return res, nil
+}
+
+// writtenKey is CanonicalKey with each upgrade keyed by its written name
+// without the reviewed aliases: two edges with the same CanonicalKey but
+// different written keys were distinct edges before upgrade_aliases_v1.
+func (e Edge) writtenKey() string {
+	key := func(n Node) string {
+		if n.Type != "Upgrade" {
+			return n.Key
+		}
+		eco, _, _ := strings.Cut(n.Key, ":")
+		return eco + ":" + slug(Fold(n.Name))
+	}
+	return strings.Join([]string{e.Type, key(e.Source), key(e.Target), e.Stage, e.State, e.Role}, "|")
 }
 
 func validateEdge(data json.RawMessage, c Chunk, docKey string) (Edge, string) {

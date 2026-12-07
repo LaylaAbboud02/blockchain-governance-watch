@@ -190,7 +190,7 @@ func (x *Extractor) ExtractVersion(ctx context.Context, jobID int64, p Payload, 
 		if err != nil {
 			return res, err
 		}
-		var model []extract.Edge
+		var model, aliased []extract.Edge
 		switch cached.finish {
 		case "length":
 			res.Truncated++
@@ -210,8 +210,23 @@ func (x *Extractor) ExtractVersion(ctx context.Context, jobID int64, p Payload, 
 			for k, n := range dropped {
 				res.PolicyDropped[k] += n
 			}
+			// Edges merged only by a reviewed upgrade alias keep their
+			// evidence on the merged model edge (as before the alias).
+			aliased, _ = pol.Filter(r.Aliased, v.site)
 		}
-		for _, e := range extract.Combine(mentions, model) {
+		combined := extract.Combine(mentions, model)
+		modelKeys := map[string]bool{}
+		for _, e := range combined {
+			if e.Method == extract.MethodModel {
+				modelKeys[e.CanonicalKey()] = true
+			}
+		}
+		for _, e := range aliased {
+			if modelKeys[e.CanonicalKey()] {
+				combined = append(combined, e)
+			}
+		}
+		for _, e := range combined {
 			ev := Evidence{Edge: e, ChunkID: sc.id, Date: date}
 			if e.Method == extract.MethodModel {
 				ev.ExtractionID, ev.Model, ev.Prompt = cached.id, p.Model, p.Prompt

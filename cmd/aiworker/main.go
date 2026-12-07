@@ -13,6 +13,7 @@ package main
 import (
 	"context"
 	"errors"
+	"flag"
 	"fmt"
 	"log/slog"
 	"os"
@@ -42,6 +43,13 @@ import (
 const shutdownTimeout = 30 * time.Second
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "key-status" {
+		if err := keyStatus(os.Args[2:]); err != nil {
+			fmt.Fprintln(os.Stderr, "aiworker key-status:", err)
+			os.Exit(1)
+		}
+		return
+	}
 	if len(os.Args) > 1 && os.Args[1] == "probe" {
 		if err := probe(os.Args[2:]); err != nil {
 			fmt.Fprintln(os.Stderr, "aiworker probe:", err)
@@ -53,6 +61,22 @@ func main() {
 		slog.Error("ai-worker exited with error", "error", err)
 		os.Exit(1)
 	}
+}
+
+// keyStatus prints the key limit and account credits (no model call).
+func keyStatus(args []string) error {
+	fs := flag.NewFlagSet("key-status", flag.ContinueOnError)
+	need := fs.Float64("need", 0, "fail unless the key and the account have at least this much left (USD)")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	aiCfg, err := ai.LoadConfig(os.Getenv)
+	if err != nil {
+		return fmt.Errorf("loading AI config: %w", err)
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	return aiprobe.KeyStatus(ctx, os.Stdout, aiCfg, *need)
 }
 
 // probe runs the synthetic endpoint verification (package aiprobe).

@@ -16,7 +16,6 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/ai"
-	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/ai/openrouter"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/aijobs"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/aiprobe"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/chunk"
@@ -35,7 +34,6 @@ import (
 //	aictl graph-extract -skip-done -batch-max-usd 0.60              # dry run of the next bounded batch
 //	aictl graph-extract ... -execute [-max-usd 0.50]                # submit one job per version
 //	aictl graph-verify [-since RFC3339] [-budget 4.50]              # integrity, provenance, coverage, audit, spending
-//	aictl key-status [-need 0.60]                                    # key limit and account credits (no model call)
 //	aictl graph-entities -out cases.json [-csv review.csv] [-sample s.json -prompt extract_v3]
 func graphCmd(ctx context.Context, name string, args []string, out io.Writer, pool *pgxpool.Pool, cfg config.Config, aiCfg ai.Config) error {
 	fs := flag.NewFlagSet(name, flag.ContinueOnError)
@@ -52,7 +50,6 @@ func graphCmd(ctx context.Context, name string, args []string, out io.Writer, po
 	batchMax := fs.Float64("batch-max-usd", 0, "graph-extract: bound the batch's worst-case reservation (versions in site order)")
 	since := fs.String("since", "", "graph-verify: audit model calls settled since this RFC 3339 time")
 	budget := fs.Float64("budget", 0, "graph-verify: fail when the ledger exceeds this amount (0: AI_BUDGET_USD)")
-	need := fs.Float64("need", 0, "key-status: fail unless the key and the account have at least this much left")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -109,8 +106,6 @@ func graphCmd(ctx context.Context, name string, args []string, out io.Writer, po
 			return fmt.Errorf("graph verification failed: %s", strings.Join(rep.Failures, "; "))
 		}
 		return nil
-	case "key-status":
-		return keyStatus(ctx, out, aiCfg, *need)
 	case "graph-entities":
 		if *outPath == "" {
 			return errors.New("-out is required")
@@ -285,35 +280,4 @@ func populate(ctx context.Context, out io.Writer, pool *pgxpool.Pool, aiCfg ai.C
 	}
 	return write(out, fmt.Sprintf("Deterministic graph: %d versions written (%d structured, %d mention edges, %d evidence rows); %d already enriched by model extraction (kept); %d obsolete; %d not indexed\n",
 		written, structured, mentions, evidence, enriched, obsolete, notIndexed))
-}
-
-// keyStatus reports the OpenRouter key's limit and the account's credits.
-func keyStatus(ctx context.Context, out io.Writer, aiCfg ai.Config, need float64) error {
-	if aiCfg.OpenRouterKey == "" {
-		return errors.New("no OpenRouter key configured")
-	}
-	ks, err := openrouter.New(aiCfg.OpenRouterURL, aiCfg.OpenRouterKey).Key(ctx)
-	if err != nil {
-		return err
-	}
-	f := func(v *float64) string {
-		if v == nil {
-			return "n/a"
-		}
-		return fmt.Sprintf("$%.4f", *v)
-	}
-	msg := fmt.Sprintf("Key: limit %s, used $%.4f, remaining %s; account credits %s, used %s\n", f(ks.LimitUSD), ks.UsageUSD, f(ks.RemainingUSD),
-		f(ks.CreditsUSD), f(ks.CreditsUsedUSD))
-	if err := write(out, msg); err != nil {
-		return err
-	}
-	if need > 0 {
-		if ks.RemainingUSD != nil && *ks.RemainingUSD < need {
-			return fmt.Errorf("the key has $%.4f left, less than the $%.4f needed", *ks.RemainingUSD, need)
-		}
-		if ks.CreditsUSD != nil && ks.CreditsUsedUSD != nil && *ks.CreditsUSD-*ks.CreditsUsedUSD < need {
-			return fmt.Errorf("the account has $%.4f of credits left, less than the $%.4f needed", *ks.CreditsUSD-*ks.CreditsUsedUSD, need)
-		}
-	}
-	return nil
 }

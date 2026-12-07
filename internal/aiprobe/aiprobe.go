@@ -391,3 +391,37 @@ func write(out io.Writer, s string) error {
 	_, err := io.WriteString(out, s)
 	return err
 }
+
+// KeyStatus reports the OpenRouter key's limit and the account's credits
+// ("aiworker key-status [-need USD]"; only the ai-worker image holds the
+// key). It makes no model call and prints no identifying field; with need
+// > 0 it fails unless both the key and the account have that much left.
+func KeyStatus(ctx context.Context, out io.Writer, aiCfg ai.Config, need float64) error {
+	if aiCfg.OpenRouterKey == "" {
+		return errors.New("no OpenRouter key configured")
+	}
+	ks, err := openrouter.New(aiCfg.OpenRouterURL, aiCfg.OpenRouterKey).Key(ctx)
+	if err != nil {
+		return err
+	}
+	f := func(v *float64) string {
+		if v == nil {
+			return "n/a"
+		}
+		return fmt.Sprintf("$%.4f", *v)
+	}
+	msg := fmt.Sprintf("Key: limit %s, used $%.4f, remaining %s; account credits %s, used %s\n", f(ks.LimitUSD), ks.UsageUSD, f(ks.RemainingUSD),
+		f(ks.CreditsUSD), f(ks.CreditsUsedUSD))
+	if err := write(out, msg); err != nil {
+		return err
+	}
+	if need > 0 {
+		if ks.RemainingUSD != nil && *ks.RemainingUSD < need {
+			return fmt.Errorf("the key has $%.4f left, less than the $%.4f needed", *ks.RemainingUSD, need)
+		}
+		if ks.CreditsUSD != nil && ks.CreditsUsedUSD != nil && *ks.CreditsUSD-*ks.CreditsUsedUSD < need {
+			return fmt.Errorf("the account has $%.4f of credits left, less than the $%.4f needed", *ks.CreditsUSD-*ks.CreditsUsedUSD, need)
+		}
+	}
+	return nil
+}

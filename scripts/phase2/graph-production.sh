@@ -8,7 +8,7 @@
 #   1. reads the ledger; stops when less than MIN_BATCH_USD of the
 #      application budget (BUDGET_USD, cumulative) is left;
 #   2. checks the OpenRouter key limit and account credits for the batch
-#      (aictl key-status; no model call);
+#      (aiworker key-status, where the key lives; no model call);
 #   3. plans the next batch: versions not yet done, in site order, while the
 #      batch's worst-case ledger reservation stays within BATCH_USD (the
 #      reservation gate is never bypassed: -max-usd equals that bound);
@@ -99,7 +99,7 @@ while :; do
 	fi
 	if [ "$(unfinished)" = "0" ]; then
 		n=$((batch + 1)); tag=$(printf '%03d' "$n")
-		aictl key-status -need "$bound" > "$RUN_DIR/batches/$tag-key.txt" 2>&1 || fail "credits or key limit: $(tail -1 "$RUN_DIR/batches/$tag-key.txt")"
+		"$COMPOSE" run --rm --no-deps ai-worker key-status -need "$bound" > "$RUN_DIR/batches/$tag-key.txt" 2>&1 || fail "credits or key limit: $(tail -1 "$RUN_DIR/batches/$tag-key.txt")"
 		aictl graph-extract -skip-done -batch-max-usd "$bound" > "$RUN_DIR/batches/$tag-plan.txt" 2>&1 || fail "planning batch $n: $(tail -1 "$RUN_DIR/batches/$tag-plan.txt")"
 		versions=$(sed -n 's/.*versions in this plan \([0-9]*\);.*/\1/p' "$RUN_DIR/batches/$tag-plan.txt")
 		[ -n "$versions" ] || fail "could not read the plan of batch $n"

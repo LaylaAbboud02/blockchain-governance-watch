@@ -81,6 +81,10 @@ type Hit struct {
 	VectorScore  float64      `json:"vector_score,omitempty"` // cosine similarity
 	FusedScore   float64      `json:"fused_score"`
 	InContext    bool         `json:"in_context"`
+	// Fact states the graph relationship this evidence supports (mode
+	// graph); Evidence is then the edge's stored supporting text.
+	Fact   string `json:"fact,omitempty"`
+	EdgeID int64  `json:"edge_id,omitempty"`
 }
 
 // Result is a ranked retrieval.

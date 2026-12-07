@@ -606,3 +606,11 @@ func num(v any) string {
 	}
 	return fmt.Sprint(v)
 }
+
+// NormalizeNode keys a name of the given node type by the ontology's
+// identity rules, as the validator does (graph retrieval matches question
+// text with it). It reports false when the name cannot be such a node.
+func NormalizeNode(typ, name, site string) (Node, bool) {
+	n, reason := normalize(typ, name, site)
+	return n, reason == ""
+}

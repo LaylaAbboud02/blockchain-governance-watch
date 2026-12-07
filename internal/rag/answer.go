@@ -61,6 +61,10 @@ func evidenceID(i int) string { return "E" + strconv.Itoa(i+1) }
 // forum quotations marked (renderEvidence). Every model input is redacted
 // (no e-mail addresses).
 func BuildMessages(question string, ctx []Hit) []ai.Message {
+	return buildMessages(answerInstructions, question, ctx)
+}
+
+func buildMessages(instructions, question string, ctx []Hit) []ai.Message {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Question: %s\n\nEvidence (%d items):\n", ai.Redact(question), len(ctx))
 	for i, h := range ctx {
@@ -72,7 +76,7 @@ func BuildMessages(question string, ctx []Hit) []ai.Message {
 		b.WriteString(renderEvidence(h))
 		b.WriteString("\n</evidence>\n")
 	}
-	return []ai.Message{{Role: "system", Content: answerInstructions}, {Role: "user", Content: b.String()}}
+	return []ai.Message{{Role: "system", Content: instructions}, {Role: "user", Content: b.String()}}
 }
 
 // modelAnswer is what the model returns.
@@ -105,6 +109,9 @@ type Citation struct {
 	// Snippet is the stored excerpt supporting the first claim that cites
 	// this source; each claim's own excerpts are in Claim.Support.
 	Snippet string `json:"snippet"`
+	// Fact and EdgeID identify a cited graph fact (mode graph).
+	Fact   string `json:"fact,omitempty"`
+	EdgeID int64  `json:"edge_id,omitempty"`
 }
 
 // Claim is one cited statement of an answer.
@@ -223,7 +230,7 @@ func Validate(raw string, question string, ctx []Hit) (validation, error) {
 				h := x.h
 				v.answer.Citations = append(v.answer.Citations, Citation{N: n, EvidenceID: x.id, ChunkID: h.ChunkID, VersionID: h.VersionID,
 					DocumentID: h.PageID, Version: h.Version, URL: h.URL, Title: h.Title, Site: h.Site, HeadingPath: h.HeadingPath,
-					Provenance: h.Provenance, Snippet: x.sup.Excerpt})
+					Provenance: h.Provenance, Snippet: x.sup.Excerpt, Fact: h.Fact, EdgeID: h.EdgeID})
 			}
 			x.sup.N = n
 			claim.Citations = append(claim.Citations, n)
@@ -369,7 +376,8 @@ func ExtractiveMock(req ai.ChatRequest) (string, error) {
 		lines := strings.Split(block[open+2:end], "\n")
 		text := lines[len(lines)-1]
 		for _, l := range lines { // the first real sentence, not a heading or quote marker
-			if !strings.HasPrefix(l, "Document: ") && !strings.HasPrefix(l, "Section: ") && !strings.HasPrefix(l, "<") && len(l) > 20 && strings.ContainsAny(l, ".!?") {
+			if !strings.HasPrefix(l, "Document: ") && !strings.HasPrefix(l, "Section: ") && !strings.HasPrefix(l, graphFactPrefix) &&
+				!strings.HasPrefix(l, "<") && len(l) > 20 && strings.ContainsAny(l, ".!?") {
 				text = l
 				break
 			}

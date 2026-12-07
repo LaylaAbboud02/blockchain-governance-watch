@@ -213,3 +213,25 @@ What v3 fixed on both samples: no devnet or testnet Upgrade and no malformed pro
 **Cost:** regression $0.006423 (93,290 input, 7,363 output tokens), validation $0.008320 (108,060 / 8,314); 87 calls, all served by Azure, no 429s. Ledger $0.275665 → **$0.290415**; remaining under the $1 key limit ≈ $0.71.
 
 **Production projection (dry run, configuration B, `extract_v3`):** 870 versions, 9,638 calls, ≈ 21.6 M estimated input tokens (the prompt is longer), 180 output tokens per call (v3's measured mean): **≈ $3.0** (≈ $3.2 with the measured native-token ratio), **≈ 8.9 h** at 18 requests per minute; ledger reservations up to $12.34. Still above the key's remaining budget: an owner decision.
+
+## 11. M2 production graph population (2026-12-07, D-102)
+
+The owner accepted extract_v3 **with documented limitations**: the independent precision target was not met. Production uses the conservative policy `graph_policy_v1` ([production-graph-policy.md](production-graph-policy.md)), and the quality gate is **not** claimed to have passed. The budget is $4.50 cumulative (application ledger) under a $5 key limit, with strict-ZDR Azure, 18 RPM and unchanged reservations.
+
+**Retrospective effect of the policy on the existing outputs (not validation; the validation results were already seen):**
+
+| Sample (extract_v3 + mentions) | Before policy | With graph_policy_v1 | Dropped |
+|---|---|---|---|
+| Regression, 43 chunks | P 0.83 (78/94), R 0.76 | P 0.84 (76/90), R 0.75 | 3 model DEPENDS_ON, 1 nickname concept |
+| Validation, 44 chunks | P 0.70 (64/92), R 0.59 | P 0.77 (63/82), R 0.58 | 7 model DEPENDS_ON, 3 nickname concepts |
+
+Production adds the BIP `Requires` dependencies deterministically. The samples score model and mention edges only, so their DEPENDS_ON recall shows 0/2.
+
+**Steps and checks:**
+1. Backup `../bgw-phase2-backups/phase2-db-20261207c/bgw_p2-before-production-graph.dump` (185 MB, SHA-256 d7c824fa…). Restored into a disposable `bgw_p2_restore_test`: identical corpus fingerprint; database dropped afterwards.
+2. Deterministic pass over all 870 current versions, no calls: 6,172 structured and 1,562 mention edges, 7,734 evidence rows; 2,278 nodes and 6,668 edges. The verification gate stopped two earlier attempts before any paid call, on two integrity defects that are now fixed: mention evidence split a no-break space, and 5-digit mistranscribed proposal numbers produced identities.
+3. Key limit $5 with $4.73 remaining; account credits sufficient.
+4. Initial bounded batch: 33 BIP versions and 152 calls, $0.021334. It was interrupted mid-batch by TERM and resumed: the interrupted jobs requeued, 2 responses were reused from the cache, and the one call caught before sending was released as `not_sent`. Verification passed: 152/152 served by Azure with generation IDs, 0 inputs paid twice, 0 truncated, 0 schema-invalid, 0 failed jobs, no obsolete evidence, every span equal to its supporting text. All 7,734 deterministic evidence rows were kept after enrichment, and the corpus fingerprint is unchanged. Policy drops: 18 model DEPENDS_ON.
+5. Continuous unattended run from batch 2 ($0.60 worst-case bound per batch; `../bgw-phase2-production-20261207/`: `run.log`, `STATUS`, `checkpoint`, `batches/NNN-{key,plan,submit,verify}.txt`, `failures.log`).
+
+**Projection from measured cost:** $0.00014 per call, so ≈ $1.35 for the 9,638 calls (the dry-run estimate of ≈ $3.0 overstates input tokens), ≈ 8.9 h at 18 RPM.

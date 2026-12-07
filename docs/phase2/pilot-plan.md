@@ -167,3 +167,23 @@ These projections use the pilot's measured averages: about 1,075 input and 109 o
 - embeddings ≈ $0.15;
 - extraction ≈ $1.6–2.3;
 - evaluation answers ≈ $0.15.
+
+## 9. M2 Batch A: extract_v2 regression and revised projection (2026-12-07, D-100)
+
+Authorized by the owner: one `extract_v2` run on the frozen 43-chunk gold set (at most $0.10 more, within the cumulative $1). It is a **regression test**, not validation: the prompt was revised after reading the pilot's failures on these chunks. Gold set and `extract_v1` results unchanged.
+
+| Run | Precision | Recall | Schema-valid |
+|---|---:|---:|---:|
+| `extract_v1` (pilot, rescored with this build: identical) | 0.78 (36/46) | 0.35 (36/102) | 42/43 |
+| deterministic numbered mentions only | 1.00 (32/32) | 0.31 (32/102) | — |
+| `extract_v2` model only | 0.62 (82/133) | 0.80 (82/102) | 42/43 |
+| `extract_v2` + mentions (combined, as in production) | 0.62 (83/134) | 0.81 (83/102) | 42/43 |
+
+- **Improved:** SUPERSEDES 3/3 with correct direction; SPECIFIES 4/7 (was 0); TARGETS 11/12, 1 false stage (was 3); DISCUSSES 61/72 (was 19); optional edges 9/26 matched.
+- **New failure:** concept over-generation. 33 of the 51 false positives are DISCUSSES → Concept (5 more are SPECIFIES); 7 are devnet or testnet names returned as Upgrades.
+- **Truncation:** one genuine-negative BIP chunk ran away to the 2,000-token cap; it was recorded as truncated and gave no edges. 5 of 43 responses exceeded the old 800-token cap.
+- **Cost:** $0.008433, 43 calls, 70,715 input and 11,963 output tokens, all served by Azure with generation IDs; no 429s. Ledger $0.275665.
+
+**Revised production projection (dry run, configuration B, `extract_v2`):** 870 versions, 9,638 content chunks, ≈ 16.4 M estimated input tokens (× 1.08 measured native ratio) and 278 output tokens per call: **≈ $3.1** and **≈ 8.9 h** at 18 requests per minute. This is about twice the M1 projection (longer prompt and more edges per chunk) and exceeds the OpenRouter key's $1 limit.
+
+Quality is to be measured on the fresh validation sample (44 configuration-B chunks, disjoint from the pilot pool, the samples, the development and the evaluation sources), after the owner's review and annotation.

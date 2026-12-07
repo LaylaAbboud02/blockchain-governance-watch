@@ -17,6 +17,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/aijobs"
+	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/graph"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/rag"
 )
 
@@ -235,6 +236,7 @@ type askBody struct {
 	Mode     string `json:"mode"`
 	Site     string `json:"site"`
 	Config   string `json:"config"`
+	Depth    int    `json:"depth"`
 }
 
 // ask submits a question as an ai-query job. It answers 202 at once with the
@@ -247,7 +249,7 @@ func (s *server) ask(w http.ResponseWriter, r *http.Request) {
 	dec := json.NewDecoder(io.LimitReader(r.Body, 16<<10))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&body); err != nil {
-		badRequest(w, r, "the body must be JSON: {\"question\": \"…\", \"mode\": \"rag\", \"site\": \"…\", \"config\": \"A\"}")
+		badRequest(w, r, "the body must be JSON: {\"question\": \"…\", \"mode\": \"rag\" or \"graph\", \"site\": \"…\", \"config\": \"A\", \"depth\": 2}")
 		return
 	}
 	text, err := queryText(body.Question, "question")
@@ -260,16 +262,24 @@ func (s *server) ask(w http.ResponseWriter, r *http.Request) {
 		badRequest(w, r, err.Error())
 		return
 	}
-	switch body.Mode {
+	mode := body.Mode
+	switch mode {
 	case "", "rag":
+		mode = "rag"
+		if body.Depth != 0 {
+			badRequest(w, r, "depth applies only to mode graph")
+			return
+		}
 	case "graph":
-		writeError(w, r, http.StatusNotImplemented, "mode_not_available", "mode graph (GraphRAG) is not available yet; use rag")
-		return
+		if _, err := graph.ClampDepth(body.Depth); err != nil {
+			badRequest(w, r, err.Error())
+			return
+		}
 	default:
 		badRequest(w, r, "mode must be rag or graph")
 		return
 	}
-	req := rag.Request{Query: text, Mode: "rag", Config: cfg}
+	req := rag.Request{Query: text, Mode: mode, Config: cfg, Depth: body.Depth}
 	if body.Site != "" {
 		req.Sites = []string{body.Site}
 	}

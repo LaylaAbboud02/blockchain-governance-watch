@@ -134,6 +134,9 @@ func TestAIRequestValidation(t *testing.T) {
 		{"POST", "/ask", `{"question": ""}`},
 		{"POST", "/ask", `{"question": "x", "unknown": 1}`},
 		{"POST", "/ask", `{"question": "x", "mode": "other"}`},
+		{"POST", "/ask", `{"question": "x", "mode": "graph", "depth": 4}`},
+		{"POST", "/ask", `{"question": "x", "mode": "graph", "depth": -1}`},
+		{"POST", "/ask", `{"question": "x", "depth": 2}`},
 		{"GET", "/ask/abc", ""},
 	}
 	for _, c := range cases {
@@ -141,8 +144,16 @@ func TestAIRequestValidation(t *testing.T) {
 			t.Errorf("%s %s %s: %d %s", c.method, c.target, c.body, rec.Code, rec.Body)
 		}
 	}
-	if rec := a.asViewer(t, "POST", "/ask", `{"question": "x", "mode": "graph"}`); rec.Code != http.StatusNotImplemented {
-		t.Errorf("graph mode: %d", rec.Code)
+	// Mode graph is submitted as an ask job with its depth.
+	ai := newFakeAI()
+	g := newAIAPI(t, ai)
+	if rec := g.asViewer(t, "POST", "/ask", `{"question": "Who authored what BIP 342 requires?", "mode": "graph", "depth": 3, "config": "B"}`); rec.Code != http.StatusAccepted {
+		t.Errorf("graph mode: %d %s", rec.Code, rec.Body)
+	} else if req := ai.submits[0].Payload.(rag.Request); req.Mode != "graph" || req.Depth != 3 || ai.submits[0].Kind != rag.KindAsk {
+		t.Errorf("graph request %+v", req)
+	}
+	if rec := g.asViewer(t, "POST", "/ask", `{"question": "x"}`); rec.Code != http.StatusAccepted || ai.submits[1].Payload.(rag.Request).Mode != "rag" {
+		t.Errorf("default mode: %d %+v", rec.Code, ai.submits[1].Payload)
 	}
 	if rec := a.do(t, "POST", "/ask", "", "", `{"question": "x"}`); rec.Code != http.StatusUnauthorized {
 		t.Errorf("anonymous ask: %d", rec.Code)

@@ -221,7 +221,7 @@ func newTestAPI(t *testing.T, creds *Credentials) *testAPI {
 	}}}
 	a.handler = NewRouter(Deps{Store: a.store, Inspector: a.inspector, Enqueuer: noEnqueue{},
 		RedisPing: func(context.Context) error { return a.redisErr }, Registry: registry, Accounts: accounts,
-		MaxRetry: 3, TaskTimeouts: queue.NewTaskTimeouts(30*time.Second, time.Minute), AI: finishedAI(creds)})
+		MaxRetry: 3, TaskTimeouts: queue.NewTaskTimeouts(30*time.Second, time.Minute), AI: finishedAI(creds), Graph: &fakeGraph{}})
 	return a
 }
 
@@ -290,6 +290,8 @@ var routes = []route{
 	{"POST", "/ask", "/ask", `{"question":"Who wrote BIP 341?"}`, RoleViewer},
 	{"GET", "/ask/{id}", "/ask/1", "", RoleViewer},
 	{"GET", "/ask/{id}/events", "/ask/1/events", "", RoleViewer},
+	{"GET", "/graph/nodes", "/graph/nodes?q=taproot", "", RoleViewer},
+	{"GET", "/graph/nodes/{id}/neighbors", "/graph/nodes/1/neighbors?depth=2", "", RoleViewer},
 	{"GET", "/dlq", "/dlq", "", RoleAdmin},
 	{"POST", "/dlq/{id}/retry", "/dlq/5/retry", "", RoleAdmin},
 }

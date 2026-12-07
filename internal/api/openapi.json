@@ -38,6 +38,10 @@
     {
       "name": "ai",
       "description": "Hybrid search and cited question answering (Phase 2). Every model call runs as a queued job on the ai-worker, never in the API."
+    },
+    {
+      "name": "graph",
+      "description": "Knowledge graph (GraphRAG, Phase 2)."
     }
   ],
   "security": [
@@ -1027,7 +1031,7 @@
             "basicAuth": []
           }
         ],
-        "description": "Submits a question as a job on the ai-query queue and answers 202 at once with its status and events URLs (or waits up to wait seconds). The answer cites only retrieved chunks; citations to anything else are removed, and if the sources do not contain the answer the job returns answerable=false with the insufficient-evidence message.",
+        "description": "Submits a question as a job on the ai-query queue and answers 202 at once with its status and events URLs (or waits up to wait seconds). mode rag answers from hybrid-retrieved chunks; mode graph (GraphRAG) also matches the question's entities in the knowledge graph, walks their neighbourhood (depth 1 to 3, default 2) over current evidence and gives the best-ranked facts, each with its stored supporting text, to the same answer model within the same context budget; the result then includes the matched entities and the supporting subgraph. The answer cites only provided chunks or graph facts; citations to anything else are removed, and if the sources do not contain the answer the job returns answerable=false with the insufficient-evidence message.",
         "parameters": [
           {
             "$ref": "#/components/parameters/Wait"
@@ -1074,17 +1078,7 @@
             }
           },
           "400": {
-            "description": "Invalid body, question, site, config, mode or wait (code invalid_request).",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "501": {
-            "description": "mode graph is not available yet (code mode_not_available).",
+            "description": "Invalid body, question, site, config, mode, depth or wait (code invalid_request).",
             "content": {
               "application/json": {
                 "schema": {
@@ -1222,6 +1216,149 @@
                 }
               }
             }
+          }
+        }
+      }
+    },
+    "/graph/nodes": {
+      "get": {
+        "summary": "Search graph nodes",
+        "tags": [
+          "graph"
+        ],
+        "x-required-role": "viewer",
+        "security": [
+          {
+            "basicAuth": []
+          }
+        ],
+        "description": "Finds knowledge-graph nodes by name, normalized key, alias or title (case and diacritics folded): exact matches first, then prefixes, then substrings, each by number of edges.",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 50,
+              "default": 20
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "503": {
+            "$ref": "#/components/responses/AIUnavailable"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "200": {
+            "description": "Matching nodes.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "query": {
+                      "type": "string"
+                    },
+                    "nodes": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/GraphNode"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Missing or invalid q or limit (code invalid_request).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/graph/nodes/{id}/neighbors": {
+      "get": {
+        "summary": "A node's neighbourhood with evidence",
+        "tags": [
+          "graph"
+        ],
+        "x-required-role": "viewer",
+        "security": [
+          {
+            "basicAuth": []
+          }
+        ],
+        "description": "Walks up to depth hops (WITH RECURSIVE, both directions) from the node over edges that have current evidence and returns at most 200 edges, nearer and better supported first, each with up to three pieces of its evidence (source URL, version, chunk span or field path, supporting text).",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ID"
+          },
+          {
+            "name": "depth",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 3,
+              "default": 1
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "503": {
+            "$ref": "#/components/responses/AIUnavailable"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "200": {
+            "description": "The subgraph.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Subgraph"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid node ID or depth (code invalid_request).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
           }
         }
       }
@@ -1366,7 +1503,7 @@
         }
       },
       "AIUnavailable": {
-        "description": "API accounts or AI jobs are not configured (code auth_not_configured or ai_unavailable).",
+        "description": "API accounts, AI jobs or the knowledge graph are not configured (code auth_not_configured, ai_unavailable or graph_unavailable).",
         "content": {
           "application/json": {
             "schema": {
@@ -2791,7 +2928,7 @@
       },
       "Citation": {
         "type": "object",
-        "description": "A numbered source; URL and snippet come from the stored chunk, never from the model.",
+        "description": "A numbered source; URL and snippet come from the stored chunk or the stored supporting text of a graph fact, never from the model.",
         "properties": {
           "n": {
             "type": "integer"
@@ -2831,6 +2968,14 @@
           },
           "snippet": {
             "type": "string"
+          },
+          "fact": {
+            "type": "string",
+            "description": "The cited graph relationship (mode graph only)."
+          },
+          "edge_id": {
+            "type": "integer",
+            "description": "The cited graph edge (mode graph only)."
           }
         }
       },
@@ -2927,6 +3072,9 @@
                 "type": "integer"
               }
             }
+          },
+          "graph": {
+            "$ref": "#/components/schemas/GraphContext"
           }
         },
         "required": [
@@ -3020,7 +3168,7 @@
               "graph"
             ],
             "default": "rag",
-            "description": "graph (GraphRAG) answers 501 until Milestone 2."
+            "description": "rag (chunks) or graph (GraphRAG: graph facts plus chunks)."
           },
           "site": {
             "type": "string",
@@ -3037,6 +3185,291 @@
               "B"
             ],
             "description": "Chunk configuration (default: the active one)."
+          },
+          "depth": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 3,
+            "description": "Graph traversal depth for mode graph (default 2); not allowed with mode rag."
+          }
+        }
+      },
+      "GraphNode": {
+        "type": "object",
+        "required": [
+          "id",
+          "type",
+          "key",
+          "name",
+          "depth"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "Proposal",
+              "Contributor",
+              "Concept",
+              "Upgrade",
+              "DeveloperCall",
+              "ForumThread"
+            ]
+          },
+          "key": {
+            "type": "string",
+            "description": "Normalized identity key (graph/ontology.md)."
+          },
+          "name": {
+            "type": "string"
+          },
+          "props": {
+            "type": "object"
+          },
+          "url": {
+            "type": "string",
+            "description": "The page of a document's own node."
+          },
+          "depth": {
+            "type": "integer"
+          },
+          "seed": {
+            "type": "boolean"
+          }
+        }
+      },
+      "GraphEvidence": {
+        "type": "object",
+        "description": "One current piece of evidence: the latest version of a page that is not removed.",
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "url": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "site": {
+            "type": "string"
+          },
+          "document_id": {
+            "type": "integer"
+          },
+          "document_version_id": {
+            "type": "integer"
+          },
+          "version": {
+            "type": "integer"
+          },
+          "chunk_id": {
+            "type": "integer"
+          },
+          "source_kind": {
+            "type": "string",
+            "enum": [
+              "structured_metadata",
+              "spec_text",
+              "forum_post",
+              "forum_quote",
+              "transcript_machine",
+              "editorial_ai"
+            ]
+          },
+          "method": {
+            "type": "string",
+            "enum": [
+              "structured",
+              "mention",
+              "model"
+            ]
+          },
+          "supporting_text": {
+            "type": "string"
+          },
+          "span_start": {
+            "type": "integer"
+          },
+          "span_end": {
+            "type": "integer"
+          },
+          "field_path": {
+            "type": "string"
+          },
+          "quoted": {
+            "type": "boolean"
+          },
+          "mentions": {
+            "type": "integer"
+          },
+          "stage": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string"
+          },
+          "date": {
+            "type": "string",
+            "format": "date"
+          },
+          "model": {
+            "type": "string"
+          },
+          "prompt_version": {
+            "type": "string"
+          }
+        }
+      },
+      "GraphEdge": {
+        "type": "object",
+        "required": [
+          "id",
+          "type",
+          "source",
+          "target",
+          "evidence"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "AUTHORED",
+              "DEPENDS_ON",
+              "SUPERSEDES",
+              "REFERENCES",
+              "DISCUSSES",
+              "SPECIFIES",
+              "TARGETS",
+              "PARTICIPATED_IN"
+            ]
+          },
+          "source": {
+            "type": "integer"
+          },
+          "target": {
+            "type": "integer"
+          },
+          "stage": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string"
+          },
+          "mention_count": {
+            "type": "integer"
+          },
+          "quoted_only": {
+            "type": "boolean"
+          },
+          "evidence_count": {
+            "type": "integer"
+          },
+          "evidence": {
+            "type": "array",
+            "maxItems": 3,
+            "items": {
+              "$ref": "#/components/schemas/GraphEvidence"
+            }
+          },
+          "depth": {
+            "type": "integer"
+          }
+        }
+      },
+      "Subgraph": {
+        "type": "object",
+        "required": [
+          "seeds",
+          "depth",
+          "nodes",
+          "edges",
+          "truncated"
+        ],
+        "properties": {
+          "seeds": {
+            "type": "array",
+            "items": {
+              "type": "integer"
+            }
+          },
+          "depth": {
+            "type": "integer"
+          },
+          "nodes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GraphNode"
+            }
+          },
+          "edges": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GraphEdge"
+            }
+          },
+          "truncated": {
+            "type": "boolean",
+            "description": "More edges were reachable than returned (at most 200)."
+          }
+        }
+      },
+      "GraphContext": {
+        "type": "object",
+        "description": "The graph part of a mode graph answer.",
+        "properties": {
+          "entities": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "node": {
+                  "$ref": "#/components/schemas/GraphNode"
+                },
+                "text": {
+                  "type": "string"
+                },
+                "via": {
+                  "type": "string",
+                  "enum": [
+                    "key",
+                    "alias"
+                  ]
+                }
+              }
+            }
+          },
+          "depth": {
+            "type": "integer"
+          },
+          "reachable_edges": {
+            "type": "integer"
+          },
+          "facts_in_context": {
+            "type": "integer"
+          },
+          "fact_tokens": {
+            "type": "integer"
+          },
+          "cited_edges": {
+            "type": "array",
+            "items": {
+              "type": "integer"
+            }
+          },
+          "subgraph": {
+            "$ref": "#/components/schemas/Subgraph"
           }
         }
       }

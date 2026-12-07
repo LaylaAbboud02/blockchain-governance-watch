@@ -261,3 +261,29 @@ pre.raw { max-height: 32rem; white-space: pre-wrap; word-break: break-all; font-
 .citation { padding: 0.6rem 0; border-top: 1px solid #e3e6ea; }
 .cite-n { font-weight: 600; margin-right: 0.3rem; }
 .citation .snippet { margin: 0.3rem 0; padding-left: 0.8rem; border-left: 3px solid #d6dbe1; color: #2b313a; }
+
+/* Knowledge graph view (Phase 2, GraphRAG) */
+.graph-figure { margin: 0 0 1rem; }
+.graph-svg { width: 100%; max-width: 760px; height: auto; display: block; margin: 0 auto; background: #fbfbfd; border: 1px solid #e3e5ea; border-radius: 6px; }
+.graph-edge { stroke: #9aa3b2; stroke-width: 1.2; }
+.graph-edge-cited { stroke: #d9480f; stroke-width: 3; }
+.graph-edges a:hover .graph-edge, .graph-edges a:focus .graph-edge { stroke: #1c3faa; stroke-width: 3; }
+.graph-edge-label { font-size: 8px; fill: #6b7280; text-anchor: middle; }
+.graph-node { stroke: #fff; stroke-width: 1.5; }
+.graph-node-seed { stroke: #111827; stroke-width: 2.5; }
+.graph-node-label { font-size: 10px; fill: #111827; text-anchor: middle; }
+.graph-node-Proposal { fill: #2563eb; background: #2563eb; }
+.graph-node-Upgrade { fill: #d97706; background: #d97706; }
+.graph-node-Concept { fill: #059669; background: #059669; }
+.graph-node-Contributor { fill: #7c3aed; background: #7c3aed; }
+.graph-node-DeveloperCall { fill: #db2777; background: #db2777; }
+.graph-node-ForumThread { fill: #0891b2; background: #0891b2; }
+.graph-legend { display: block; margin-top: .25rem; }
+.graph-key { display: inline-block; width: .7rem; height: .7rem; border-radius: 50%; margin: 0 .2rem 0 .6rem; vertical-align: middle; }
+.graph-edges-list > li { margin-bottom: .75rem; }
+.graph-edge-row:target { background: #fff7d6; }
+.graph-edge-row-cited { border-left: 3px solid #d9480f; padding-left: .5rem; }
+.graph-evidence { margin: .25rem 0 0; }
+.edge-type { font-family: ui-monospace, monospace; font-size: .85em; background: #eef1f6; padding: 0 .3rem; border-radius: 3px; }
+.badge { font-size: .75em; background: #fde68a; color: #78350f; padding: 0 .35rem; border-radius: 3px; }
+.graph-results li { margin: .2rem 0; }

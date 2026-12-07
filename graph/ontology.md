@@ -30,7 +30,7 @@ Ecosystems: `bitcoin` (bips.dev, bitcointalk.org) and `ethereum` (forkcast.org).
 
 ## Provenance (every node and edge)
 
-Each piece of evidence records: chunk ID, document ID and version ID, source URL, supporting text, source span (character offsets in the stored block text) or structured field path (e.g. `fields.requires[0]`), `source_kind` (`structured_metadata`, `spec_text`, `forum_post`, `forum_quote`, `transcript_machine`, `editorial_ai`), modality, the relevant date (call date, post date, BIP assigned date) and, for model output, the extraction model and prompt version. Supporting text must match the stored source after deterministic whitespace normalization; generated prefixes, enrichment and redaction markers are never evidence.
+Each piece of evidence records: chunk ID, document ID and version ID, source URL, supporting text, source span (byte offsets in the stored chunk evidence text, which the chunk's `source_spans` map to the block text) or structured field path (e.g. `fields.requires[0]`), `source_kind` (`structured_metadata`, `spec_text`, `forum_post`, `forum_quote`, `transcript_machine`, `editorial_ai`), modality, the relevant date (call date, post date, BIP assigned date) and, for model output, the extraction model and prompt version. Supporting text must match the stored source after deterministic whitespace normalization; generated prefixes, enrichment and redaction markers are never evidence.
 
 ## Extraction and validation rules
 
@@ -38,4 +38,5 @@ Each piece of evidence records: chunk ID, document ID and version ID, source URL
 2. The model receives one chunk with its heading context and returns JSON validated against a strict schema of these types; invalid JSON, unknown types, a source/target type not allowed for the edge, or a supporting span not found in the chunk are rejected and logged.
 3. Forum opinions and AI-generated Forkcast summaries keep their `source_kind`; answers must present them as such, never as confirmed facts.
 4. When a page gets a new version, the evidence of its old version is removed and edges left without evidence are deleted (assignment Part C.5).
-5. Entity-resolution merges beyond exact normalized keys are listed for the 20-merge hand check.
+5. Entity resolution is conservative (D-100): only the normalized keys above identify an entity; there is no fuzzy or model-based merging. Merges of differing spellings and near misses kept separate are listed for the 20-case hand check (`aictl graph-entities`).
+6. Explicitly numbered proposal mentions (`BIP 341`, `EIP-7805`) in call and forum chunks become DISCUSSES edges deterministically (D-100), with quotation attribution; a mention never creates any other relationship.

@@ -73,7 +73,7 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		return status(ctx, out, pool, aiCfg)
 	case "extract-sample", "extract-run", "extract-score", "extract-check":
 		return extractCmd(ctx, args[0], args[1:], out, pool, cfg, aiCfg)
-	case "graph-extract", "graph-entities", "graph-populate", "graph-verify":
+	case "graph-extract", "graph-entities", "graph-populate", "graph-verify", "graph-rebuild":
 		return graphCmd(ctx, args[0], args[1:], out, pool, cfg, aiCfg)
 	}
 	return fmt.Errorf("unknown command %q", args[0])

@@ -157,6 +157,11 @@ func Verify(ctx context.Context, pool *pgxpool.Pool, since string, budgetUSD flo
 		FROM cur`, JobKind, PolicyVersion).Scan(&eligible, &withGraph, &enriched); err != nil {
 		return r, err
 	}
+	drift, err := IdentityDrift(ctx, pool)
+	if err != nil {
+		return r, err
+	}
+	r.add("nodes not under the current identity rules", fmt.Sprintf("%d", len(drift)), len(drift) > 0)
 	r.add("coverage: current versions with graph evidence", fmt.Sprintf("%d of %d", withGraph, eligible), false)
 	r.add("coverage: versions enriched by the model", fmt.Sprintf("%d of %d", enriched, eligible), false)
 	var nodes, edges, evidence, modelEv int64

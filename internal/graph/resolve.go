@@ -153,6 +153,11 @@ func mergeRule(typ string, names []string) (string, string) {
 		}
 		return "contributor-case-space", "same namespace; case and whitespace folded"
 	case "Upgrade":
+		for _, n := range names[1:] {
+			if compact(extract.Fold(n)) != compact(extract.Fold(names[0])) {
+				return "upgrade-transcription-alias", "same ecosystem; reviewed alias of a transcription variant (" + extract.UpgradeAliasVersion + ")"
+			}
+		}
 		for _, n := range names {
 			if extract.Fold(n) != n {
 				return "upgrade-diacritics", "same ecosystem; diacritics transliterated"

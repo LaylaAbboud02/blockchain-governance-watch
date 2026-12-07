@@ -34,6 +34,7 @@ import (
 //	aictl graph-extract -skip-done -batch-max-usd 0.60              # dry run of the next bounded batch
 //	aictl graph-extract ... -execute [-max-usd 0.50]                # submit one job per version
 //	aictl graph-verify [-since RFC3339] [-budget 4.50]              # integrity, provenance, coverage, audit, spending
+//	aictl graph-rebuild [-execute]                                  # identity corrections from the cache, never a model call
 //	aictl graph-entities -out cases.json [-csv review.csv] [-sample s.json -prompt extract_v3]
 func graphCmd(ctx context.Context, name string, args []string, out io.Writer, pool *pgxpool.Pool, cfg config.Config, aiCfg ai.Config) error {
 	fs := flag.NewFlagSet(name, flag.ContinueOnError)
@@ -106,6 +107,8 @@ func graphCmd(ctx context.Context, name string, args []string, out io.Writer, po
 			return fmt.Errorf("graph verification failed: %s", strings.Join(rep.Failures, "; "))
 		}
 		return nil
+	case "graph-rebuild":
+		return rebuild(ctx, out, pool, aiCfg, *execute)
 	case "graph-entities":
 		if *outPath == "" {
 			return errors.New("-out is required")
@@ -280,4 +283,79 @@ func populate(ctx context.Context, out io.Writer, pool *pgxpool.Pool, aiCfg ai.C
 	}
 	return write(out, fmt.Sprintf("Deterministic graph: %d versions written (%d structured, %d mention edges, %d evidence rows); %d already enriched by model extraction (kept); %d obsolete; %d not indexed\n",
 		written, structured, mentions, evidence, enriched, obsolete, notIndexed))
+}
+
+// rebuild applies the current identity rules to the stored graph: it lists
+// the nodes the rules would key differently and the current versions that
+// hold them (dry run), and with execute rewrites those versions from the
+// extraction cache (graph.Rebuild), then moves the contributor labels that
+// now belong to another node. It runs only in the mock configuration, so no
+// provider key is loaded, and the extractor is cache-only: a missing cached
+// response fails that version instead of calling a model.
+func rebuild(ctx context.Context, out io.Writer, pool *pgxpool.Pool, aiCfg ai.Config, execute bool) error {
+	if aiCfg.Provider != "mock" {
+		return fmt.Errorf("graph-rebuild runs only with AI_PROVIDER=mock (it never calls a model); provider is %q", aiCfg.Provider)
+	}
+	drift, err := graph.IdentityDrift(ctx, pool)
+	if err != nil {
+		return err
+	}
+	versions, err := graph.AffectedVersions(ctx, pool, drift)
+	if err != nil {
+		return err
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "Identity rules: contributor initials (ER26), %s\n", extract.UpgradeAliasVersion)
+	for _, d := range drift {
+		if d.Alias != "" {
+			fmt.Fprintf(&b, "  %s %s: label %q -> %s\n", d.Type, d.Key, d.Alias, d.NewKey)
+		} else {
+			fmt.Fprintf(&b, "  %s %s -> %s\n", d.Type, d.Key, d.NewKey)
+		}
+	}
+	fmt.Fprintf(&b, "Nodes or labels not under the current rules: %d; current versions to rebuild from the cache: %d\n", len(drift), len(versions))
+	if !execute {
+		b.WriteString("Dry run: nothing was changed. Add -execute to rebuild these versions (cache only, no model call).\n")
+		return write(out, b.String())
+	}
+	x := &graph.Extractor{Pool: pool, Cfg: aiCfg, CacheOnly: true, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	results, err := graph.Rebuild(ctx, x, versions)
+	failed, hits, evidence := 0, 0, 0
+	for _, r := range results {
+		line, _ := json.Marshal(r)
+		b.Write(append(line, '\n'))
+		if r.Error != "" {
+			failed++
+		}
+		hits += r.Result.CacheHits
+		evidence += r.Result.Write.Evidence
+	}
+	if err != nil {
+		_ = write(out, b.String())
+		return err
+	}
+	moved, kept, err := graph.MoveStaleContributorAliases(ctx, pool)
+	if err != nil {
+		_ = write(out, b.String())
+		return err
+	}
+	for _, d := range moved {
+		fmt.Fprintf(&b, "label %q moved from %s to %s\n", d.Alias, d.Key, d.NewKey)
+	}
+	for _, d := range kept {
+		fmt.Fprintf(&b, "label %q kept on %s: %s does not hold it\n", d.Alias, d.Key, d.NewKey)
+	}
+	after, err := graph.IdentityDrift(ctx, pool)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(&b, "Rebuilt %d of %d versions from the cache (%d cached responses reused, 0 model calls, %d evidence rows written); %d failed; nodes or labels not under the current rules now: %d\n",
+		len(results)-failed, len(versions), hits, evidence, failed, len(after))
+	if err := write(out, b.String()); err != nil {
+		return err
+	}
+	if failed > 0 || len(after) > 0 {
+		return fmt.Errorf("rebuild incomplete: %d versions failed, %d nodes or labels still drift", failed, len(after))
+	}
+	return nil
 }

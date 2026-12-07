@@ -82,6 +82,9 @@ type Extractor struct {
 	Ledger   *aijobs.Ledger
 	Cfg      ai.Config
 	Logger   *slog.Logger
+	// CacheOnly makes a missing cached response an error (ErrCacheMiss)
+	// instead of a model call: identity rebuilds never spend.
+	CacheOnly bool
 }
 
 // Handler is the aijobs handler of extraction jobs.
@@ -263,6 +266,9 @@ func (x *Extractor) response(ctx context.Context, jobID int64, c extract.Chunk, 
 	}
 	if !errors.Is(err, pgx.ErrNoRows) {
 		return r, err
+	}
+	if x.CacheOnly {
+		return r, fmt.Errorf("chunk %d: %w", sc.id, ErrCacheMiss)
 	}
 	in := 0
 	for _, m := range msgs {

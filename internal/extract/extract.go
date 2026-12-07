@@ -23,10 +23,12 @@ import (
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/ai"
 )
 
-// PromptVersion identifies the extraction prompt and schema.
-const PromptVersion = "extract_v1"
+// PromptVersion identifies the extraction prompt and schema. extract_v1 (the
+// pilot's prompt) is kept in prompts/ as the record of the frozen pilot run;
+// extract_v2 revises it after the pilot's documented failures (D-100).
+const PromptVersion = "extract_v2"
 
-//go:embed prompts/extract_v1.md
+//go:embed prompts/extract_v2.md
 var instructions string
 
 // Edge types. The model may propose only LLMEdgeTypes; the others come from
@@ -90,6 +92,9 @@ type Chunk struct {
 	Evidence         string
 	// QuoteRanges are the evidence byte ranges inside forum quotations.
 	QuoteRanges [][2]int
+	// DocKey is the node key of the chunk's own document (BIP-341,
+	// forkcast:acdc/166, bitcointalk:123).
+	DocKey string
 }
 
 // Node is a typed, keyed entity.
@@ -114,6 +119,10 @@ type Edge struct {
 	EvStart, EvEnd int    `json:"-"`
 	Field          string `json:"field,omitempty"`
 	SourceKind     string `json:"source_kind"`
+	// Method is how the edge was found (structured, mention or model);
+	// Mentions counts a mention edge's occurrences in the chunk.
+	Method   string `json:"method,omitempty"`
+	Mentions int    `json:"mentions,omitempty"`
 }
 
 // CanonicalKey identifies an edge for comparison and deduplication.
@@ -134,12 +143,38 @@ type Result struct {
 }
 
 // BuildMessages builds the extraction request for one chunk; the model input
-// is redacted and the chunk is delimited as data.
+// is redacted, the chunk is delimited as data and each forum quotation is
+// wrapped in <quoted_text> (the markers are never part of evidence).
 func BuildMessages(c Chunk) []ai.Message {
 	var b strings.Builder
-	fmt.Fprintf(&b, "Document: %s\nSite: %s (%s)\nSection: %s\nSource kind: %s\n\n<chunk>\n%s\n</chunk>\n",
-		ai.Redact(c.Title), c.Site, docType(c.Site), ai.Redact(strings.Join(c.HeadingPath, " > ")), c.Provenance, ai.Redact(c.Evidence))
+	self := docType(c.Site)
+	if self == "Proposal" && c.DocKey != "" {
+		self = strings.Replace(c.DocKey, "-", " ", 1) + " (a Proposal: SPECIFIES, DEPENDS_ON, REFERENCES and SUPERSEDES edges from this text start here)"
+	}
+	fmt.Fprintf(&b, "Document: %s\nThis document: %s\nSite: %s\nSection: %s\nSource kind: %s\n\n<chunk>\n%s\n</chunk>\n",
+		ai.Redact(c.Title), self, c.Site, ai.Redact(strings.Join(c.HeadingPath, " > ")), c.Provenance, markQuotes(c))
 	return []ai.Message{{Role: "system", Content: instructions}, {Role: "user", Content: b.String()}}
+}
+
+const quoteOpen, quoteClose = "<quoted_text>", "</quoted_text>"
+
+// markQuotes is the redacted chunk text with each forum quotation wrapped
+// in quotation markers.
+func markQuotes(c Chunk) string {
+	var b strings.Builder
+	pos := 0
+	for _, q := range c.QuoteRanges {
+		if q[0] < pos || q[1] > len(c.Evidence) || q[0] >= q[1] {
+			continue
+		}
+		b.WriteString(ai.Redact(c.Evidence[pos:q[0]]))
+		b.WriteString(quoteOpen)
+		b.WriteString(ai.Redact(c.Evidence[q[0]:q[1]]))
+		b.WriteString(quoteClose)
+		pos = q[1]
+	}
+	b.WriteString(ai.Redact(c.Evidence[pos:]))
+	return b.String()
 }
 
 // Schema returns the strict JSON schema of a response.
@@ -235,7 +270,7 @@ func validateEdge(data json.RawMessage, c Chunk, docKey string) (Edge, string) {
 	case r.Role != "" && r.Role != "headliner":
 		return Edge{}, "unknown role " + r.Role
 	}
-	e := Edge{Type: r.Type, Stage: r.Stage, State: r.State, Role: r.Role, SourceKind: c.Provenance, Field: ""}
+	e := Edge{Type: r.Type, Stage: r.Stage, State: r.State, Role: r.Role, SourceKind: c.Provenance, Method: MethodModel}
 	var reason string
 	if r.Type == Discusses {
 		if r.Source.Type != docType(c.Site) {
@@ -251,7 +286,9 @@ func validateEdge(data json.RawMessage, c Chunk, docKey string) (Edge, string) {
 	if e.Source.Key == e.Target.Key {
 		return Edge{}, "an edge cannot connect a node to itself"
 	}
-	start, end, ok := findEvidence(c.Evidence, r.Evidence)
+	// Quotation markers are input markup, not chunk text.
+	quote := strings.NewReplacer(quoteOpen, " ", quoteClose, " ").Replace(r.Evidence)
+	start, end, ok := findEvidence(c.Evidence, quote)
 	if !ok {
 		return Edge{}, "evidence is not a quote from the chunk"
 	}
@@ -331,7 +368,7 @@ func conceptSlug(name string) string {
 			words[n-1] = strings.TrimSuffix(last, "s")
 		}
 	}
-	return slug(strings.Join(words, " "))
+	return slug(Fold(strings.Join(words, " ")))
 }
 
 // normalize keys a node by the ontology's identity rules.
@@ -354,7 +391,11 @@ func normalize(typ, name, site string) (Node, string) {
 		}
 		return Node{Type: typ, Key: "concept:" + s, Name: name}, ""
 	case "Upgrade":
-		return Node{Type: typ, Key: ecosystem(site) + ":" + slug(name), Name: name}, ""
+		s := slug(Fold(name))
+		if s == "" {
+			return Node{}, fmt.Sprintf("upgrade %q has no name", name)
+		}
+		return Node{Type: typ, Key: ecosystem(site) + ":" + s, Name: name}, ""
 	}
 	if !slices.Contains(nodeTypes, typ) {
 		return Node{}, "unknown node type " + typ

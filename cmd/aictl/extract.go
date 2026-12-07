@@ -40,7 +40,10 @@ func extractCmd(ctx context.Context, name string, args []string, out io.Writer, 
 	execute := fs.Bool("execute", false, "submit the pilot jobs (default: dry run)")
 	maxUSD := fs.Float64("max-usd", 0, "with a real provider: the most this run may cost")
 	details := fs.String("details", "", "extract-score: write per-chunk matches and discrepancies to this JSON file")
-	exclude := fs.String("exclude", "", "extract-check: comma-separated JSON files whose URLs and version IDs the sample must not use")
+	exclude := fs.String("exclude", "", "extract-check, extract-sample: comma-separated JSON files whose URLs and version IDs the sample must not use")
+	prompt := fs.String("prompt", extract.PromptVersion, "extract-score: prompt version of the results to score, or none (no model output)")
+	validation := fs.Bool("validation", false, "extract-sample: draw the fresh validation sample (ValidationStrata, all documents, new seed); use with -config B -limit 0 -exclude")
+	mentions := fs.Bool("mentions", false, "extract-score: add the deterministic numbered-proposal mentions to the model output (combined score)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -53,7 +56,17 @@ func extractCmd(ctx context.Context, name string, args []string, out io.Writer, 
 		if err != nil {
 			return err
 		}
-		s, err := extract.BuildSample(ctx, pool, versions, split(*configs), extract.DefaultStrata, *maxTokens)
+		opt := extract.SampleOptions{Strata: extract.DefaultStrata, MaxTokens: *maxTokens}
+		if *validation {
+			// The fresh validation sample: every eligible document except the
+			// excluded ones, configuration B, one seed, at most 2 chunks per
+			// document, item IDs starting with V.
+			opt = extract.SampleOptions{Strata: extract.ValidationStrata, MaxTokens: *maxTokens, Seed: "m2-validation-1", PerVersion: 2, IDPrefix: "V"}
+		}
+		if opt.Exclude, err = loadExclusions(*exclude); err != nil {
+			return err
+		}
+		s, err := extract.BuildSample(ctx, pool, versions, split(*configs), opt)
 		if err != nil {
 			return err
 		}
@@ -72,18 +85,9 @@ func extractCmd(ctx context.Context, name string, args []string, out io.Writer, 
 	}
 	switch name {
 	case "extract-check":
-		ex := extract.Exclusions{URLs: map[string]bool{}, Versions: map[int64]bool{}}
-		for _, path := range split(*exclude) {
-			e, err := extract.LoadExclusions(path)
-			if err != nil {
-				return err
-			}
-			for u := range e.URLs {
-				ex.URLs[u] = true
-			}
-			for v := range e.Versions {
-				ex.Versions[v] = true
-			}
+		ex, err := loadExclusions(*exclude)
+		if err != nil {
+			return err
 		}
 		rep, err := extract.CheckSample(ctx, pool, &s, ex)
 		if err != nil {
@@ -117,7 +121,7 @@ func extractCmd(ctx context.Context, name string, args []string, out io.Writer, 
 			for _, m := range extract.BuildMessages(c) {
 				in += ai.EstimateTokens(m.Content)
 			}
-			est += aiCfg.Extract.CostUSD(in*5/4, 800)
+			est += aiCfg.Extract.CostUSD(in*5/4, extract.MaxOutputTokens)
 			refs = append(refs, it.Ref)
 		}
 		report := fmt.Sprintf("%d chunks; model %s (%s, reasoning %q, routing %v); estimated at most $%.4f\n",
@@ -143,7 +147,7 @@ func extractCmd(ctx context.Context, name string, args []string, out io.Writer, 
 		created, reset := 0, 0
 		for _, ref := range refs {
 			_, isNew, wasReset, err := runner.SubmitOrReset(ctx, aijobs.NewJob{Kind: extract.JobKind, Queue: aijobs.QueueIndex, Payload: ref,
-				MaxAttempts: aiCfg.MaxAttempts, DedupeKey: extract.DedupeKey(ref, aiCfg.Extract.Model), CreatedBy: "aictl"})
+				MaxAttempts: aiCfg.MaxAttempts, DedupeKey: extract.DedupeKey(ref, aiCfg.Extract.Model, extract.PromptVersion), CreatedBy: "aictl"})
 			if err != nil {
 				return err
 			}
@@ -160,17 +164,26 @@ func extractCmd(ctx context.Context, name string, args []string, out io.Writer, 
 		results := map[string]extract.PilotResult{}
 		pending := 0
 		for _, it := range s.Items {
-			var state string
-			var raw []byte
-			err := pool.QueryRow(ctx, `SELECT state, coalesce(result, 'null') FROM ai_jobs WHERE dedupe_key = $1`,
-				extract.DedupeKey(it.Ref, aiCfg.Extract.Model)).Scan(&state, &raw)
-			if err != nil || state != aijobs.StateSucceeded {
-				pending++
-				continue
+			r := extract.PilotResult{SchemaValid: true, PromptVersion: "none"}
+			if *prompt != "none" {
+				var state string
+				var raw []byte
+				err := pool.QueryRow(ctx, `SELECT state, coalesce(result, 'null') FROM ai_jobs WHERE dedupe_key = $1`,
+					extract.DedupeKey(it.Ref, aiCfg.Extract.Model, *prompt)).Scan(&state, &raw)
+				if err != nil || state != aijobs.StateSucceeded {
+					pending++
+					continue
+				}
+				if err := json.Unmarshal(raw, &r); err != nil {
+					return err
+				}
 			}
-			var r extract.PilotResult
-			if err := json.Unmarshal(raw, &r); err != nil {
-				return err
+			if *mentions {
+				c, _, err := extract.Resolve(ctx, pool, it.Ref)
+				if err != nil {
+					return fmt.Errorf("%s: %w", it.ID, err)
+				}
+				r.Edges = extract.Combine(extract.Mentions(c), r.Edges)
 			}
 			results[it.ID] = r
 		}
@@ -188,7 +201,8 @@ func extractCmd(ctx context.Context, name string, args []string, out io.Writer, 
 			}
 		}
 		var b strings.Builder
-		fmt.Fprintf(&b, "Model %s, prompt %s: %d chunks, %d results (%d missing or unfinished)\n", aiCfg.Extract.Model, extract.PromptVersion, sc.Chunks, sc.Responses, pending)
+		fmt.Fprintf(&b, "Model %s, prompt %s, deterministic mentions %v: %d chunks, %d results (%d missing or unfinished)\n",
+			aiCfg.Extract.Model, *prompt, *mentions, sc.Chunks, sc.Responses, pending)
 		fmt.Fprintf(&b, "Schema-valid responses: %d of %d\nEdges proposed %d, accepted %d\n", sc.SchemaValid, sc.Responses, sc.Proposed, sc.Accepted)
 		fmt.Fprintf(&b, "Precision %.2f (%d of %d), recall %.2f (%d of %d)\n", sc.Precision(), sc.Total.TP, sc.Total.TP+sc.Total.FP,
 			sc.Recall(), sc.Total.TP, sc.Total.TP+sc.Total.FN)
@@ -215,4 +229,22 @@ func extractCmd(ctx context.Context, name string, args []string, out io.Writer, 
 		return write(out, b.String())
 	}
 	return fmt.Errorf("unknown command %q", name)
+}
+
+// loadExclusions merges the exclusions of comma-separated JSON files.
+func loadExclusions(paths string) (extract.Exclusions, error) {
+	ex := extract.Exclusions{URLs: map[string]bool{}, Versions: map[int64]bool{}}
+	for _, path := range split(paths) {
+		e, err := extract.LoadExclusions(path)
+		if err != nil {
+			return ex, err
+		}
+		for u := range e.URLs {
+			ex.URLs[u] = true
+		}
+		for v := range e.Versions {
+			ex.Versions[v] = true
+		}
+	}
+	return ex, nil
 }

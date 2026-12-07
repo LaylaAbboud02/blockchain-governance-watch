@@ -1,0 +1,117 @@
+package extract
+
+import (
+	"strings"
+	"testing"
+)
+
+func TestMentionsFindNumberedProposals(t *testing.T) {
+	ev := "Decisions\nFOCIL (EIP-7805) moved to SFI. eip7805 again, and ERC #20 is unrelated. EIP 7732 was discussed.\n" +
+		"BIPs 9 and 8 are not prefixed numbers; EIP-0042a is not a mention.\nAlso see EIP-7805."
+	c := Chunk{Site: "forkcast", Title: "ACDC #166", Provenance: "editorial_ai", Evidence: ev, DocKey: "forkcast:acdc/166"}
+	got := Mentions(c)
+	want := []struct {
+		key, evidence string
+		n             int
+	}{
+		{"EIP-7805", "FOCIL (EIP-7805) moved to SFI.", 3},
+		{"ERC-20", "eip7805 again, and ERC #20 is unrelated.", 1},
+		{"EIP-7732", "EIP 7732 was discussed.", 1},
+	}
+	if len(got) != len(want) {
+		t.Fatalf("mentions %+v", got)
+	}
+	for i, w := range want {
+		e := got[i]
+		if e.Type != Discusses || e.Source.Key != c.DocKey || e.Target.Key != w.key || e.Evidence != w.evidence || e.Mentions != w.n ||
+			e.Method != MethodMention || e.QuotedOnly || e.SourceKind != "editorial_ai" || ev[e.EvStart:e.EvEnd] != e.Evidence {
+			t.Errorf("mention %d: %+v, want %+v", i, e, w)
+		}
+	}
+	// A mention edge validates like a model edge: its evidence is chunk text.
+	if _, _, ok := findEvidence(ev, got[0].Evidence); !ok {
+		t.Error("mention evidence not found in the chunk")
+	}
+	// Specification text: citations are typed by the model, never as mentions.
+	if m := Mentions(Chunk{Site: "bips", Evidence: "This builds on BIP 340.", DocKey: "BIP-341"}); m != nil {
+		t.Errorf("spec mentions %+v", m)
+	}
+}
+
+func TestMentionsKeepQuoteAttribution(t *testing.T) {
+	ev := "Quote from: alice on May 1, 2024\nBIP 119 is better. BIP 118 too.\nI disagree about BIP 118. Fine."
+	q := strings.Index(ev, "\nI disagree")
+	c := Chunk{Site: "bitcointalk", Title: "Covenants", Provenance: "forum_post", Evidence: ev, DocKey: "bitcointalk:5", QuoteRanges: [][2]int{{0, q}}}
+	got := Mentions(c)
+	if len(got) != 2 {
+		t.Fatalf("mentions %+v", got)
+	}
+	quoted, own := got[0], got[1]
+	if quoted.Target.Key != "BIP-119" || !quoted.QuotedOnly || quoted.SourceKind != "forum_quote" || quoted.Evidence != "BIP 119 is better." {
+		t.Errorf("quoted-only mention %+v", quoted)
+	}
+	// Mentioned in the quotation first and in the poster's own text later:
+	// not quoted only, evidence from the poster's own words.
+	if own.Target.Key != "BIP-118" || own.QuotedOnly || own.SourceKind != "forum_post" || own.Evidence != "I disagree about BIP 118." || own.Mentions != 2 {
+		t.Errorf("own-text mention %+v", own)
+	}
+	if quoteCoverage(ev, own.EvStart, own.EvEnd, c.QuoteRanges) != quoteNone || quoteCoverage(ev, quoted.EvStart, quoted.EvEnd, c.QuoteRanges) != quoteAll {
+		t.Error("evidence crosses a quotation boundary")
+	}
+}
+
+func TestMentionEvidenceIsBounded(t *testing.T) {
+	long := strings.Repeat("word ", 100) + "EIP-4844 " + strings.Repeat("more ", 100)
+	c := Chunk{Site: "forkcast", Provenance: "transcript_machine", Evidence: long, DocKey: "forkcast:acde/1"}
+	got := Mentions(c)
+	if len(got) != 1 || len(got[0].Evidence) > maxMentionEvidence || !strings.Contains(got[0].Evidence, "EIP-4844") ||
+		strings.HasPrefix(got[0].Evidence, " ") || long[got[0].EvStart:got[0].EvEnd] != got[0].Evidence {
+		t.Errorf("bounded evidence %q", got[0].Evidence)
+	}
+}
+
+func TestCombinePrefersDeterministicEdges(t *testing.T) {
+	det := []Edge{{Type: Discusses, Source: Node{Key: "d"}, Target: Node{Key: "EIP-1"}, Method: MethodMention}}
+	model := []Edge{
+		{Type: Discusses, Source: Node{Key: "d"}, Target: Node{Key: "EIP-1"}, Method: MethodModel},
+		{Type: Targets, Source: Node{Key: "EIP-1"}, Target: Node{Key: "ethereum:x"}, Stage: "scheduled", Method: MethodModel},
+	}
+	got := Combine(det, model)
+	if len(got) != 2 || got[0].Method != MethodMention || got[1].Type != Targets {
+		t.Errorf("combined %+v", got)
+	}
+}
+
+func TestIdentityFoldsDiacritics(t *testing.T) {
+	a, _ := normalize("Upgrade", "Hegotá", "forkcast")
+	b, _ := normalize("Upgrade", "hegota", "forkcast")
+	if a.Key != "ethereum:hegota" || a.Key != b.Key || a.Name != "Hegotá" {
+		t.Errorf("upgrade keys %+v %+v", a, b)
+	}
+	if k := ContributorKey("forkcast-speaker", "Łukasz Rozmej (Nethermind)"); k != "forkcast-speaker:lukasz rozmej" {
+		t.Errorf("contributor key %q", k)
+	}
+	if ContributorKey("bitcointalk", "Łukasz") == ContributorKey("forkcast-speaker", "Łukasz") {
+		t.Error("contributors merged across namespaces")
+	}
+}
+
+func TestBuildMessagesMarksQuotationsAndStripsMarkersFromEvidence(t *testing.T) {
+	ev := "Quote from: alice on May 1, 2024\nBIP 119 is better.\nI agree."
+	q := strings.Index(ev, "\nI agree")
+	c := Chunk{Site: "bitcointalk", Title: "T", Provenance: "forum_post", Evidence: ev, QuoteRanges: [][2]int{{0, q}}, DocKey: "bitcointalk:5"}
+	user := BuildMessages(c)[1].Content
+	if !strings.Contains(user, "<quoted_text>Quote from: alice on May 1, 2024\nBIP 119 is better.</quoted_text>\nI agree.") ||
+		!strings.Contains(user, "This document: ForumThread") {
+		t.Errorf("user message %q", user)
+	}
+	raw := `{"edges":[` + edge("DISCUSSES", "ForumThread", "this", "Proposal", "BIP 119", "", "", "", "<quoted_text>Quote from: alice on May 1, 2024 BIP 119 is better.</quoted_text>") + `]}`
+	res, err := Validate(raw, c, c.DocKey)
+	if err != nil || len(res.Edges) != 1 || !res.Edges[0].QuotedOnly || strings.Contains(res.Edges[0].Evidence, "quoted_text") {
+		t.Errorf("validated %+v %v", res, err)
+	}
+	spec := BuildMessages(Chunk{Site: "bips", Title: "BIP 341", Evidence: "x", DocKey: "BIP-341"})[1].Content
+	if !strings.Contains(spec, "This document: BIP 341 (a Proposal") {
+		t.Errorf("spec message %q", spec)
+	}
+}

@@ -9,14 +9,19 @@ import (
 )
 
 // ContributorKey is a namespaced contributor key (bip-author, bitcointalk or
-// forkcast-speaker): case-folded, parenthetical suffixes removed, spaces
-// collapsed. Names are never merged across namespaces (D-96). Diacritics are
-// kept as stored; transliteration is a Milestone 2 entity-resolution step.
+// forkcast-speaker): case-folded, diacritics transliterated, parenthetical
+// suffixes removed, whitespace collapsed. Names are never merged across
+// namespaces (D-96) and never by first name alone.
 func ContributorKey(namespace, name string) string {
+	return namespace + ":" + ContributorName(name)
+}
+
+// ContributorName is the normalized name part of a contributor key.
+func ContributorName(name string) string {
 	if i := strings.IndexByte(name, '('); i > 0 {
 		name = name[:i]
 	}
-	return namespace + ":" + strings.Join(strings.Fields(strings.ToLower(name)), " ")
+	return strings.Join(strings.Fields(strings.ToLower(Fold(name))), " ")
 }
 
 var (
@@ -33,7 +38,7 @@ func FromDocument(site, url, title string, fields map[string]any, blocks []docum
 	var out []Edge
 	seen := map[string]bool{}
 	add := func(e Edge) {
-		e.SourceKind = "structured_metadata"
+		e.SourceKind, e.Method = "structured_metadata", MethodStructured
 		if k := e.CanonicalKey(); !seen[k] {
 			seen[k] = true
 			out = append(out, e)

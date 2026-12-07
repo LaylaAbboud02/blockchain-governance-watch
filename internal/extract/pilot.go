@@ -40,6 +40,7 @@ type PilotResult struct {
 	PromptVersion string      `json:"prompt_version"`
 	SchemaValid   bool        `json:"schema_valid"`
 	SchemaError   string      `json:"schema_error,omitempty"`
+	Truncated     bool        `json:"truncated,omitempty"` // the response hit MaxOutputTokens
 	Edges         []Edge      `json:"edges"`
 	Rejected      []Rejection `json:"rejected"`
 	Usage         ai.Usage    `json:"usage"`
@@ -98,18 +99,20 @@ func Resolve(ctx context.Context, pool *pgxpool.Pool, ref ChunkRef) (Chunk, stri
 			out.QuoteRanges = append(out.QuoteRanges, [2]int{sp.EvStart, sp.EvEnd})
 		}
 	}
-	return out, DocumentKey(s.site, s.url, s.fields), nil
+	out.DocKey = DocumentKey(s.site, s.url, s.fields)
+	return out, out.DocKey, nil
 }
 
-// maxOutputTokens bounds one extraction response.
-const maxOutputTokens = 800
+// MaxOutputTokens bounds one extraction response. The pilot's 800 truncated
+// a dense chunk (XA09); a truncated response is recorded, never parsed.
+const MaxOutputTokens = 2000
 
 // Request is the chat request of one extraction. The synthetic endpoint
 // probe (aictl probe) sends exactly this shape.
 func Request(cfg ai.Config, msgs []ai.Message) ai.ChatRequest {
 	temp := 0.0 // dropped for models that do not accept it (cfg.Extract.Params)
 	return ai.ChatRequest{Model: cfg.Extract.Model, Route: cfg.Extract.Route, Params: cfg.Extract.Params, Messages: msgs, Schema: Schema(),
-		Reasoning: cfg.Extract.Reasoning, MaxTokens: maxOutputTokens, Temperature: &temp}
+		Reasoning: cfg.Extract.Reasoning, MaxTokens: MaxOutputTokens, Temperature: &temp}
 }
 
 // Run extracts one chunk (the pilot job handler's work).
@@ -124,7 +127,7 @@ func (p *Pilot) Run(ctx context.Context, jobID int64, ref ChunkRef) (PilotResult
 	for _, m := range msgs {
 		in += ai.EstimateTokens(m.Content)
 	}
-	r, err := p.Ledger.Reserve(ctx, jobID, "extract", p.Provider.Name(), p.Cfg.Extract.Model, p.Cfg.Extract.CostUSD(in*5/4, maxOutputTokens))
+	r, err := p.Ledger.Reserve(ctx, jobID, "extract", p.Provider.Name(), p.Cfg.Extract.Model, p.Cfg.Extract.CostUSD(in*5/4, MaxOutputTokens))
 	if err != nil {
 		return res, err
 	}
@@ -139,6 +142,10 @@ func (p *Pilot) Run(ctx context.Context, jobID int64, ref ChunkRef) (PilotResult
 		return res, err
 	}
 	res.Usage = resp.Usage
+	if resp.FinishReason == "length" {
+		res.Truncated, res.SchemaError = true, fmt.Sprintf("response truncated at %d output tokens", MaxOutputTokens)
+		return res, nil
+	}
 	v, err := Validate(resp.Content, c, docKey)
 	if err != nil {
 		res.SchemaError = err.Error() // recorded and counted, not retried: schema validity is a pilot metric
@@ -159,9 +166,10 @@ func (p *Pilot) Handler() aijobs.Handler {
 	}
 }
 
-// DedupeKey identifies one pilot extraction (chunk, model and prompt).
-func DedupeKey(ref ChunkRef, model string) string {
-	return fmt.Sprintf("%s:v%d:%s:c%d:o%d:%s:%s:%s", JobKind, ref.VersionID, ref.Config, ref.Chunker, ref.Ord, ref.ContentHash[:12], model, PromptVersion)
+// DedupeKey identifies one pilot extraction (chunk, model and prompt
+// version): results of an earlier prompt version stay in their own jobs.
+func DedupeKey(ref ChunkRef, model, promptVersion string) string {
+	return fmt.Sprintf("%s:v%d:%s:c%d:o%d:%s:%s:%s", JobKind, ref.VersionID, ref.Config, ref.Chunker, ref.Ord, ref.ContentHash[:12], model, promptVersion)
 }
 
 // ExpectedEdge is a hand-written expected relationship.

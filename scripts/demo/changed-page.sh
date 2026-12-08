@@ -4,8 +4,11 @@
 # page's graph evidence and removes the DEPENDS_ON edge it no longer
 # supports, while unchanged content comes from the caches.
 #
-#   EVIDENCE_DIR=../bgw-demo-evidence-<date> scripts/demo/changed-page.sh
+#   EVIDENCE_DIR=../bgw-demo-evidence-<date> [DEMO_PROJECT=bgw-demo-<suffix>] scripts/demo/changed-page.sh
 #
+# DEMO_PROJECT (default bgw-demo, always bgw-demo or bgw-demo-*) is also the
+# data environment (BGW_DATA_ENV), so a rehearsal and a recording can each
+# start from new volumes without removing earlier ones.
 # Isolation: Compose project bgw-demo (own containers, network, volumes and
 # data environment, ports 18090/18091 on 127.0.0.1), settings from
 # scripts/demo/changed-page.env only; the synthetic bench site in demo mode
@@ -26,7 +29,12 @@ set -euo pipefail
 
 HERE=$(cd "$(dirname "$0")" && pwd)
 REPO=$(cd "$HERE/../.." && pwd)
-PROJECT=bgw-demo
+PROJECT=${DEMO_PROJECT:-bgw-demo}
+case $PROJECT in bgw-demo | bgw-demo-[a-z0-9]*) ;; *)
+	echo "ERROR: DEMO_PROJECT must be bgw-demo or start with bgw-demo-" >&2
+	exit 1
+	;;
+esac
 die() {
 	echo "ERROR: $*" >&2
 	exit 1
@@ -48,10 +56,14 @@ if [ -n "${DEMO_REAL_STEP:-}" ]; then
 	DEMO_CAP_USD=${DEMO_CAP_USD:-0.025}
 fi
 
-# One stack at a time; never another project's data.
-for p in blockchain-governance-watch bgw-p2 bgw-m8; do
+# Never next to the Phase 2 production stack or the M8 demonstrations. The
+# Phase 1 PostgreSQL and Redis may keep running (their own volumes; only
+# memory is shared on a 2 GB Docker VM, and this stack starts no browser).
+for p in bgw-p2 bgw-m8; do
 	[ -z "$(docker ps -q --filter "label=com.docker.compose.project=$p")" ] || die "containers of project $p are running: stop them first"
 done
+[ -z "$(docker ps -q --filter "label=com.docker.compose.project=blockchain-governance-watch")" ] ||
+	echo "note: Phase 1 containers are running (left untouched)" >&2
 [ -z "$(docker volume ls -q --filter "label=com.docker.compose.project=$PROJECT")" ] && [ -z "$(docker volume ls -q --filter "name=^${PROJECT}_")" ] ||
 	die "volumes of $PROJECT exist: the demonstration starts from new volumes; removing them needs the owner's approval"
 
@@ -60,7 +72,8 @@ ENV_FILE=$EVIDENCE_DIR/.changed-page.env
 if [ ! -s "$ENV_FILE" ]; then
 	(
 		umask 077
-		cat "$HERE/changed-page.env"
+		grep -v '^BGW_DATA_ENV=' "$HERE/changed-page.env"
+		echo "BGW_DATA_ENV=$PROJECT"
 		echo "API_ADMIN_USER=demo-admin"
 		echo "API_ADMIN_PASSWORD=$(openssl rand -hex 16)"
 		echo "API_VIEWER_USER=demo-viewer"
@@ -87,7 +100,7 @@ aictl() {
 	local extra=()
 	[ -z "$REAL" ] || extra=(-max-usd "$DEMO_CAP_USD")
 	if [ "$1" = graph-verify ]; then extra=(); fi
-	real_env dc run --rm --no-deps aictl "$@" "${extra[@]}"
+	real_env dc run --rm --no-deps aictl "$@" ${extra[@]+"${extra[@]}"}
 }
 wait_ai() { # all AI jobs finished, none failed
 	local i
@@ -115,9 +128,17 @@ QUESTION="What share of blocks must signal for proposal 9003 to activate, and wh
 ask() { # NAME MODE
 	local body
 	body=$(jq -nc --arg q "$QUESTION" --arg m "$2" '{question: $q, mode: $m} + (if $m == "graph" then {depth: 2} else {} end)')
-	viewer -X POST -H 'Content-Type: application/json' -d "$body" "$API/ask?wait=120" >"$EVIDENCE_DIR/$1.json"
+	viewer -X POST -H 'Content-Type: application/json' -d "$body" "$API/ask?wait=30" >"$EVIDENCE_DIR/$1.json"
+	local id i
+	id=$(jq -r '.job_id // empty' "$EVIDENCE_DIR/$1.json")
+	[ -n "$id" ] || die "$1: no job ID: $(head -c 300 "$EVIDENCE_DIR/$1.json")"
+	for i in $(seq 90); do # unfinished after the wait: poll the job (at most 3 more minutes)
+		jq -e '.status | IN("succeeded", "failed", "canceled")' "$EVIDENCE_DIR/$1.json" >/dev/null && break
+		sleep 2
+		viewer "$API/ask/$id" >"$EVIDENCE_DIR/$1.json"
+	done
 	jq -e '.status == "succeeded"' "$EVIDENCE_DIR/$1.json" >/dev/null || die "$1: ask did not succeed: $(head -c 300 "$EVIDENCE_DIR/$1.json")"
-	log "$1: $(jq -r '.result.answer.text // .result.text // "" | .[0:300]' "$EVIDENCE_DIR/$1.json")"
+	log "$1: $(jq -r '.result.answer.answer // "" | .[0:300]' "$EVIDENCE_DIR/$1.json")"
 	log "$1 citations: $(jq -c '[.result.answer.citations[]? | {n, url, version, edge: .edge_id}]' "$EVIDENCE_DIR/$1.json")"
 }
 state() { # NAME: the graph and index state of page 9003 into the evidence
@@ -126,7 +147,7 @@ state() { # NAME: the graph and index state of page 9003 into the evidence
 		echo "-- versions per page"
 		sql "SELECT p.url, count(v.id) FROM pages p JOIN document_versions v ON v.page_id = p.id GROUP BY p.url ORDER BY p.url"
 		echo "-- current chunks of page 9003 (config, chunks)"
-		sql "SELECT c.config, count(*) FROM chunks c JOIN document_versions v ON v.id = c.document_version_id JOIN pages p ON p.id = v.page_id
+		sql "SELECT c.chunk_config, count(*) FROM chunks c JOIN document_versions v ON v.id = c.document_version_id JOIN pages p ON p.id = v.page_id
 			WHERE p.url LIKE '%/9003/' AND v.version = (SELECT max(version) FROM document_versions WHERE page_id = p.id) GROUP BY 1 ORDER BY 1"
 		echo "-- graph evidence of page 9003 by version and method"
 		sql "SELECT v.version, x.method, count(*) FROM graph_evidence x JOIN document_versions v ON v.id = x.document_version_id JOIN pages p ON p.id = v.page_id
@@ -149,7 +170,7 @@ done
 dc up -d postgres redis migrate api dispatcher worker bench-server >/dev/null || die "starting the stack failed"
 for i in $(seq 120); do curl -fsS "$API/health" >/dev/null 2>&1 && break; sleep 1; done
 curl -fsS "$API/health" >/dev/null || die "API not healthy"
-[ "$(dc exec -T postgres cat /var/lib/postgresql/data/bgw-data-env | tr -d '\r')" = bgw-demo ] || die "the database volume is not marked bgw-demo"
+[ "$(dc exec -T postgres cat /var/lib/postgresql/data/bgw-data-env | tr -d '\r')" = "$PROJECT" ] || die "the database volume is not marked $PROJECT"
 LEDGER0=$(ledger)
 WORKER_BUDGET=1
 if [ -n "$REAL" ]; then
@@ -157,8 +178,11 @@ if [ -n "$REAL" ]; then
 	log "real models: M4 step $DEMO_REAL_STEP opened, AI_BUDGET_USD=$WORKER_BUDGET (ledger $LEDGER0 + cap $DEMO_CAP_USD)"
 fi
 real_env dc up -d ai-worker >/dev/null || die "starting the ai-worker failed"
-sleep 3
-dc logs --no-color ai-worker 2>&1 | grep -q "DEMONSTRATION SITE ENABLED" || die "the ai-worker did not enable the demonstration site (gate)"
+for i in $(seq 60); do
+	dc logs --no-color ai-worker 2>&1 | grep -q '"ai-worker started"' && break
+	sleep 1
+done
+dc logs --no-color ai-worker 2>&1 | grep -q "DEMONSTRATION SITE ENABLED" || die "the ai-worker did not enable the demonstration site (gate): $(dc logs --no-color --tail 5 ai-worker 2>&1)"
 
 log "1. crawl revision 1 of the synthetic site"
 c1=$(crawl http://bench-server:8080/)
@@ -193,7 +217,13 @@ wait_ai
 	jobs_since "$MARK" graph_extract
 } >"$EVIDENCE_DIR/jobs-after-edit.txt"
 state "after revision 2"
-aictl graph-verify >"$EVIDENCE_DIR/graph-verify.txt" 2>&1 || log "graph-verify reported problems (see graph-verify.txt)"
+if aictl graph-verify >"$EVIDENCE_DIR/graph-verify.txt" 2>&1; then
+	log "graph-verify: all checks passed"
+elif [ -z "$REAL" ] && ! grep '^FAIL' "$EVIDENCE_DIR/graph-verify.txt" | grep -qv '^FAIL audit:'; then
+	log "graph-verify: every graph check passed; only the provider audit failed, as it must with the mock provider (no Azure generation IDs)"
+else
+	die "graph-verify failed (see graph-verify.txt)"
+fi
 log "6. ask again"
 ask answer-2-rag rag
 ask answer-2-graph graph

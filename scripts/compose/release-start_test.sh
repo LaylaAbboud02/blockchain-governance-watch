@@ -15,7 +15,8 @@
 #   never printed); 401 without or with wrong credentials, 403 for a viewer
 #   on an admin route; a practice crawl of the local fixture server; search;
 #   a question answered by the mock provider; an indexing dry run.
-# Only local containers are contacted. It refuses a project that already has
+# Only local containers are contacted; part 2 never recreates PostgreSQL or
+# Redis (--no-deps). It refuses a project that already has
 # containers or volumes, and it never removes anything: it prints the
 # cleanup command, which needs its own approval. SKIP_BUILD=1 omits --build
 # (images built beforehand, one at a time, on a small Docker VM).
@@ -109,9 +110,9 @@ done
 [ "$(as viewer -o /dev/null -w '%{http_code}' "$API/dlq")" = 403 ] && ok "viewer: GET /dlq 403 (admin only)" || fail "viewer GET /dlq"
 [ "$(as admin -o /dev/null -w '%{http_code}' "$API/dlq")" = 200 ] && ok "admin: GET /dlq 200" || fail "admin GET /dlq"
 
-dc --profile demo up -d fixture-server >/dev/null || die "starting fixture-server failed"
+dc --profile demo up -d --no-deps fixture-server >/dev/null || die "starting fixture-server failed"
 for _ in $(seq 60); do dc exec -T fixture-server wget -q -O /dev/null http://127.0.0.1:8080/healthz 2>/dev/null && break; sleep 1; done
-out=$(dc --profile tools run --rm crawlctl submit http://fixture-server:8080/) || die "practice crawl submit failed: $out"
+out=$(dc --profile tools run --rm --no-deps crawlctl submit http://fixture-server:8080/) || die "practice crawl submit failed: $out"
 crawl=$(sed -n 's/^crawl \([0-9][0-9]*\) .*/\1/p' <<<"$out")
 [ -n "$crawl" ] || die "no crawl ID in: $out"
 for _ in $(seq 180); do
@@ -122,10 +123,10 @@ docs=$(dc exec -T postgres psql -U bgw -d bgw -Atqc "SELECT count(DISTINCT page_
 [ "${docs:-0}" -gt 0 ] && ok "practice crawl $crawl finished: $docs documents" || fail "practice crawl: $docs documents"
 hits=$(as viewer "$API/search?q=bitcoin" | jq -r '.total // (.items | length) // 0' 2>/dev/null || echo 0)
 [ "${hits:-0}" -gt 0 ] && ok "full-text search: $hits hits" || fail "full-text search returned no hits"
-ask=$(as viewer -X POST -H 'Content-Type: application/json' -d '{"question":"What does BIP 9 define?","mode":"rag"}' "$API/ask?wait=60")
+ask=$(as viewer -X POST -H 'Content-Type: application/json' -d '{"question":"What does BIP 9 define?","mode":"rag"}' "$API/ask?wait=30")
 state=$(jq -r '.status // empty' <<<"$ask" 2>/dev/null || true)
 [ "$state" = succeeded ] && ok "POST /ask answered by the mock provider (state $state)" || fail "POST /ask: $(head -c 300 <<<"$ask")"
-dc --profile tools run --rm aictl index >/dev/null 2>&1 && ok "aictl index dry run" || fail "aictl index dry run"
+dc --profile tools run --rm --no-deps aictl index >/dev/null 2>&1 && ok "aictl index dry run" || fail "aictl index dry run"
 
 echo "Project $P (containers and volumes) is left in place; stop it with: BGW_DATA_ENV=release docker compose -p $P stop"
 echo "Removing its volumes needs its own approval: BGW_DATA_ENV=release docker compose -p $P down -v"

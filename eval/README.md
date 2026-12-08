@@ -18,7 +18,7 @@ Only `id`, `category` and `question` reach the application: gold answers, facts,
 
 ## Paired RAG versus GraphRAG run (M3)
 
-Plan: [docs/phase2/m3-evaluation-plan.md](../docs/phase2/m3-evaluation-plan.md). `scripts/phase2/eval-run.sh` runs both modes (configuration B) one question at a time with spending and provider guards; fresh ask jobs only (the API has no answer cache), resumable from the run's own results and journals.
+Plan: [docs/phase2/m3-evaluation-plan.md](../docs/phase2/m3-evaluation-plan.md); results: [RESULTS-M3.md](RESULTS-M3.md). `scripts/phase2/eval-run.sh` runs both modes (configuration B) one question at a time with spending and provider guards; fresh ask jobs only (the API has no answer cache), resumable from the run's own results and journals.
 
 Additional recorded fields and metrics (`evalrun summarize`, `evalrun compare`):
 

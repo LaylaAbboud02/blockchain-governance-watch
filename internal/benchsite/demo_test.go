@@ -22,7 +22,7 @@ func siteHash(s *Site) string {
 	h := sha256.New()
 	for _, k := range keys {
 		p := s.pages[k]
-		fmt.Fprintf(h, "%s\n%s\n%s\n%s\n", k, p.etag, p.modified.UTC().Format("2006-01-02T15:04:05Z"), p.body)
+		_, _ = fmt.Fprintf(h, "%s\n%s\n%s\n%s\n", k, p.etag, p.modified.UTC().Format("2006-01-02T15:04:05Z"), p.body)
 	}
 	return fmt.Sprintf("%x", h.Sum(nil))
 }

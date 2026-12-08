@@ -1,6 +1,6 @@
 # M3 evaluation execution plan: hybrid RAG versus GraphRAG (P2-GR-7)
 
-Status: **APPROVED with corrections (senior review of `f6e37002`, owner authorization 2026-12-08; §12).** Authorized: harness implementation, mock rehearsal, pre-flight and one paid paired evaluation (steps A–F) with at most $0.20 of additional cumulative ledger spending. Not authorized: grading integration beyond the blinded package, repeat evaluation, tuning, PR or merge. No question, retrieval algorithm, extraction, graph, model or prompt is changed.
+Status: **APPROVED with corrections (senior review of `f6e37002`, owner authorization 2026-12-08; §12). Steps A–F executed 2026-12-08 (§13); grading (G) and report (H) pending.** Authorized: harness implementation, mock rehearsal, pre-flight and one paid paired evaluation (steps A–F) with at most $0.20 of additional cumulative ledger spending. Not authorized: grading integration beyond the blinded package, repeat evaluation, tuning, PR or merge. No question, retrieval algorithm, extraction, graph, model or prompt is changed.
 
 Reviewer corrections incorporated: (1) immutable fingerprints separated from expected mutable records (§3.1); (2) `reachable_edges` labelled as the bounded neighbourhood size, graph evidence metrics taken from the exact facts given to the model (§4.3); (3) fresh answer jobs in both arms, resumability within each new run, cached question embeddings (§6.5); (4) spending and provider rules enforced during execution, unanswered requests distinguished from answered provider violations (§5.1).
 
@@ -167,7 +167,7 @@ scripts/phase2/compose.sh build aictl
 scripts/phase2/compose.sh up -d --no-deps postgres redis api
 ```
 
-Then, recorded in `$RUN/preflight/`: questions SHA-256; `eval-fingerprint.sql` (before) and its graph lines compared with `fp-graph-after.txt`; `eval-reconcile.sql` baseline; `aictl graph-verify`; ledger and open reservations; `ai-worker key-status -need 0.20`; the strict-ZDR eligibility check of the three models (the `aictl graph-extract` dry run with the real-provider environment, as in the smoke run: 0 versions, no model call); git SHA and image IDs.
+Then, recorded in `$RUN/preflight/`: questions SHA-256; `eval-fingerprint.sql` (before) and its graph lines compared with `fp-graph-after.txt`; `eval-reconcile.sql` baseline; `aictl graph-verify -since 2026-12-07T12:24:13Z` (the production audit window, as at the M2 closure; without `-since` the audit also counts pilot-era extraction rows that predate the audit columns); ledger and open reservations; `ai-worker key-status -need 0.20`; the strict-ZDR eligibility check of the three models (`ai-worker probe -eligibility` with the real-provider environment: public ZDR list only, no key, no cost, nothing submitted); git SHA and image IDs.
 
 **D. Mock rehearsal (free).** The step B integration test drives `evalrun` against a real API and worker with the mock provider on the disposable database, in both modes; `eval-run.sh` is rehearsed with a stub (`EVALRUN`, `PSQL` overridable) in `scripts/phase2/eval-run_test.sh`. No mock run against `bgw_p2` (it would mix mock rows into the real ledger and embedding cache).
 
@@ -239,3 +239,34 @@ Owner decisions (2026-12-08), after senior review of `f6e37002`:
 - **Q2 — one run per arm.**
 - **Q3 — hand-check sample approved** as pre-registered in §7 (Q01, Q11, Q18, Q24, Q25, Q27 × both arms = 12 answers).
 - **Q4 — agreement gate approved** as in §7 (exact agreement ≥ 10/12 and no 0-versus-1 disagreement, otherwise full owner review).
+
+## 13. Execution record (steps A–F, 2026-12-08)
+
+Code `c51c8a3` (CI green), api and ai-worker images rebuilt from it. Private run directory `../bgw-phase2-m3-eval-20261208/` (results, journals, guard log, pre-flight and post-run evidence, `SHA256SUMS`).
+
+**Verification**
+
+- M1 checksums 11/11 OK before and after; `eval/RESULTS-M1.md` and `eval/questions.json` unchanged.
+- Immutable fingerprint (§3.1) identical before and after; its graph and extraction-cache lines equal the post-correction backup; graph-verify 25/25 before and after (production audit window).
+- Strict-ZDR eligibility: embed, extract and answer models all Azure, strict ZDR. Key: $1.5815 used before, $1.6430 after.
+- Run 01:10:52–01:16:23Z: 60/60 succeeded; guards before and after every question all zero (no answered call outside Azure, none without a generation ID, no unanswered or released call, no row outside the run, no open reservation).
+- Reconciled changes: exactly 60 new ask jobs (IDs 2934–2993, 30 per mode, all succeeded); 70 answer calls (10 citation-validation regenerations, 5 per arm), all answered by Azure with generation IDs; no embedding call (query embeddings 41 before and after: all 60 questions cached); ledger $1.659926 → $1.721379 (+$0.061453 = the run's rows; per-job usage sums agree to rounding).
+- `evalrun compare`: all checks passed (fresh jobs above the baseline, modes, configuration B, prompts, validation v2, 30/30 consistent graph contexts); ranked chunk hits identical between R and G for every question (and identical to M1 B's, 30/30).
+- Phase 2 stopped, Phase 1 restarted, `.env.phase2` in mock mode, no real-provider container left.
+
+**Automatic results** (R / G / M1 B historical; correctness ungraded)
+
+| Category | n | Recall@5 | Expected URLs retrieved | Expected URLs in chunk context | False refusals | Partial answers | p50 latency (s) | Cost (USD) |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| single_fact | 10 | 80% / 80% / 80% | 100% / 100% / 100% | 100% / 90% / 100% | 0 / 1 / 0 | 0 / 0 / 0 | 3.8 / 4.1 / 3.8 | 0.0086 / 0.0105 / 0.0086 |
+| multi_source | 6 | 83% / 83% / 83% | 83% / 83% / 83% | 67% / 67% / 67% | 0 / 0 / 0 | 4 / 4 / 4 | 7.2 / 8.5 / 8.2 | 0.0062 / 0.0075 / 0.0063 |
+| multi_hop | 8 | 75% / 75% / 75% | 66% / 66% / 66% | 46% / 42% / 46% | 5 / 3 / 4 | 2 / 4 / 3 | 4.1 / 6.4 / 6.6 | 0.0073 / 0.0091 / 0.0075 |
+| listing | 2 | 0% / 0% / 0% | 37% / 37% / 37% | 17% / 17% / 17% | 1 / 0 / 1 | 0 / 1 / 1 | 3.3 / 4.1 / 4.3 | 0.0019 / 0.0022 / 0.0019 |
+| unanswerable | 4 | n/a | n/a | n/a | 0 / 0 / 0 | 1 / 1 / 1 | 4.6 / 3.4 / 3.6 | 0.0037 / 0.0044 / 0.0036 |
+| **all** | 30 | **73%** (19/26, all three) | 81% | 69% / 64% / 69% | **6 / 4 / 5** | 7 / 10 / 9 | 4.1 / 4.1 / 3.8 (p90 6.6 / 8.4 / 8.2) | **0.0277 / 0.0338** / 0.0280 |
+
+- Automatic refusal accuracy 3/4 in all three (Q27 again flagged answerable). False refusals: R Q18, Q20, Q21, Q22, Q24, Q25; G Q03, Q18, Q20, Q21.
+- **Graph-assisted evidence retrieval (G; not Recall@5):** an entity matched for 30/30 questions; every question filled the 20-fact limit; the bounded neighbourhood reached its 200-edge bound in 27/30 (mean 188.9 edges); graph evidence hit 88% of answerable questions (multi-hop 88%, listing 100%), graph evidence URL share 74%, combined context coverage 86% (chunk context alone 64%), graph-only coverage 22%. Only 4/30 answers cite a graph fact (18 cited edges, 15 of them in the listing questions).
+- No unverified excerpt in either arm.
+
+**Grading package** (step F, not graded): `../bgw-phase2-m3-eval-20261208/grading/` — `m3-ai-reviewer-package.zip` (60 blinded answers and the AI-proposed-grades sheet) and `m3-owner-handcheck-package.zip` (the 12 pre-registered answers and the owner's sheet), checksums in `SHA256SUMS.packages`; the label key and seed are in `../bgw-phase2-m3-eval-20261208/grading-key/`, outside both packages. Labels balanced (X: 16 GraphRAG, 14 RAG).

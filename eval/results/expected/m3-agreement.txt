@@ -1,0 +1,10 @@
+Answers graded by both: 12
+Exact agreement: 12/12
+0-versus-1 disagreements: 0
+Linearly weighted Cohen's kappa: 1.000
+
+| A \ B | 0 | 0.5 | 1 |
+|---|---:|---:|---:|
+| 0 | 5 | 0 | 0 |
+| 0.5 | 0 | 3 | 0 |
+| 1 | 0 | 0 | 4 |

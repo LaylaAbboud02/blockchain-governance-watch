@@ -9,6 +9,8 @@
 //	evalrun blind -results R.jsonl,G.jsonl -seed S -handcheck Q01,… -dir grading -key-dir private
 //	evalrun unblind -key key.csv -grades graded.csv -out grades.csv
 //	evalrun agreement -a ai.csv -b owner.csv
+//	evalrun sanitize -in results-R.jsonl -out results-R.sanitized.jsonl   # text-free copy for Git (D-106)
+//	evalrun columns -in grades-A.approved.csv -out grades-A.csv -keep id,mode,config,grade
 //
 // Credentials come from the environment, never from flags. Every question
 // becomes a real ask job: with a real provider it costs money, so it needs
@@ -17,6 +19,7 @@ package main
 
 import (
 	"context"
+	"encoding/csv"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -43,7 +46,7 @@ func main() {
 
 func run(ctx context.Context, args []string, out io.Writer) error {
 	if len(args) == 0 {
-		return errors.New("usage: evalrun run|grades|summarize|validate|compare|blind|unblind|agreement [flags]")
+		return errors.New("usage: evalrun run|grades|summarize|validate|compare|blind|unblind|agreement|sanitize|columns [flags]")
 	}
 	fs := flag.NewFlagSet(args[0], flag.ContinueOnError)
 	switch args[0] {
@@ -328,6 +331,57 @@ func m3(cmd string, fs *flag.FlagSet, args []string, out io.Writer) error {
 			return err
 		}
 		return f.Close()
+	case "sanitize":
+		in := fs.String("in", "", "results file")
+		outPath := fs.String("out", "", "sanitized results file to write (never overwritten)")
+		if err := fs.Parse(args); err != nil {
+			return err
+		}
+		if *in == "" || *outPath == "" {
+			return errors.New("-in and -out are required")
+		}
+		rs, err := eval.ReadResults(*in)
+		if err != nil {
+			return err
+		}
+		var b strings.Builder
+		for _, r := range rs {
+			line, err := json.Marshal(eval.Sanitize(r))
+			if err != nil {
+				return err
+			}
+			b.Write(line)
+			b.WriteByte('\n')
+		}
+		f, err := os.OpenFile(*outPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
+		if err != nil {
+			return fmt.Errorf("creating %s (never overwritten): %w", *outPath, err)
+		}
+		if _, err := f.WriteString(b.String()); err != nil {
+			_ = f.Close()
+			return err
+		}
+		if err := f.Close(); err != nil {
+			return err
+		}
+		_, err = fmt.Fprintf(out, "%d results sanitized into %s\n", len(rs), *outPath)
+		return err
+	case "columns":
+		in := fs.String("in", "", "CSV file")
+		outPath := fs.String("out", "", "CSV file to write (never overwritten)")
+		keep := fs.String("keep", "", "comma-separated columns to keep, in this order")
+		if err := fs.Parse(args); err != nil {
+			return err
+		}
+		if *in == "" || *outPath == "" || *keep == "" {
+			return errors.New("-in, -out and -keep are required")
+		}
+		n, err := projectCSV(*in, *outPath, strings.Split(*keep, ","))
+		if err != nil {
+			return err
+		}
+		_, err = fmt.Fprintf(out, "%d rows with columns %s written to %s\n", n, *keep, *outPath)
+		return err
 	case "agreement":
 		a := fs.String("a", "", "first grade sheet (blinded)")
 		b := fs.String("b", "", "second grade sheet (blinded)")
@@ -346,4 +400,57 @@ func m3(cmd string, fs *flag.FlagSet, args []string, out io.Writer) error {
 		return err
 	}
 	return fmt.Errorf("unknown command %q", cmd)
+}
+
+// projectCSV writes the given columns of a CSV file (header included) to a
+// new file, so grade sheets can be published without answers or notes.
+func projectCSV(in, outPath string, keep []string) (int, error) {
+	f, err := os.Open(in)
+	if err != nil {
+		return 0, err
+	}
+	defer f.Close()
+	rows, err := csv.NewReader(f).ReadAll()
+	if err != nil {
+		return 0, fmt.Errorf("%s: %w", in, err)
+	}
+	if len(rows) == 0 {
+		return 0, fmt.Errorf("%s is empty", in)
+	}
+	col := map[string]int{}
+	for i, h := range rows[0] {
+		col[strings.TrimSpace(h)] = i
+	}
+	idx := make([]int, len(keep))
+	for i, k := range keep {
+		j, ok := col[strings.TrimSpace(k)]
+		if !ok {
+			return 0, fmt.Errorf("%s has no column %q", in, k)
+		}
+		idx[i] = j
+	}
+	var b strings.Builder
+	w := csv.NewWriter(&b)
+	for _, r := range rows {
+		out := make([]string, len(idx))
+		for i, j := range idx {
+			out[i] = r[j]
+		}
+		if err := w.Write(out); err != nil {
+			return 0, err
+		}
+	}
+	w.Flush()
+	if err := w.Error(); err != nil {
+		return 0, err
+	}
+	o, err := os.OpenFile(outPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
+	if err != nil {
+		return 0, fmt.Errorf("creating %s (never overwritten): %w", outPath, err)
+	}
+	if _, err := o.WriteString(b.String()); err != nil {
+		_ = o.Close()
+		return 0, err
+	}
+	return len(rows) - 1, o.Close()
 }

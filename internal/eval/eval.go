@@ -127,6 +127,9 @@ type Citation struct {
 	N       int    `json:"n"`
 	URL     string `json:"url"`
 	Snippet string `json:"snippet"`
+	// Fact and EdgeID identify a cited graph fact (mode graph).
+	Fact   string `json:"fact,omitempty"`
+	EdgeID int64  `json:"edge_id,omitempty"`
 }
 
 // Result is one question's run.
@@ -160,6 +163,32 @@ type Result struct {
 	DurationMS         int64           `json:"duration_ms"`
 	Usage              Usage           `json:"usage"`
 	At                 time.Time       `json:"at"`
+
+	// What produced the answer: the answer's own mode, prompt and citation
+	// validation version, and the server's retrieval and generation times.
+	AnswerMode        string  `json:"answer_mode,omitempty"`
+	PromptVersion     string  `json:"prompt_version,omitempty"`
+	ValidationVersion int     `json:"validation_version,omitempty"`
+	Attempts          int     `json:"generation_attempts,omitempty"`
+	Reason            string  `json:"reason,omitempty"`
+	Timings           Timings `json:"timings_ms"`
+
+	// Graph is the graph context of a mode graph answer; GraphRaw is the
+	// job's graph block as returned, kept for audit.
+	Graph    *GraphRecord    `json:"graph,omitempty"`
+	GraphRaw json.RawMessage `json:"graph_raw,omitempty"`
+	// Graph-assisted evidence retrieval (mode graph only; see graph.go).
+	// These are not Recall@5: graph facts are not a relevance ranking.
+	GraphEvidenceHit        *bool    `json:"graph_evidence_hit,omitempty"`
+	GraphEvidenceFraction   *float64 `json:"graph_evidence_url_fraction,omitempty"`
+	CombinedContextFraction *float64 `json:"combined_context_url_fraction,omitempty"`
+	GraphOnlyFraction       *float64 `json:"graph_only_url_fraction,omitempty"`
+}
+
+// Timings are the server-side durations of an ask job.
+type Timings struct {
+	RetrievalMS  int64 `json:"retrieval"`
+	GenerationMS int64 `json:"generation"`
 }
 
 // Usage as reported by the job.
@@ -168,6 +197,7 @@ type Usage struct {
 	OutputTokens    int     `json:"output_tokens"`
 	ReasoningTokens int     `json:"reasoning_tokens"`
 	CostUSD         float64 `json:"cost_usd"`
+	EmbeddingCached bool    `json:"query_embedding_cached"`
 }
 
 // Client calls the API.
@@ -180,33 +210,75 @@ type Client struct {
 }
 
 type jobView struct {
-	JobID      int64  `json:"job_id"`
-	Status     string `json:"status"`
-	Error      string `json:"error"`
-	ErrorClass string `json:"error_class"`
-	Result     *struct {
-		Answer struct {
-			Answerable         bool            `json:"answerable"`
-			Text               string          `json:"answer"`
-			Citations          []Citation      `json:"citations"`
-			Partial            bool            `json:"partial"`
-			Missing            []string        `json:"missing"`
-			Claims             json.RawMessage `json:"claims"`
-			UnverifiedExcerpts int             `json:"unverified_excerpts"`
-		} `json:"answer"`
-		Retrieval struct {
-			Hits []struct {
-				URL         string  `json:"url"`
-				ChunkID     int64   `json:"chunk_id"`
-				Provenance  string  `json:"provenance"`
-				KeywordRank int     `json:"keyword_rank"`
-				VectorRank  int     `json:"vector_rank"`
-				FusedScore  float64 `json:"fused_score"`
-				InContext   bool    `json:"in_context"`
-			} `json:"hits"`
-		} `json:"retrieval"`
-		Usage Usage `json:"usage"`
-	} `json:"result"`
+	JobID      int64           `json:"job_id"`
+	Status     string          `json:"status"`
+	Error      string          `json:"error"`
+	ErrorClass string          `json:"error_class"`
+	Result     json.RawMessage `json:"result"`
+}
+
+// askResult is the part of an ask job's result that is recorded.
+type askResult struct {
+	Answer struct {
+		Mode               string          `json:"mode"`
+		Answerable         bool            `json:"answerable"`
+		Text               string          `json:"answer"`
+		Citations          []Citation      `json:"citations"`
+		Reason             string          `json:"reason"`
+		Partial            bool            `json:"partial"`
+		Missing            []string        `json:"missing"`
+		Claims             json.RawMessage `json:"claims"`
+		UnverifiedExcerpts int             `json:"unverified_excerpts"`
+		Attempts           int             `json:"generation_attempts"`
+		PromptVersion      string          `json:"prompt_version"`
+		ValidationVersion  int             `json:"validation_version"`
+	} `json:"answer"`
+	Retrieval struct {
+		Hits []struct {
+			URL         string  `json:"url"`
+			ChunkID     int64   `json:"chunk_id"`
+			Provenance  string  `json:"provenance"`
+			KeywordRank int     `json:"keyword_rank"`
+			VectorRank  int     `json:"vector_rank"`
+			FusedScore  float64 `json:"fused_score"`
+			InContext   bool    `json:"in_context"`
+		} `json:"hits"`
+	} `json:"retrieval"`
+	Usage   Usage           `json:"usage"`
+	Graph   json.RawMessage `json:"graph"`
+	Timings Timings         `json:"timings_ms"`
+}
+
+// RecordAnswer fills r from an ask job's result JSON (the API's "result"
+// field) and scores it.
+func RecordAnswer(r *Result, result json.RawMessage) error {
+	var a askResult
+	if err := json.Unmarshal(result, &a); err != nil {
+		return fmt.Errorf("decoding the ask result: %w", err)
+	}
+	r.Hits = nil
+	for i, h := range a.Retrieval.Hits {
+		r.Hits = append(r.Hits, Hit{Rank: i + 1, URL: h.URL, ChunkID: h.ChunkID, Provenance: h.Provenance, KeywordRank: h.KeywordRank,
+			VectorRank: h.VectorRank, FusedScore: h.FusedScore, InContext: h.InContext})
+	}
+	ans := a.Answer
+	r.Answer, r.PredAnswerable, r.Citations, r.Usage = ans.Text, ans.Answerable, ans.Citations, a.Usage
+	r.Partial, r.Missing, r.Claims, r.UnverifiedExcerpts = ans.Partial, ans.Missing, ans.Claims, ans.UnverifiedExcerpts
+	r.AnswerMode, r.PromptVersion, r.ValidationVersion, r.Attempts, r.Reason = ans.Mode, ans.PromptVersion, ans.ValidationVersion, ans.Attempts, ans.Reason
+	r.Timings = a.Timings
+	if string(r.Claims) == "null" {
+		r.Claims = nil
+	}
+	r.Graph, r.GraphRaw = nil, nil
+	if len(a.Graph) > 0 && string(a.Graph) != "null" {
+		g, err := recordGraph(a.Graph, r.Citations)
+		if err != nil {
+			return err
+		}
+		r.Graph, r.GraphRaw = g, a.Graph
+	}
+	Score(r)
+	return nil
 }
 
 func (c *Client) call(ctx context.Context, method, path string, body any) (jobView, error) {
@@ -272,19 +344,13 @@ func (c *Client) Ask(ctx context.Context, q Question, mode, config string, resum
 	switch {
 	case err != nil:
 		r.Status, r.Error = "error", err.Error()
-	case v.Status != "succeeded" || v.Result == nil:
+	case v.Status != "succeeded" || len(v.Result) == 0 || string(v.Result) == "null":
 		r.Error = strings.TrimSpace(v.ErrorClass + ": " + v.Error)
 	default:
-		for i, h := range v.Result.Retrieval.Hits {
-			r.Hits = append(r.Hits, Hit{Rank: i + 1, URL: h.URL, ChunkID: h.ChunkID, Provenance: h.Provenance, KeywordRank: h.KeywordRank,
-				VectorRank: h.VectorRank, FusedScore: h.FusedScore, InContext: h.InContext})
+		if err := RecordAnswer(&r, v.Result); err != nil {
+			r.Status, r.Error = "error", err.Error()
 		}
-		a := v.Result.Answer
-		r.Answer, r.PredAnswerable, r.Citations, r.Usage = a.Text, a.Answerable, a.Citations, v.Result.Usage
-		r.Partial, r.Missing, r.Claims, r.UnverifiedExcerpts = a.Partial, a.Missing, a.Claims, a.UnverifiedExcerpts
-		if string(r.Claims) == "null" {
-			r.Claims = nil
-		}
+		return r
 	}
 	Score(&r)
 	return r
@@ -292,6 +358,7 @@ func (c *Client) Ask(ctx context.Context, q Question, mode, config string, resum
 
 // Score computes the retrieval metrics of a result.
 func Score(r *Result) {
+	r.GraphEvidenceHit, r.GraphEvidenceFraction, r.CombinedContextFraction, r.GraphOnlyFraction = nil, nil, nil, nil
 	if len(r.ExpectedSources) == 0 {
 		r.RecallAt5, r.SourceFraction, r.ContextFraction = nil, nil, nil
 		return
@@ -318,6 +385,7 @@ func Score(r *Result) {
 	f := float64(len(all)) / float64(len(want))
 	c := float64(len(ctx)) / float64(len(want))
 	r.RecallAt5, r.SourceFraction, r.ContextFraction = &top5, &f, &c
+	scoreGraph(r, want, ctx, norm)
 }
 
 // Grades are manual correctness grades by question ID and config/mode key.
@@ -402,6 +470,40 @@ type Row struct {
 	Errors        int
 	LatencyP50MS  int64
 	CostUSD       float64
+
+	// Detail: expected URLs in the chunk context, p90 latency, server-side
+	// medians, cached query embeddings, partial answers.
+	ContextFraction float64
+	LatencyP90MS    int64
+	RetrievalP50MS  int64
+	GenerationP50MS int64
+	EmbedCached     int
+	PartialAnswers  int
+	// Graph (mode graph): results with a graph context, consistent ones,
+	// with at least one matched entity, truncated traversals, mean facts
+	// and neighbourhood size, cited edges; graph evidence metrics over the
+	// consistent results with expected sources (GraphN).
+	GraphResults      int
+	GraphConsistent   int
+	WithEntities      int
+	Truncated         int
+	MeanFacts         float64
+	MeanNeighborhood  float64
+	CitedEdges        int
+	GraphN            int
+	GraphEvidenceHit  float64
+	GraphURLFraction  float64
+	CombinedFraction  float64
+	GraphOnlyFraction float64
+}
+
+// percentile returns the p-th percentile (nearest rank) of sorted values.
+func percentile(sorted []int64, p float64) int64 {
+	if len(sorted) == 0 {
+		return 0
+	}
+	i := int(math.Ceil(p*float64(len(sorted)))) - 1
+	return sorted[max(0, min(i, len(sorted)-1))]
 }
 
 // Summarize computes the metrics per category (and "all") of one mode and
@@ -424,12 +526,43 @@ func Summarize(results []Result, grades Grades) []Row {
 	for _, c := range cats {
 		rs := by[c]
 		row := Row{Category: c, N: len(rs)}
-		var lat []int64
-		var gsum, recall, frac float64
+		var lat, ret, gen []int64
+		var gsum, recall, frac, cfrac float64
 		var strict int
 		for _, r := range rs {
 			lat = append(lat, r.DurationMS)
+			ret, gen = append(ret, r.Timings.RetrievalMS), append(gen, r.Timings.GenerationMS)
 			row.CostUSD += r.Usage.CostUSD
+			if r.Usage.EmbeddingCached {
+				row.EmbedCached++
+			}
+			if r.Partial {
+				row.PartialAnswers++
+			}
+			if g := r.Graph; g != nil {
+				row.GraphResults++
+				if g.Consistent {
+					row.GraphConsistent++
+				}
+				if len(g.Entities) > 0 {
+					row.WithEntities++
+				}
+				if g.Truncated {
+					row.Truncated++
+				}
+				row.MeanFacts += float64(g.FactsInContext)
+				row.MeanNeighborhood += float64(g.NeighborhoodEdges)
+				row.CitedEdges += len(g.CitedEdges)
+			}
+			if r.GraphEvidenceHit != nil {
+				row.GraphN++
+				if *r.GraphEvidenceHit {
+					row.GraphEvidenceHit++
+				}
+				row.GraphURLFraction += *r.GraphEvidenceFraction
+				row.CombinedFraction += *r.CombinedContextFraction
+				row.GraphOnlyFraction += *r.GraphOnlyFraction
+			}
 			if r.Status != "succeeded" {
 				row.Errors++
 			}
@@ -439,6 +572,9 @@ func Summarize(results []Result, grades Grades) []Row {
 					recall++
 				}
 				frac += *r.SourceFraction
+				if r.ContextFraction != nil {
+					cfrac += *r.ContextFraction
+				}
 			}
 			if !r.Answerable {
 				row.RefusalN++
@@ -458,6 +594,18 @@ func Summarize(results []Result, grades Grades) []Row {
 		}
 		if row.RecallN > 0 {
 			row.RecallAt5, row.URLFraction = recall/float64(row.RecallN), frac/float64(row.RecallN)
+			row.ContextFraction = cfrac / float64(row.RecallN)
+		}
+		if row.GraphResults > 0 {
+			row.MeanFacts /= float64(row.GraphResults)
+			row.MeanNeighborhood /= float64(row.GraphResults)
+		}
+		if row.GraphN > 0 {
+			n := float64(row.GraphN)
+			row.GraphEvidenceHit /= n
+			row.GraphURLFraction /= n
+			row.CombinedFraction /= n
+			row.GraphOnlyFraction /= n
 		}
 		if row.RefusalN > 0 {
 			row.Refusal /= float64(row.RefusalN)
@@ -466,9 +614,12 @@ func Summarize(results []Result, grades Grades) []Row {
 			row.Strict, row.Partial = float64(strict)/float64(row.Graded), gsum/float64(row.Graded)
 		}
 		slices.Sort(lat)
+		slices.Sort(ret)
+		slices.Sort(gen)
 		if len(lat) > 0 {
 			row.LatencyP50MS = lat[len(lat)/2]
 		}
+		row.LatencyP90MS, row.RetrievalP50MS, row.GenerationP50MS = percentile(lat, 0.9), percentile(ret, 0.5), percentile(gen, 0.5)
 		rows = append(rows, row)
 	}
 	return rows
@@ -491,6 +642,22 @@ func FormatSummary(rows []Row, mode, config string) string {
 		fmt.Fprintf(&b, "| %s | %d | %s | %s | %s | %d | %d | %s | %s | %d | %.1f | %.4f |\n", r.Category, r.N,
 			pct(r.RecallAt5, r.RecallN), pct(r.URLFraction, r.RecallN), pct(r.Refusal, r.RefusalN), r.FalseRefusals, r.Graded,
 			pct(r.Strict, r.Graded), pct(r.Partial, r.Graded), r.Errors, float64(r.LatencyP50MS)/1000, r.CostUSD)
+	}
+	b.WriteString("\nDetail\n\n| Category | n | Expected URLs in chunk context | Partial answers | p90 latency (s) | Retrieval p50 (ms) | Generation p50 (ms) | Query embedding cached |\n")
+	b.WriteString("|---|---:|---:|---:|---:|---:|---:|---:|\n")
+	for _, r := range rows {
+		fmt.Fprintf(&b, "| %s | %d | %s | %d | %.1f | %d | %d | %d/%d |\n", r.Category, r.N, pct(r.ContextFraction, r.RecallN), r.PartialAnswers,
+			float64(r.LatencyP90MS)/1000, r.RetrievalP50MS, r.GenerationP50MS, r.EmbedCached, r.N)
+	}
+	if rows[len(rows)-1].GraphResults > 0 {
+		b.WriteString("\nGraph-assisted evidence retrieval (not Recall@5: graph facts are not a relevance ranking). Neighbourhood = edges returned by the bounded traversal (at most 200), not all reachable edges.\n\n")
+		b.WriteString("| Category | n | Consistent graph context | With matched entity | Mean facts given | Mean neighbourhood edges | Truncated | Cited edges | Graph evidence hit | Graph evidence URL share | Combined context coverage | Graph-only coverage |\n")
+		b.WriteString("|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|\n")
+		for _, r := range rows {
+			fmt.Fprintf(&b, "| %s | %d | %d | %d | %.1f | %.1f | %d | %d | %s | %s | %s | %s |\n", r.Category, r.N, r.GraphConsistent, r.WithEntities,
+				r.MeanFacts, r.MeanNeighborhood, r.Truncated, r.CitedEdges, pct(r.GraphEvidenceHit, r.GraphN), pct(r.GraphURLFraction, r.GraphN),
+				pct(r.CombinedFraction, r.GraphN), pct(r.GraphOnlyFraction, r.GraphN))
+		}
 	}
 	return b.String()
 }

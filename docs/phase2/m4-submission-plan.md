@@ -398,3 +398,5 @@ Senior review: combined report approved, CI green on `a4b597d`. Authorized: repo
 - **Report:** pages 24 and 31 corrected (entity-resolution wording, `cd` after clone, submission dump); text identical on the other 31 pages; Phase 1 pages unchanged.
 - **Package:** private `bgw-m4-submission/` (`SUBMISSION.md`, `RECORDING-RUNBOOK.md`, `database/`, sample export, report copy, `SHA256SUMS`). Phase 1 restored; mock mode.
 
+
+**Live demonstration crawls (option A), authorized 2026-12-08:** limits and conditions in [compliance.md](../compliance.md), "Video demonstration crawls". Run by the owner from the private recording runbook; none run yet.

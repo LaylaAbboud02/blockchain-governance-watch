@@ -95,7 +95,7 @@ Stop everything with `docker compose down`. **Never add `-v` to a stack holding 
 
 **Data-directory guard (defence in depth, D-104).** `BGW_DATA_ENV` is required: a Compose command without it fails before anything starts. In addition, PostgreSQL and Redis start behind `scripts/compose/data-guard.sh`: a new volume is marked with its `BGW_DATA_ENV`, a volume marked for another environment is refused, and `BGW_DATA_ENV=release` never opens older, unmarked data such as a Phase 1 volume (exit code 78, nothing in the volume is changed). If you ran Phase 1 from this same directory, keep using its own setup for that data; the release start above uses its own project and new volumes.
 
-A cold build also builds the `browser-worker` image with Chromium (about 745 MB; the download took about 45 minutes on a slow connection). CI starts the release from a clean checkout on every push with exactly this command (`scripts/compose/release-start_test.sh`: fresh start without accounts, then authenticated use with accounts generated for the test), and tests the guard on real volumes (`scripts/compose/guard-docker_test.sh`).
+A cold build also builds the `browser-worker` image with Chromium (about 745 MB; the download took about 45 minutes on a slow connection). CI starts the release from a clean checkout on every push with the same command, detached and under its own project name (`scripts/compose/release-start_test.sh`: fresh start without accounts, then authenticated use with accounts generated for the test), and tests the guard on real volumes (`scripts/compose/guard-docker_test.sh`).
 
 ## Scale workers
 

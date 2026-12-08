@@ -1,5 +1,7 @@
 # Blockchain Governance Watch
 
+> **Final technical report, Phase 1 and Phase 2 (PDF): [reports/Blockchain_Governance_Watch_Final_Report.pdf](reports/Blockchain_Governance_Watch_Final_Report.pdf)**.
+>
 > **Phase 1 technical report (PDF): [reports/Blockchain_Governance_Watch_Phase_1_Report.pdf](reports/Blockchain_Governance_Watch_Phase_1_Report.pdf)**. It covers the theme and the three sites, the architecture, the URL lifecycle and crash-recovery diagrams, the data model, the technology choices, fault tolerance, the scaling benchmark, compliance and the optional automatic worker scaling (§8.1).
 
 > **Phase 2 track: Track 1 — GraphRAG.** Phase 2 (RAG and GraphRAG) follows Track 1, GraphRAG, as defined in the Phase 2 assignment, on the `phase-2` branch; `main` holds the completed Phase 1 submission (tags `phase1-baseline` and `phase1-final`). Phase 2 status: hybrid RAG, the knowledge graph (5,339 nodes, 12,650 edges with provenance) and GraphRAG are built on the crawled corpus; the frozen 30-question evaluation compares them ([eval/RESULTS-M3.md](eval/RESULTS-M3.md), sanitized results in [eval/results/](eval/results/)). See [Phase 2: RAG and GraphRAG](#phase-2-rag-and-graphrag).
@@ -545,5 +547,5 @@ internal/
     forkcast/   Site B adapter (forkcast.org AllCoreDevs calls, rendered in the browser), sanitized snapshots and a synthetic archive
     production/ the sites the services know (bips.dev, forkcast.org and bitcointalk.org, enabled and needing `CRAWLER_CONTACT`; the local demo fixture, benchmark and synthetic Forkcast sites)
 docs/           architecture, requirements, compliance and the scaling benchmark
-reports/        the Phase 1 technical report (PDF)
+reports/        the Phase 1 report, the final combined report (PDF) and its source (src/)
 ```

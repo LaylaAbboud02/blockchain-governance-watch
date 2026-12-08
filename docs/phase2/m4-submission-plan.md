@@ -375,3 +375,13 @@ Authorized free work only: no paid call, no live crawl, no volume removal, no pr
 
 **Not done (needs the owner):** the first `bgw-p2` start with the guard and the read-only ledger query (Phase 1 must be stopped; stopping it from this session was refused by the permission system); everything paid, live, destructive or release-related.
 
+
+## 13. Execution log (E6 and E8; 2026-12-08)
+
+Authorized: guarded `bgw-p2` start, rehearsal caps $0.025 (changed page) and $0.03 (questions), report. No crawl, tuning, graph change, PR or merge.
+
+- **Guarded start and ledger:** `bgw-p2` postgres and redis recreated (guard in legacy mode, nothing written), volumes kept. Corpus and graph fingerprints equal to the post-correction backup except the 60 M3 ask jobs and 70 ledger rows. Ledger $1.721379 reconciled exactly by read-only query; the $0.000007 note is the Batch B run summaries ($0.014743) against its ledger rows ($0.014750).
+- **E6b questions** (`scripts/demo/ask-page.go`, each once): Q01 correct, Q13 partial as recorded, FR01 correct, Q28 refused; $0.003954; fingerprints unchanged apart from 4 jobs and 4 ledger rows.
+- **E6a changed page:** first attempt (`bgw-demo-r6`) stopped before extraction because the plan's worst-case bound $0.0262 exceeded the cap ($0.000459 spent); `changed-page.sh` now extracts in `aictl`'s bounded batches with a real provider; rerun (`bgw-demo-r7`, cap $0.0245) completed, $0.006222. One wrong RAG claim after the edit (report §23), not re-asked.
+- **M4 spend:** $0.010635 (journal). Phase 1 restored; mock mode; real-provider workers removed. Volumes of `bgw-demo-r6`/`r7` join the removal list of §12.
+- **E8 report:** `reports/Blockchain_Governance_Watch_Final_Report.pdf`, 33 pages, built by `reports/src/` (checks: Phase 1 pages 2–16 identical, fonts embedded, 56 bookmarks, 33 contents links); every page inspected.

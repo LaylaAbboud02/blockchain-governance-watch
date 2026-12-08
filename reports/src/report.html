@@ -1,0 +1,530 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Blockchain Governance Watch - Technical Report (Phase 1 and Phase 2)</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<!-- ===== cover (page 1 of the combined report) ===== -->
+<section class="page cover" data-cover><div class="body">
+<div class="kicker">ONRAMP · AI-ENHANCED SENIOR TRACK</div>
+<div class="title">Blockchain Governance Watch</div>
+<div class="subtitle">Phase 1: distributed crawling · Phase 2: RAG and GraphRAG (Track 1)</div>
+<div class="meta"><b>Technical report, Phase 1 and Phase 2</b><br>
+<span>Student:</span> Layla Abboud &nbsp;|&nbsp; <span>FM ID:</span> FM0528 &nbsp;·&nbsp; <span>Date:</span> 8 December 2026<br>
+<span>Repository:</span> github.com/LaylaAbboud02/blockchain-governance-watch</div>
+<table class="compact">
+<tr><th>Component</th><th>Result</th></tr>
+<tr><td>Sites A, B, C (Phase 1)</td><td>217 BIPs (crawl 32) · 118 Forkcast calls (crawls 40–42) · 535 BitcoinTalk topics, 528 export-eligible (crawl 36)</td></tr>
+<tr><td>Scaling (Phase 1)</td><td>2.97× speedup with four worker containers; local autoscaling 1 → 2 → 4 → 1</td></tr>
+<tr><td>Index (Phase 2)</td><td>870 documents; 25,788 chunks in two configurations; configuration B selected</td></tr>
+<tr><td>Knowledge graph</td><td>5,339 nodes · 12,650 edges · 16,743 evidence rows; extraction precision 0.70, below the 0.85 target</td></tr>
+<tr><td>Evaluation, 30 questions</td><td>Partial credit 16.5 RAG vs 16.5 GraphRAG (strict 11 vs 10): no measurable difference</td></tr>
+</table>
+<div class="toc">
+<div>
+<h3>Part I · Phase 1</h3>
+<div class="e" data-page="2"><span>1. Theme</span><i></i><span>2</span></div>
+<div class="e" data-page="3"><span>2. Technology stack</span><i></i><span>3</span></div>
+<div class="e" data-page="3"><span>3. System architecture</span><i></i><span>3</span></div>
+<div class="e" data-page="4"><span>4. URL lifecycle</span><i></i><span>4</span></div>
+<div class="e" data-page="6"><span>5. Fault tolerance</span><i></i><span>6</span></div>
+<div class="e" data-page="7"><span>6. Data model</span><i></i><span>7</span></div>
+<div class="e" data-page="8"><span>7. Scaling benchmark</span><i></i><span>8</span></div>
+<div class="e" data-page="8"><span>8. Scaling analysis</span><i></i><span>8</span></div>
+<div class="e" data-page="9"><span>8.1 Automatic worker scaling</span><i></i><span>9</span></div>
+<div class="e" data-page="10"><span>9. Compliance</span><i></i><span>10</span></div>
+<div class="e" data-page="10"><span>10. Forkcast optimization</span><i></i><span>10</span></div>
+<div class="e" data-page="11"><span>11. API and web interface</span><i></i><span>11</span></div>
+<div class="e" data-page="12"><span>A. Individual benchmark runs</span><i></i><span>12</span></div>
+<div class="e" data-page="13"><span>B. Dashboard and crawl progress</span><i></i><span>13</span></div>
+<div class="e" data-page="14"><span>C. Search and failed jobs</span><i></i><span>14</span></div>
+<div class="e" data-page="15"><span>D. Document version history</span><i></i><span>15</span></div>
+<div class="e" data-page="16"><span>E. Removal and restoration</span><i></i><span>16</span></div>
+</div>
+<div data-toc-part2><h3>Part II · Phase 2</h3></div>
+</div>
+</div></section>
+
+<!-- ===== 12 ===== -->
+<section class="page"><div class="body">
+<h1 data-bm="12. Phase 2 overview and Phase 1 fixes">12. Phase 2 overview and Phase 1 fixes</h1>
+<h2>From stored documents to cited answers</h2>
+<p>Phase 2 follows Track 1 (GraphRAG). It extends the Phase 1 codebase: the latest version of every crawled document is chunked and embedded, a knowledge graph with per-chunk provenance is built over the same data, and an authenticated user asks questions that are answered only from retrieved evidence, with citations. Phase 1's crawler, endpoints and views remain, with the same authentication, and its tests still run in CI.</p>
+<table>
+<tr><th>Requirement</th><th>Implementation</th><th>Section</th></tr>
+<tr><td>AI work as queued jobs on workers</td><td>Dedicated <code>ai-worker</code>; queues <code>ai-index</code> and <code>ai-query</code>; Phase 1 retries, jittered backoff, <code>Retry-After</code> and dead-letter handling</td><td>13</td></tr>
+<tr><td>Chunking, compared in two settings</td><td>Structure-aware engine; configurations A and B on the 30 questions</td><td>15</td></tr>
+<tr><td>Vector store, models, cost</td><td>pgvector; one provider interface; application cost ledger</td><td>16</td></tr>
+<tr><td>Ontology, extraction, provenance, updates</td><td>6 node and 8 edge types; validated JSON; evidence per chunk and version</td><td>17</td></tr>
+<tr><td>Entity resolution with hand-check</td><td>Deterministic keys and aliases; 31 reviewed cases</td><td>18</td></tr>
+<tr><td>Graph in PostgreSQL, recursive traversal</td><td>Four graph tables; <code>WITH RECURSIVE</code>, depth 2 (maximum 3)</td><td>19</td></tr>
+<tr><td>Evaluation, RAG versus GraphRAG</td><td>30 frozen questions, one paired run, blind grading</td><td>20–22</td></tr>
+<tr><td>Changed page updates the answer</td><td>Isolated synthetic demonstration with real models; one wrong claim observed</td><td>23</td></tr>
+</table>
+<h2>Phase 1 gaps fixed before and during Phase 2</h2>
+<ul>
+<li><b>Database dumps could not be restored.</b> A plain <code>pg_restore</code> of a Phase 1 dump failed: the generated search column called a function without a schema while rows loaded. Migration 8 pins that function's <code>search_path</code>; a regression test reproduces the failure at schema 7 and passes at schema 8.</li>
+<li><b>Phase 2 needed its own database.</b> PostgreSQL moved to a digest-pinned pgvector image (PostgreSQL 17, <code>C.UTF-8</code>) and runs as a separate Compose project with its own volumes, credentials and ports. The Phase 1 data was measured to keep identical search results and is never opened by Phase 2.</li>
+<li><b>One-command start from a clean checkout.</b> The data-environment variable stays required, and a guard in the PostgreSQL and Redis containers refuses a data directory marked for another environment (exit 78). The installed Compose 2.2.1 rejects a top-level project name, so the project is named on the command line:</li>
+</ul>
+<pre>BGW_DATA_ENV=release docker compose -p bgw-release up --build</pre>
+<p>A clean clone started with this command: all default services, schema 13, mock model provider without any key, and no access until accounts are configured (503), then 401, 403 and 200 as expected, a practice crawl, search and a mock answer. A CI job repeats this release start on every push.</p>
+<h2>Storage added in Phase 2</h2>
+<p>Migrations 8–13 add chunks, embeddings, AI jobs and job events, the usage ledger, and the graph tables <code>graph_nodes</code>, <code>graph_aliases</code>, <code>graph_edges</code> and <code>graph_evidence</code> with the view <code>graph_edge_view</code>. Phase 1 tables are not rewritten: chunks reference document versions, so history and removal semantics carry over.</p>
+</div></section>
+
+<!-- ===== 13 ===== -->
+<section class="page"><div class="body">
+<h1 data-bm="13. Updated architecture">13. Updated architecture</h1>
+<h2>Service boundaries</h2>
+<figure>
+<svg viewBox="0 0 700 520">
+<defs><marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#3d5a76"/></marker></defs>
+<rect class="box" x="8" y="10" width="150" height="44" rx="6"/><text class="t" x="83" y="29">User</text><text class="s" x="83" y="45">admin or viewer</text>
+<rect class="box" x="262" y="10" width="176" height="44" rx="6"/><text class="t" x="350" y="29">Web UI</text><text class="s" x="350" y="45">search, Ask, graph view</text>
+<rect class="box" x="520" y="10" width="172" height="44" rx="6"/><text class="t" x="606" y="29">REST API</text><text class="s" x="606" y="45">auth; never calls models</text>
+<path class="a" d="M158 32H260"/><path class="a" d="M438 32H518"/>
+
+<rect class="box" x="8" y="108" width="170" height="44" rx="6"/><text class="t" x="93" y="127">Public sites A, B, C</text><text class="s" x="93" y="143">robots, shared rate limits</text>
+<rect class="box" x="8" y="190" width="170" height="58" rx="6"/><text class="t" x="93" y="210">Crawl workers</text><text class="s" x="93" y="226">HTTP and browser (Phase 1)</text><text class="s" x="93" y="241">clean, validate, version</text>
+<rect class="box" x="8" y="286" width="170" height="44" rx="6"/><text class="t" x="93" y="305">Dispatcher</text><text class="s" x="93" y="321">pending rows → tasks</text>
+<path class="a" d="M93 190V154"/>
+
+<rect class="box" x="238" y="108" width="224" height="196" rx="8"/><text class="t" x="350" y="130">PostgreSQL 17 + pgvector</text>
+<text class="s" x="350" y="152">pages, fetches, versions, links</text>
+<rect class="new" x="252" y="164" width="196" height="26" rx="4"/><text class="s" x="350" y="181">chunks (A, B) + embeddings</text>
+<rect class="new" x="252" y="196" width="196" height="26" rx="4"/><text class="s" x="350" y="213">graph nodes, edges, aliases, evidence</text>
+<rect class="new" x="252" y="228" width="196" height="26" rx="4"/><text class="s" x="350" y="245">ai_jobs, job events, answers</text>
+<rect class="new" x="252" y="260" width="196" height="26" rx="4"/><text class="s" x="350" y="277">ai_usage cost ledger</text>
+
+<rect class="box" x="238" y="342" width="224" height="62" rx="8"/><text class="t" x="350" y="362">Redis + Asynq</text><text class="s" x="350" y="379">crawl · ai-index · ai-query queues</text><text class="s" x="350" y="395">rate limits, robots cache</text>
+
+<rect class="new" x="522" y="172" width="170" height="112" rx="8"/><text class="t" x="607" y="194">AI worker (new)</text><text class="s" x="607" y="213">chunk + embed</text><text class="s" x="607" y="230">graph extraction</text><text class="s" x="607" y="247">retrieval, traversal, answer</text><text class="s" x="607" y="264">citation validation</text>
+<rect class="ext" x="522" y="330" width="170" height="74" rx="8"/><text class="t" x="607" y="351">OpenRouter → Azure</text><text class="s" x="607" y="369">strict zero data retention</text><text class="s" x="607" y="386">no fallback; mock by default</text>
+
+<path class="a" d="M606 54V90H350V106"/><text class="l" x="452" y="84">reads; creates AI jobs</text>
+<path class="a" d="M178 219H236"/><path class="a" d="M178 308H236"/>
+<path class="a" d="M520 228H464"/><path class="a" d="M607 284V328"/>
+<path class="a" d="M178 322L236 362"/>
+<path class="a" d="M464 360L520 270"/><text class="l" x="470" y="345">tasks</text>
+<rect class="new" x="238" y="444" width="224" height="46" rx="8"/><text class="t" x="350" y="463">aictl (operator CLI)</text><text class="s" x="350" y="480">plan, dry run, execute, verify</text>
+<path class="a" d="M350 444V406"/>
+<rect class="new" x="8" y="462" width="14" height="14" rx="3"/><text class="l" x="28" y="474">added in Phase 2</text>
+</svg>
+<div class="caption"><b>Figure 16.</b> Architecture with the Phase 2 components. PostgreSQL stays the source of truth; Redis carries task IDs only.</div>
+</figure>
+<ul>
+<li><b>No model call in a request.</b> <code>POST /ask</code> stores a job and returns its ID (optionally waiting briefly); progress is also available as server-sent events. The AI worker keeps separate reserved concurrency for questions so background indexing cannot starve them.</li>
+<li><b>One job discipline.</b> A job is claimed with a state guard; temporary errors retry with backoff; permanent errors (credentials, credit, unsupported or oversized request) do not; lost tasks are reconciled from the database. A crashed provider call cannot be guaranteed exactly-once, so results are idempotent by content hash.</li>
+<li><b>Explicit operator actions.</b> Indexing and extraction never start on application launch: <code>aictl</code> prints a plan and cost estimate first and writes only with <code>-execute</code>.</li>
+</ul>
+</div></section>
+
+<!-- ===== 14 ===== -->
+<section class="page"><div class="body">
+<h1 data-bm="14. Sequence: URL to cited answer">14. Sequence: URL to cited answer</h1>
+<figure>
+<svg viewBox="0 0 700 830">
+<defs><marker id="arr2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#3d5a76"/></marker><style>.q{stroke:#3d5a76;stroke-width:1.3;fill:none;marker-end:url(#arr2)}.h{paint-order:stroke;stroke:#fff;stroke-width:4px}.band{font-size:11px;fill:#14585d;font-weight:bold}</style></defs>
+<g><rect class="box" x="6" y="6" width="104" height="36" rx="6"/><text class="t" x="58" y="29">Source site</text>
+<rect class="box" x="124" y="6" width="104" height="36" rx="6"/><text class="t" x="176" y="29">Crawl worker</text>
+<rect class="box" x="242" y="6" width="104" height="36" rx="6"/><text class="t" x="294" y="29">PostgreSQL</text>
+<rect class="new" x="360" y="6" width="104" height="36" rx="6"/><text class="t" x="412" y="29">AI worker</text>
+<rect class="ext" x="478" y="6" width="104" height="36" rx="6"/><text class="t" x="530" y="29">Model API</text>
+<rect class="box" x="596" y="6" width="98" height="36" rx="6"/><text class="t" x="645" y="29">API / user</text></g>
+<path class="d" d="M58 42V822M176 42V822M294 42V822M412 42V822M530 42V822M645 42V822"/>
+
+<rect x="6" y="52" width="150" height="20" fill="#e3f1f1"/><text class="band" x="12" y="66">Collection and indexing</text>
+<path class="q" d="M176 90H60"/><text class="l h" x="66" y="84">1 fetch (policy gates)</text>
+<path class="q" d="M58 112H174"/><text class="l h" x="80" y="107">2 response</text>
+<path class="q" d="M176 140H292"/><text class="l h" x="182" y="134">3 raw fetch, new version</text>
+<path class="q" d="M412 170H296"/><text class="l h" x="300" y="164">4 latest versions</text>
+<text class="l h" x="418" y="192">5 chunk (A, B)</text>
+<path class="q" d="M412 214H528"/><text class="l h" x="418" y="208">6 embed new hashes</text>
+<path class="q" d="M412 242H296"/><text class="l h" x="300" y="236">7 chunks + vectors</text>
+
+<rect x="6" y="258" width="150" height="20" fill="#e3f1f1"/><text class="band" x="12" y="272">Graph construction</text>
+<text class="l h" x="418" y="292">8 structured fields,</text><text class="l h" x="418" y="306">numbered mentions</text>
+<path class="q" d="M412 330H528"/><text class="l h" x="418" y="324">9 extract (cache miss)</text>
+<path class="q" d="M530 354H414"/><text class="l h" x="420" y="348">10 JSON edges</text>
+<text class="l h" x="418" y="376">11 validate, policy</text>
+<path class="q" d="M412 398H296"/><text class="l h" x="300" y="392">12 nodes, evidence</text>
+
+<rect x="6" y="414" width="150" height="20" fill="#e3f1f1"/><text class="band" x="12" y="428">Question</text>
+<path class="q" d="M645 450H296"/><text class="l h" x="440" y="444">13 POST /ask → job (via the API)</text>
+<path class="q" d="M412 482H296"/><text class="l h" x="300" y="476">14 claim job</text>
+<path class="q" d="M412 512H528"/><text class="l h" x="418" y="506">15 embed question</text>
+<path class="q" d="M412 542H296"/><text class="l h" x="300" y="536">16 keyword + vector</text>
+<text class="l h" x="418" y="566">17 RRF fusion, top chunks</text>
+<rect x="190" y="580" width="214" height="44" fill="#fbf0d9"/><text class="l" x="196" y="596">GraphRAG only: match entities,</text><text class="l" x="196" y="612">traverse 2 hops, select facts</text>
+<path class="q" d="M412 640H296"/><text class="l h" x="300" y="636">18 evidence</text>
+<path class="q" d="M412 670H528"/><text class="l h" x="418" y="664">19 answer from evidence</text>
+<path class="q" d="M530 696H414"/><text class="l h" x="420" y="690">20 claims + excerpts</text>
+<text class="l h" x="418" y="722">21 verify excerpts and</text><text class="l h" x="418" y="736">citations; regenerate or drop</text>
+<path class="q" d="M412 764H296"/><text class="l h" x="300" y="758">22 store answer</text>
+<path class="q" d="M294 796H643"/><text class="l h" x="440" y="790">23 cited answer, subgraph (API / UI)</text>
+</svg>
+<div class="caption"><b>Figure 17.</b> One URL from collection to a cited answer. The same steps 4–12 run again when the page gets a new version; unchanged content is served from the caches.</div>
+</figure>
+</div></section>
+
+<!-- ===== 15 ===== -->
+<section class="page"><div class="body">
+<h1 data-bm="15. Chunking and retrieval">15. Chunking and retrieval</h1>
+<h2>One structure-aware engine, thin site policies</h2>
+<ul>
+<li>Splits on Phase 1's typed blocks and headings, then on smaller units; tables are never split mid-row. No semantic or model-based chunking.</li>
+<li>BIPs split by section. Forkcast's editorial summary and machine transcript are never mixed; speaker turns are packed together. BitcoinTalk post boundaries are hard and a quotation keeps its header.</li>
+<li>Each chunk stores document, version, URL and heading path; stored evidence text is kept separate from the embedding input (title and heading context, cleaned timestamps, redacted e-mail addresses). One metadata chunk per version.</li>
+</ul>
+<h2>Two settings on the 30 questions</h2>
+<p>Target / normal maximum / overlap in tokens: <b>A</b> 400 / 600 / 50, <b>B</b> 800 / 1200 / 100. Both indexed the full corpus (A 15,276 chunks, B 10,512). Run of 7 December, mode <code>rag</code>, 60 of 60 answered. Values are A / B.</p>
+<table class="num">
+<tr><th>Category (n)</th><th>Recall@5</th><th>Expected URLs retrieved</th><th>Strict correct</th><th>Partial credit</th><th>False refusals</th></tr>
+<tr><td>Single fact (10)</td><td>80% / 80%</td><td>100% / 100%</td><td>6 / 7</td><td>7.5 / 8.5</td><td>1 / 0</td></tr>
+<tr><td>Multi-source (6)</td><td>83% / 83%</td><td>75% / 83%</td><td>0 / 0</td><td>2.5 / 3</td><td>0 / 0</td></tr>
+<tr><td>Multi-hop (8)</td><td>75% / 75%</td><td>56% / 66%</td><td>0 / 0</td><td>1.5 / 1.5</td><td>5 / 4</td></tr>
+<tr><td>Listing (2)</td><td>0% / 0%</td><td>50% / 37%</td><td>0 / 0</td><td>0.5 / 0.5</td><td>1 / 1</td></tr>
+<tr><td>Unanswerable (4)</td><td>–</td><td>–</td><td>4 / 4</td><td>4 / 4</td><td>0 / 0</td></tr>
+<tr><td><b>All (30)</b></td><td><b>73% / 73%</b></td><td><b>77% / 81%</b></td><td><b>10 / 11</b></td><td><b>16 / 17.5</b></td><td><b>7 / 5</b></td></tr>
+</table>
+<p><b>Choice: B.</b> Slightly better correctness and URL coverage, equal Recall@5, lower median latency (3.8 s vs 4.6 s) at nearly equal answer cost, and one third fewer chunks to extract (9,642 vs 14,406). The margins are small, and because B was selected on these questions, later results on them are not a held-out test.</p>
+<h2>Hybrid retrieval and cited answers</h2>
+<ul>
+<li>PostgreSQL full-text search (question terms OR-ed, <code>ts_rank_cd</code>) and exact cosine similarity, 20 candidates each, fused by reciprocal rank fusion (k = 60); optional site filter; up to 10 chunks within a 6,000-token context. Only the latest, non-removed version of a page is eligible.</li>
+<li>The model answers as claims, each with an excerpt that must be found in the cited chunk's stored text. Citations to evidence that was not given are removed; a claim without a verifiable excerpt is regenerated or dropped. Otherwise the answer states what is not in the sources. Forum quotations are attributed to the quoted user.</li>
+<li><b>Multi-source answers:</b> Q11, Q13 and Q16 cite both bips.dev and bitcointalk.org, but each was graded partial (0.5). No multi-source question was fully correct in any run.</li>
+</ul>
+</div></section>
+
+<!-- ===== 16 ===== -->
+<section class="page"><div class="body">
+<h1 data-bm="16. Vector store, models and costs">16. Vector store, models and costs</h1>
+<table>
+<tr><th>Choice</th><th>Alternative</th><th>Reason / trade-off</th></tr>
+<tr><td>pgvector in PostgreSQL</td><td>Qdrant</td><td>Chunks, vectors, jobs and graph share one transaction boundary and one backup. Qdrant offers a dedicated vector engine but adds a service and a second consistency boundary. Exact search; no approximate index.</td></tr>
+<tr><td>Embeddings: <code>openai/text-embedding-3-small</code>, 1536 dimensions ($0.02 per million tokens)</td><td><code>text-embedding-3-large</code> with reduced dimensions</td><td>Low cost for 25,788 chunks. The larger model was not measured here.</td></tr>
+<tr><td>Extraction and answers: <code>openai/gpt-6-luna</code> ($0.10 in, $0.50 out per million); reasoning off for extraction, low for answers</td><td>Gemini 3.1 Flash-Lite</td><td>Considered, but it stopped meeting strict zero data retention (provider policy change, 18 October 2026) and was not measured.</td></tr>
+</table>
+<p>All calls pass one small interface (<code>internal/ai</code>) with a deterministic mock provider used in development and CI. Real calls require three explicit settings (provider, authorization, budget). Routing is restricted to Azure endpoints with zero data retention, data collection denied and no fallback; eligibility is re-checked before paid runs, and each settled call records its generation ID and serving provider.</p>
+<h2>Total cost</h2>
+<p>An application ledger reserves the estimated cost before each call, and unsettled reservations count as spent. The table was reconciled with read-only queries on 8 December; its rows add up to the ledger exactly.</p>
+<table>
+<tr><th>Application ledger, up to the end of the evaluation</th><th>USD</th></tr>
+<tr><td>Index embeddings, all current vectors, <b>including the pilot's $0.018561</b></td><td>0.166036</td></tr>
+<tr><td>&nbsp;&nbsp;<span class="small">of which the later full indexing ($0.146258) and repair ($0.001217): $0.147475, already inside the line above</span></td><td></td></tr>
+<tr><td>Extraction pilot, regression and validation samples</td><td>0.050487</td></tr>
+<tr><td>Production graph extraction</td><td>1.358070</td></tr>
+<tr><td>Answers and question embeddings (development, both evaluations, smoke tests)</td><td>0.146403</td></tr>
+<tr><td>Synthetic endpoint probes</td><td>0.000383</td></tr>
+<tr><td><b>Total</b></td><td><b>1.721379</b></td></tr>
+</table>
+<ul>
+<li><b>Total cost of indexing the data:</b> embeddings $0.166036 plus production graph extraction $1.358070 = <b>$1.524106</b>.</li>
+<li><b>Ledger above provider billing.</b> The ledger keeps the reservation estimates of unanswered requests and of early rate-limited attempts. The provider reported $1.6430 of key usage after the evaluation.</li>
+<li><b>Resolved minor discrepancy.</b> The extraction validation batch was recorded as $0.014743 from its run summaries; its ledger rows total $0.014750. The ledger value is used above ($0.000007 difference).</li>
+<li><b>After the evaluation,</b> rehearsal of the demonstration spent $0.010635: $0.003954 on the corpus ledger (now $1.725333) and $0.006681 on the separate demonstration databases (Section 23).</li>
+</ul>
+</div></section>
+
+<!-- ===== 17 ===== -->
+<section class="page"><div class="body">
+<h1 data-bm="17. Ontology, extraction and provenance">17. Ontology, extraction and provenance</h1>
+<p>The ontology was written in <code>graph/ontology.md</code> before any extraction code. The model may use only these types and properties.</p>
+<table class="compact">
+<tr><th>Node type</th><th>Same entity when</th><th>Main properties</th></tr>
+<tr><td>Proposal</td><td>same scheme and number (BIP, EIP, ERC)</td><td>title, status, type, layer, has_document</td></tr>
+<tr><td>Contributor</td><td>same namespace (BIP author, BitcoinTalk user, call speaker) and normalized name; never merged across namespaces</td><td>name, namespace</td></tr>
+<tr><td>Concept</td><td>same normalized name; a nickname of one proposal is an alias of the proposal</td><td>name</td></tr>
+<tr><td>Upgrade</td><td>same ecosystem and normalized name</td><td>ecosystem, components</td></tr>
+<tr><td>DeveloperCall</td><td>same series and number (from Forkcast fields)</td><td>series, number, date</td></tr>
+<tr><td>ForumThread</td><td>same topic ID</td><td>title, board, started</td></tr>
+</table>
+<table class="compact">
+<tr><th>Edge type</th><th>From → to</th><th>Properties and source</th></tr>
+<tr><td>AUTHORED</td><td>Contributor → Proposal</td><td>BIP <code>authors</code> field only</td></tr>
+<tr><td>DEPENDS_ON</td><td>Proposal → Proposal</td><td>BIP <code>requires</code> field (model edges excluded in production)</td></tr>
+<tr><td>SUPERSEDES</td><td>Proposal → Proposal</td><td>state: proposed or confirmed</td></tr>
+<tr><td>REFERENCES</td><td>Proposal → Proposal</td><td>citation without dependency</td></tr>
+<tr><td>DISCUSSES</td><td>Call or Thread → Proposal, Concept, Upgrade</td><td>quoted_only, mention_count</td></tr>
+<tr><td>SPECIFIES</td><td>Proposal → Concept</td><td>—</td></tr>
+<tr><td>TARGETS</td><td>Proposal → Upgrade</td><td>stage: proposed, considered, scheduled, declined, activated; optional headliner</td></tr>
+<tr><td>PARTICIPATED_IN</td><td>Contributor → Call or Thread</td><td>role: speaker, poster, thread_starter</td></tr>
+</table>
+</div></section>
+
+<section class="page"><div class="body">
+<h2>Extraction pipeline</h2>
+<ul>
+<li><b>Deterministic first.</b> BIP preambles, call metadata and speakers, forum topics and posters become edges without a model. Explicitly numbered mentions in calls and threads become DISCUSSES edges.</li>
+<li><b>One queued job per document version,</b> one model call per content chunk. Responses are cached by input hash. Invalid JSON, unknown types, wrong source or target types and quotations not found in the chunk are rejected and logged (1,136 rejected edges in production).</li>
+<li><b>Provenance on every node and edge:</b> chunk, document version, source URL, supporting text and its span or field path, source kind (metadata, specification, forum post or quotation, machine transcript, editorial summary), date, and model and prompt version.</li>
+<li><b>Updates.</b> A new version removes the old version's evidence, extracts again, and deletes edges that no evidence supports.</li>
+</ul>
+<h2>Measured extraction quality: target not met</h2>
+<table class="num">
+<tr><th>Prompt and sample</th><th>Precision</th><th>Recall</th></tr>
+<tr><td>extract_v1, frozen 43-chunk sample</td><td>0.78</td><td>0.35</td></tr>
+<tr><td>extract_v2, same sample (regression)</td><td>0.62</td><td>0.81</td></tr>
+<tr><td>extract_v3, same sample (regression)</td><td>0.83</td><td>0.76</td></tr>
+<tr><td><b>extract_v3, fresh frozen validation sample, 44 chunks</b></td><td><b>0.70</b></td><td><b>0.59</b></td></tr>
+</table>
+<div class="warn">The target precision was 0.85 and was <b>not met</b>. Because of the deadline, extract_v3 was accepted with documented limitations under a conservative filter (<code>graph_policy_v1</code>: no model DEPENDS_ON, no nickname concepts, TARGETS only with number, upgrade and stage quoted). The filter was chosen after seeing the validation results, so its retrospective scores are not a validation, and the production graph's model edges have <b>no independently measured precision</b>.</div>
+</div></section>
+
+<!-- ===== 18 ===== -->
+<section class="page"><div class="body">
+<h1 data-bm="18. Entity resolution">18. Entity resolution</h1>
+<h2>Conservative, deterministic identity</h2>
+<ul>
+<li>Only normalized keys identify an entity: no fuzzy matching and no model judgement. Every written spelling is kept as an alias.</li>
+<li>Names are case-folded and transliterated. A parenthetical affiliation is removed only when at least two full name words remain.</li>
+<li>Machine transcripts misspell upgrade names, so a reviewed explicit list of 42 aliases (<code>upgrade_aliases_v1</code>) maps them to their fork; it never uses a similarity score.</li>
+</ul>
+<h2>Hand-check of merges</h2>
+<p>AI-assisted, owner-reviewed: the cases and evidence for every spelling were generated from the stored data, each decision was drafted against the written rules, and the owner decided every case.</p>
+<table class="num">
+<tr><th>Cases</th><th>Merges accepted</th><th>Merges rejected</th><th>Kept-separate cases accepted</th></tr>
+<tr><td>1–20</td><td>10 of 12</td><td>1 rejected, 1 partly rejected</td><td>8 of 8</td></tr>
+<tr><td>21–30</td><td>9 of 10</td><td>1 rejected</td><td>—</td></tr>
+<tr><td>31</td><td>1 of 1</td><td>0</td><td>—</td></tr>
+<tr><td><b>31 cases</b></td><td><b>20</b></td><td><b>2 rejected, 1 partly</b></td><td><b>8 of 8</b></td></tr>
+</table>
+<p>Of the 23 merge cases, 20 were correct. The accepted merges include case and plural variants (for example three spellings of "Schnorr signature"). All three rejections joined an affiliated label to a shorter name (<code>alex (ultra sound)</code> to <code>alex</code>, <code>emma (reth)</code> to <code>Emma</code>, <code>Karim T. (matkt)</code> to <code>Karim T.</code>). Each changed a rule, and the graph follows the corrected rules.</p>
+<h2>Correction by cache-only rebuild</h2>
+<p>After review, the affiliation rule and the 42 upgrade aliases were applied to 43 developer-call versions with <code>aictl graph-rebuild</code>: no model call, 960 cached responses, no evidence row lost (16,743 before and after), all 5,732 spellings kept. Rehearsed on a restored copy first; the graph went from 5,380 to 5,339 nodes and from 12,707 to 12,650 edges.</p>
+<h2>Remaining identity limitations</h2>
+<ul>
+<li>54 ambiguous upgrade variants (76 edges) stay separate: for example <code>Lamsterdam</code> could mean Amsterdam, and <code>Heka</code> is a different star name. 124 of 178 Upgrade nodes are supported only by machine transcripts, and some are not upgrades.</li>
+<li>Concepts are the noisiest output (2,808 nodes); near-synonyms are not merged.</li>
+<li>One person can appear as several contributors (handles, first names, three separate namespaces), and single-word case merges could join two people who share a first name.</li>
+</ul>
+</div></section>
+
+<!-- ===== 19 ===== -->
+<section class="page"><div class="body">
+<h1 data-bm="19. Production graph">19. Production graph</h1>
+<h2>Population run</h2>
+<p>An unattended runner extracted all 870 current document versions in 22 verified batches on 7 December (about 9 h 41 min of running, paced below the account's request limit). Between batches it checked the provider audit, budget, integrity and failures, and stopped itself twice for review before resuming.</p>
+<table>
+<tr><th>Measure</th><th>Value</th></tr>
+<tr><td>Content chunks / answered model calls</td><td>9,642 / 9,638; 201 cached responses reused, none paid twice</td></tr>
+<tr><td>Unanswered requests / retries / failed jobs</td><td>45 of 9,683 / 47 retries on 41 jobs / 0 failed</td></tr>
+<tr><td>Truncated / schema-invalid responses</td><td>19 / 22 (2 of them content-filtered); no model edges used from truncated ones</td></tr>
+<tr><td>Removed by validation / by policy</td><td>1,136 edges / 183 model DEPENDS_ON and 130 nickname concepts</td></tr>
+<tr><td>Tokens</td><td>22.39 million input, 0.95 million output</td></tr>
+</table>
+<h2>Graph after the identity corrections</h2>
+<div class="two">
+<table class="num">
+<tr><th>Node type</th><th>Nodes</th></tr>
+<tr><td>Concept</td><td>2,808</td></tr>
+<tr><td>Contributor</td><td>1,213</td></tr>
+<tr><td>ForumThread</td><td>535</td></tr>
+<tr><td>Proposal</td><td>487</td></tr>
+<tr><td>Upgrade</td><td>178</td></tr>
+<tr><td>DeveloperCall</td><td>118</td></tr>
+<tr><td><b>Total</b></td><td><b>5,339</b></td></tr>
+</table>
+<table class="num">
+<tr><th>Edge type</th><th>Edges</th></tr>
+<tr><td>DISCUSSES</td><td>5,519</td></tr>
+<tr><td>PARTICIPATED_IN</td><td>5,343</td></tr>
+<tr><td>SPECIFIES</td><td>782</td></tr>
+<tr><td>REFERENCES</td><td>476</td></tr>
+<tr><td>AUTHORED</td><td>353</td></tr>
+<tr><td>DEPENDS_ON</td><td>86</td></tr>
+<tr><td>TARGETS / SUPERSEDES</td><td>68 / 23</td></tr>
+<tr><td><b>Total</b></td><td><b>12,650</b></td></tr>
+</table>
+</div>
+<p><b>16,743 evidence rows:</b> 9,009 from the model, 6,172 from structured fields, 1,562 from numbered mentions. By site: BIPs 2,113, BitcoinTalk 8,019, Forkcast 6,611. By source kind: structured metadata 6,172, forum posts 3,824, machine transcript 3,336, specification text 1,653, editorial summary 1,102, forum quotation 656. Contributors by namespace were 774 BitcoinTalk, 271 call speakers (before the one split above) and 167 BIP authors.</p>
+<h2>Independent verification and backup</h2>
+<ul>
+<li>SQL written separately from the application's checker found no node without edges, no edge without evidence, no evidence from a non-current version, and no supporting text outside its chunk. All 9,638 answered calls were served by Azure with a generation ID.</li>
+<li>The corpus fingerprint was identical before and after population. Dumps taken after production and after the corrections restored into a disposable database with identical corpus and graph fingerprints.</li>
+</ul>
+<h2>Retrieval over the graph</h2>
+<p>In mode <code>graph</code>, entities in the question are matched to node keys and aliases, a <code>WITH RECURSIVE</code> query walks current evidence to depth 2 (maximum 3, bounded neighbourhood), and at most 20 facts (1,500 tokens) join the retrieved chunks within the same 6,000-token context. Cited facts carry their edge IDs and evidence URLs, and the API returns the supporting subgraph.</p>
+</div></section>
+
+<!-- ===== 20 ===== -->
+<section class="page"><div class="body">
+<h1 data-bm="20. Evaluation: RAG versus GraphRAG">20. Evaluation: RAG versus GraphRAG</h1>
+<h2>Method</h2>
+<p>30 questions with evidence-level gold answers (10 single fact, 6 multi-source, 8 multi-hop, 2 listing, 4 unanswerable), checked against the stored pages and frozen with a recorded hash. A script ran each once as <code>rag</code> and once as <code>graph</code> through the API (8 December; configuration B, same model and context budget, fresh jobs, 60 of 60 succeeded). Database fingerprints were identical before and after. Nothing was tuned on the results.</p>
+<h2>Results per category (RAG / GraphRAG)</h2>
+<table class="num">
+<tr><th>Category (n)</th><th>Recall@5</th><th>Strict correct</th><th>Partial credit</th><th>False refusals</th><th>Partial answers</th></tr>
+<tr><td>Single fact (10)</td><td>80%</td><td>7 / 6</td><td>8.5 / 7.5</td><td>0 / 1</td><td>0 / 0</td></tr>
+<tr><td>Multi-source (6)</td><td>83%</td><td>0 / 0</td><td>2.5 / 2.5</td><td>0 / 0</td><td>4 / 4</td></tr>
+<tr><td>Multi-hop (8)</td><td>75%</td><td>0 / 0</td><td>1.5 / 1.5</td><td>5 / 3</td><td>2 / 4</td></tr>
+<tr><td>Listing (2)</td><td>0%</td><td>0 / 0</td><td>0.0 / 1.0</td><td>1 / 0</td><td>0 / 1</td></tr>
+<tr><td>Unanswerable (4)</td><td>–</td><td>4 / 4</td><td>4.0 / 4.0</td><td>0 / 0</td><td>1 / 1</td></tr>
+<tr><td><b>All (30)</b></td><td><b>73%</b></td><td><b>11 / 10</b></td><td><b>16.5 / 16.5</b></td><td><b>6 / 4</b></td><td><b>7 / 10</b></td></tr>
+</table>
+<p class="small">Strict counts grade 1; partial credit sums grades 0, 0.5 and 1. The ranked chunk results were identical in both modes, so Recall@5 is one value. For reference, the earlier RAG run on configuration B scored 11 strict and 17.5 partial credit; its two extra half points (Q14, Q26) are not attributed to a cause.</p>
+<div class="note"><b>GraphRAG did not outperform RAG.</b> Paired per question it was better on 4, worse on 3 and equal on 23 (exact sign test p = 1.00). It tied on multi-hop, did better on the two listing questions, and slightly worse on single facts. It cost 22% more.</div>
+<table class="num">
+<tr><th>Measure</th><th>RAG</th><th>GraphRAG</th></tr>
+<tr><td>Latency p50 / p90, end to end (s)</td><td>4.1 / 6.6</td><td>4.1 / 8.4</td></tr>
+<tr><td>Retrieval / generation p50 (ms)</td><td>733 / 2,469</td><td>1,031 / 2,294</td></tr>
+<tr><td>Cost of 30 answers (USD)</td><td>0.0277</td><td>0.0338</td></tr>
+<tr><td>Expected URLs in the chunk context</td><td>69%</td><td>64%</td></tr>
+<tr><td>Refusals of unanswerable questions: automatic flag / graded</td><td>3 of 4 / 4 of 4</td><td>3 of 4 / 4 of 4</td></tr>
+</table>
+<p class="small">Q27 (a scheduled date that does not exist) says that no date is scheduled but is flagged answerable, in both modes.</p>
+<h2>What the graph retrieved</h2>
+<table>
+<tr><th>Metric (average over the 26 answerable questions; not Recall@5)</th><th>Value</th></tr>
+<tr><td>Expected URLs that are evidence of a fact given to the model</td><td>74%</td></tr>
+<tr><td>Combined coverage: expected URL in chunk context <i>or</i> in that fact evidence (chunk context alone: 64%)</td><td>86%</td></tr>
+<tr><td>Expected URLs covered only by graph evidence</td><td>22%</td></tr>
+</table>
+<p>Coverage is not correctness: only 4 of 30 answers cite a graph fact (18 edges, 15 of them in the two listing questions).</p>
+</div></section>
+
+<!-- ===== 21 ===== -->
+<section class="page"><div class="body">
+<h1 data-bm="21. Grading and agreement">21. Grading and agreement</h1>
+<ul>
+<li><b>Blinding.</b> The 60 answers were written under random per-question labels with mode, configuration, graph fields and job IDs removed; the key was given to neither grader.</li>
+<li><b>AI judge.</b> An independent AI reviewer, given only the blinded package, proposed a grade and rationale for all 60 against the gold facts and sources.</li>
+<li><b>Hand-check.</b> The owner graded 12 answers blind (Q01, Q11, Q18, Q24, Q25, Q27 in both modes), chosen before any answer existed, then approved the other proposals unchanged.</li>
+<li><b>Scale.</b> 1: every mandatory fact supported, no material contradiction. 0.5: a useful supported subset. 0: no useful answer or a central misleading statement.</li>
+</ul>
+<table class="num">
+<tr><th>AI grade \ owner grade</th><th>0</th><th>0.5</th><th>1</th></tr>
+<tr><td>0</td><td>5</td><td>0</td><td>0</td></tr>
+<tr><td>0.5</td><td>0</td><td>3</td><td>0</td></tr>
+<tr><td>1</td><td>0</td><td>0</td><td>4</td></tr>
+</table>
+<p><b>Agreement: 12 of 12</b>, linearly weighted Cohen's kappa 1.00. The pre-set gate (at least 10 of 12 and no 0-versus-1 disagreement) passed.</p>
+<div class="warn"><b>Disclosures.</b> Before finalizing the 12 grades the owner ran an AI-assisted consistency check of their own grades, without access to the AI judge's grades or the system labels. Both processes were therefore AI-assisted, and perfect agreement shows consistency with the rubric rather than fully independent human judgement. Blinding was partial, because graph-fact citations can reveal GraphRAG. The first evaluation (chunking comparison) was graded by AI proposals reviewed and approved by the owner, without a blind hand-check.</div>
+<h1 data-bm="22. Failure analyses">22. Failure analyses</h1>
+<h2>Q18 · multi-hop · both 0: right subgraph, wrong facts</h2>
+<p>The question needs a shared dependency and a shared author across several BIPs. The graph holds every needed edge: Fabian Jahr authored BIPs 458, 459 and 460, and these and BIP 341 depend on BIP 340. GraphRAG matched BIP 460 and filled its 20 facts with that node's own edges; the second-hop edges ranked <b>107 to 128 of 273</b>, far beyond the cap. Chunk retrieval also had no expected URL in its first five results. Both modes refused.</p>
+<h2>Q23 · multi-hop · RAG 0.5, GraphRAG 0: stale stage in the graph</h2>
+<p>Both modes identified EIP-8253 as the replacement. RAG had the summary of call ACDE #246 and reported it as Considered for Inclusion there (missing the earlier deferral). In GraphRAG all 20 facts were DISCUSSES edges of hub nodes, the graph's only EIP-8253 → Hegota TARGETS edge says <code>proposed</code> because extraction never recorded the later decision, and the fact tokens pushed the #246 chunk (rank 11) out of context. It answered "Proposed": a central misstatement, graded 0.</p>
+<h2>Q03 · single fact · RAG 1, GraphRAG 0: an easy question lost</h2>
+<p>The status, type and layer of BIP 54 are in BIP 54's own metadata. The common word "consensus" matched a concept alias, and 18 of 20 facts described an unrelated forum thread. Node properties are not stated in facts. The 1,249 fact tokens, the most in the run, displaced three chunks including BIP 54's (rank 9), and GraphRAG refused.</p>
+</div></section>
+
+<!-- ===== 22 continued ===== -->
+<section class="page"><div class="body">
+<h2>Q24 · multi-hop · both 0: hub flooding and a set operation</h2>
+<p>The question asks which speakers attended both calls whose decisions moved EIP-8037 to Considered and to Scheduled. EIP-8037 has 53 DISCUSSES edges and <b>no TARGETS edge</b>, so the graph cannot identify the calls. The facts were the hub Glamsterdam's DISCUSSES edges, plus spurious alias matches. GraphRAG answered from the wrong pair of calls; RAG refused. The participation edges for both calls exist, so a typed graph query could compute the intersection once the calls are known.</p>
+<h2 data-bm="Why GraphRAG did not win on multi-hop">Why GraphRAG did not win on multi-hop</h2>
+<ol>
+<li><b>Fact selection ignores the question.</b> Edges are ordered by connected matched entities, nearness and support, so the 20-fact cap fills with the seed's own edges or hub edges. Second-hop edges arrive only when the neighbourhood is small.</li>
+<li><b>Entity matching is too permissive.</b> Common words (Testnet, consensus, fork, labels) seed generic concepts or hubs, while "Testnet 5's BIP" is not resolved to BIP 95.</li>
+<li><b>Needed relations are missing.</b> Stage-bearing TARGETS edges are sparse (validation recall 0 of 3), and status, title or layer are node properties that facts do not state.</li>
+<li><b>The model under-uses facts.</b> In Q17 it listed as missing an author that a given fact stated; in Q18 and Q21 it refused despite relevant facts.</li>
+<li><b>Several questions are aggregations</b> (counts, intersections, filters) that retrieve-then-generate does not perform.</li>
+<li><b>Facts cost chunk context.</b> About 944 tokens per question: 8.9 chunks on average against 9.7 for RAG.</li>
+</ol>
+<p><b>Where the graph helped:</b> the listing question Q25 (14 of 15 BIPs, 14 cited edges; RAG refused), Q22 (two co-authored BIPs from cited edges) and Q26 (one cited TARGETS edge). Enumerating typed relations of one entity is what the facts do well.</p>
+
+</div></section>
+
+<section class="page"><div class="body">
+<h1 data-bm="23. Changed page and rehearsal">23. Changed page and rehearsal</h1>
+<h2>Isolated demonstration with synthetic content</h2>
+<p>A new version of a page must update the index, the graph and the answer. It was demonstrated on <b>synthetic pages</b> (labelled proposals 9001–9005, served inside Docker), never on the corpus: a separate project and database, and a three-part gate (explicit flag, demonstration data environment, no production-site page in the database). In revision 2, proposal 9003 becomes Final, drops <code>Requires: 9001</code> and lowers its activation threshold from 90% to 75%.</p>
+<table class="compact">
+<tr><th>Step (real models, 8 December)</th><th>Observed</th></tr>
+<tr><td>Incremental re-crawl</td><td>5 responses 304, 1 response 200; only page 9003 gets version 2</td></tr>
+<tr><td>Re-indexing</td><td>Only page 9003: A embedded 1 input, 6 from cache; B 2 and 3</td></tr>
+<tr><td>Re-extraction</td><td>1 model call and 3 cache hits; 2 old evidence rows removed, 1 written; edge DEPENDS_ON 9003 → 9001 deleted; graph checks passed</td></tr>
+<tr><td>Answers before (RAG and GraphRAG)</td><td>90% threshold and requires 9001, citing version 1 (both correct)</td></tr>
+<tr><td>RAG answer after</td><td>75% threshold, citing version 2 (correct), but also "requires proposal 9004" (<b>wrong</b>)</td></tr>
+<tr><td>GraphRAG answer after</td><td>75%, citing version 2; 9004 listed as related, required proposal not found (correct: none is required)</td></tr>
+</table>
+<div class="warn"><b>A wrong claim passed validation.</b> The page has a line "Related: proposal 9004", which the RAG answer reported as a requirement, citing the excerpt about the threshold. Validation checks that an excerpt exists in the cited source, not that it supports the claim. The question was asked once and the outcome is reported as it occurred.</div>
+<p class="small">Cost $0.006681 on the demonstration database, including $0.000459 from a first attempt that stopped before extraction: its worst-case bound ($0.0262) exceeded the $0.025 cap. The rerun extracted in bounded batches under a $0.0245 cap.</p>
+</div></section>
+
+<!-- ===== rehearsal + 24 ===== -->
+<section class="page"><div class="body">
+<h2>Rehearsal on the real corpus (8 December)</h2>
+<p>The four questions planned for the video were asked <b>once each</b> through the Ask page. These are rehearsal observations, not a new evaluation; no answer was re-graded.</p>
+<table>
+<tr><th>Question and mode</th><th>Observed</th><th>Recorded before</th></tr>
+<tr><td>Q01, RAG: BIP 110 signalling threshold and active duration</td><td>1109 of 2016 blocks (55%); 52,416 blocks; cites bips.dev/110</td><td>correct</td></tr>
+<tr><td>Q13, RAG: a Testnet 4 problem report and BIP 95's change</td><td>Cites the BitcoinTalk topic and bips.dev/95</td><td>partial (0.5)</td></tr>
+<tr><td>FR01, GraphRAG: common authors of BIPs 157 and 158 (smoke question, outside the 30)</td><td>Correct authors; cites two AUTHORED edges (Appendix H)</td><td>correct</td></tr>
+<tr><td>Q28, RAG: authors of EIP-7805 (not stored)</td><td>Refused</td><td>refused</td></tr>
+</table>
+<p>Cost $0.003954, four answer calls, all served by Azure with generation IDs. Corpus and graph fingerprints were unchanged; only the four jobs and their ledger rows were added.</p>
+<h1 data-bm="24. Limitations and future work">24. Limitations and future work</h1>
+<ul>
+<li><b>Answer quality is modest.</b> About one third of the questions are fully correct; multi-source, multi-hop and listing questions had no fully correct answer in either mode.</li>
+<li><b>Small evaluation.</b> 30 questions, one run per mode, run-to-run variance unmeasured, configuration B chosen on the same questions.</li>
+<li><b>Graph quality.</b> Extraction precision 0.70 against a target of 0.85; sparse and sometimes outdated TARGETS stages; fragmented concepts and unmerged upgrade variants.</li>
+<li><b>Retrieval.</b> Some transcript passages and metadata chunks are not retrieved. A very long chunk's vector covers only about its first 14.7 KB.</li>
+<li><b>Coverage of sources.</b> The corpus holds no EIP specification pages (EIPs exist only as mentioned entities), and each forum topic holds only its first page.</li>
+<li><b>Operations.</b> Local single machine with a 2 GB Docker VM; model access depends on one provider route.</li>
+<li><b>Not done.</b> The optional re-ranking and link-table bonuses were deferred. The narrated video is delivered separately from this report.</li>
+</ul>
+<h2>Possible improvements, not implemented or evaluated</h2>
+<p>Rank facts by the question (paths between matched entities, then edge type); state key node properties in facts; stricter alias matching for common words; typed graph queries for listing and aggregation; a better-measured extraction prompt for stages. Any of these needs a new, unseen question set.</p>
+</div></section>
+
+<!-- ===== Appendix F ===== -->
+<section class="page"><div class="body">
+<h1 data-bm="Appendix F. Reproducibility and prompts">Appendix F. Reproducibility and prompts</h1>
+<h2>Prompt templates in the repository</h2>
+<table class="compact">
+<tr><th>File</th><th>Use</th><th>SHA-256 (prefix)</th></tr>
+<tr><td><code>internal/rag/prompts/answer_v2.md</code></td><td>RAG answers</td><td><code>c80baea430e695c4</code></td></tr>
+<tr><td><code>internal/rag/prompts/answer_graph_v1.md</code></td><td>GraphRAG answers (adds one rule on facts)</td><td><code>c809016e1f1e438c</code></td></tr>
+<tr><td><code>internal/extract/prompts/extract_v3.md</code></td><td>production extraction</td><td><code>d50bb974fdff642a</code></td></tr>
+<tr><td><code>internal/extract/prompts/extract_v1.md</code>, <code>extract_v2.md</code></td><td>earlier measured versions</td><td><code>eee079033dfe55aa</code>, <code>3bd44e2fda4b1cd6</code></td></tr>
+<tr><td><code>eval/questions.json</code></td><td>frozen questions</td><td><code>b6c18ae7b4cb7257</code></td></tr>
+</table>
+<h2>Run without any key (mock provider)</h2>
+<pre>git clone https://github.com/LaylaAbboud02/blockchain-governance-watch
+BGW_DATA_ENV=release docker compose -p bgw-release up --build
+go test ./...</pre>
+<p>The README covers accounts, scaling, indexing with <code>aictl</code>, real-provider settings and restoring the database dump.</p>
+<h2>Recompute the reported metrics</h2>
+<p><code>eval/results/</code> holds the sanitized result files (no answer texts), grades, the label key and agreement sheets, with the expected outputs and checksums:</p>
+<pre>go run ./cmd/evalrun summarize -results eval/results/m3/results-G.sanitized.jsonl
+go run ./cmd/evalrun agreement -a eval/results/m3/ai-proposed-grades.labels.csv \
+  -b eval/results/m3/owner-handcheck.labels.csv</pre>
+<p class="small">The exact commands, including the paired comparison and the graded summaries, are in <code>eval/results/README.md</code>. Re-running a question needs a new paid job and may answer differently; the recorded files are the snapshot.</p>
+<h2>Recorded revisions and data</h2>
+<table class="compact">
+<tr><th>Item</th><th>Revision or checksum</th></tr>
+<tr><td>Phase 1 final (tag <code>phase1-final</code>)</td><td><code>bfb0792</code></td></tr>
+<tr><td>First evaluation (chunking comparison)</td><td>code <code>367e289</code></td></tr>
+<tr><td>Paired RAG / GraphRAG evaluation</td><td>code <code>c51c8a3</code></td></tr>
+<tr><td>Release engineering verified by CI (6 of 6 jobs)</td><td><code>2e1ff2f</code></td></tr>
+<tr><td>Phase 2 dump after identity corrections (private)</td><td>SHA-256 prefix <code>3fb7628e</code></td></tr>
+<tr><td>This report</td><td>source and build scripts in <code>reports/src/</code></td></tr>
+</table>
+<p>The database dump, full run records and the Phase 1 sample export are submitted privately: they contain scraped text and public usernames, and reuse rights for some sources are unclear.</p>
+</div></section>
+
+<!-- ===== Appendix G ===== -->
+<section class="page"><div class="body">
+<h1 data-bm="Appendix G. Grades per question">Appendix G. Grades per question</h1>
+<p>Generated by the report build from <code>eval/results/</code>. RAG and GraphRAG are the paired run; "first run" is the earlier configuration B RAG run, shown for reference.</p>
+<!-- QUESTION-TABLE -->
+</div></section>
+
+<!-- ===== Appendix H ===== -->
+<section class="page"><div class="body">
+<h1 data-bm="Appendix H. Ask page with graph evidence">Appendix H. Ask page with graph evidence</h1>
+<p>Real corpus, GraphRAG, question FR01 (rehearsal of 8 December). Content from bips.dev; excerpts are stored source text.</p>
+<img class="shot" src="figures/ask-fr01.png" style="width: 150mm">
+<div class="caption"><b>Figure 18.</b> Answer with numbered citations: one metadata chunk and two graph facts, each with its stored version.</div>
+<img class="shot" src="figures/ask-fr01-graph.png" style="width: 112mm">
+<div class="caption"><b>Figure 19.</b> Supporting subgraph returned with the answer; cited edges are highlighted. The graph view page offers node search, neighbourhoods and the source URLs of every edge.</div>
+</div></section>
+
+</body>
+</html>

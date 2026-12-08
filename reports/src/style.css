@@ -1,0 +1,58 @@
+/* ReportCarlito is declared by build/main.go from the locally installed Carlito. */
+@page { size: A4; margin: 0; }
+* { box-sizing: border-box; }
+html, body { margin: 0; padding: 0; }
+body { font-family: ReportCarlito; color: #263445; font-size: 10.4pt; line-height: 1.36; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+.page { width: 210mm; height: 297mm; position: relative; overflow: hidden; break-after: page; }
+.page:last-child { break-after: auto; }
+.run-head { position: absolute; top: 11mm; left: 22mm; right: 22mm; padding-bottom: 2mm; border-bottom: 0.7pt solid #d3dbe3; font-size: 8.8pt; color: #7a8794; }
+.folio { position: absolute; bottom: 12mm; right: 22mm; font-size: 10.4pt; }
+.body { position: absolute; top: 22mm; left: 22mm; right: 22mm; bottom: 20mm; overflow: hidden; }
+h1 { font-size: 20pt; line-height: 1.15; color: #152e4a; margin: 0 0 3.5mm; padding-bottom: 2.2mm; border-bottom: 1pt solid #d3dbe3; }
+h1:not(:first-child) { margin-top: 5mm; }
+h2 { font-size: 13pt; color: #1d7f85; margin: 3.5mm 0 1.6mm; }
+h1 + h2 { margin-top: 0; }
+p { margin: 0 0 2.2mm; }
+ul, ol { margin: 0 0 2.2mm; padding-left: 5.5mm; }
+li { margin: 0 0 0.9mm; }
+ul li::marker { color: #1d7f85; }
+code { font-family: Menlo, monospace; font-size: 8.3pt; }
+pre { font-family: Menlo, monospace; font-size: 7.6pt; line-height: 1.45; background: #f2f5f8; border: 0.6pt solid #d3dbe3; padding: 2.2mm 3mm; margin: 0 0 2.5mm; white-space: pre-wrap; }
+table { width: 100%; border-collapse: collapse; margin: 0 0 2.8mm; font-size: 9.2pt; line-height: 1.28; border-top: 1.2pt solid #152e4a; border-bottom: 1.2pt solid #152e4a; }
+th { background: #eef3f7; color: #152e4a; text-align: left; padding: 1.3mm 2mm; border-bottom: 1pt solid #152e4a; }
+td { padding: 1.05mm 2mm; border-bottom: 0.5pt solid #d9e0e7; vertical-align: top; }
+tr:last-child td { border-bottom: 0; }
+table.num td:not(:first-child), table.num th:not(:first-child) { text-align: center; }
+table.compact { font-size: 8.8pt; }
+table.compact td { padding: 0.75mm 1.6mm; }
+.caption { font-size: 8.8pt; color: #7a8794; margin: 1mm 0 3mm; }
+.caption b { color: #5b6a7a; }
+.note { background: #e3f1f1; color: #14585d; padding: 2.2mm 3.5mm; margin: 0 0 2.8mm; }
+.warn { background: #fbf0d9; color: #6d4c10; padding: 2.2mm 3.5mm; margin: 0 0 2.8mm; }
+.small { font-size: 8.9pt; color: #5b6a7a; }
+figure { margin: 0; }
+svg { display: block; width: 100%; height: auto; font-family: ReportCarlito; }
+.shot { display: block; border: 0.7pt solid #c5ced8; margin: 0 auto; }
+.two { display: grid; grid-template-columns: 1fr 1fr; column-gap: 5mm; align-items: start; }
+
+/* cover */
+.kicker { color: #1d7f85; font-weight: bold; letter-spacing: 2.6pt; font-size: 9pt; margin-top: 3mm; }
+.title { font-size: 30pt; font-weight: bold; color: #152e4a; line-height: 1.1; margin: 2mm 0 1.5mm; }
+.subtitle { font-size: 12.5pt; color: #5b6a7a; padding-bottom: 3mm; border-bottom: 1.4pt solid #1d7f85; margin-bottom: 3mm; }
+.meta { font-size: 10pt; line-height: 1.4; margin-bottom: 2.5mm; }
+.meta span { color: #5b6a7a; }
+.cover table { font-size: 9pt; }
+.toc { display: grid; grid-template-columns: 1fr 1fr; column-gap: 7mm; font-size: 9.1pt; line-height: 1.3; }
+.toc h3 { font-size: 10pt; color: #1d7f85; margin: 0 0 1mm; }
+.toc div.e { display: flex; align-items: baseline; gap: 1.2mm; }
+.toc div.e i { flex: 1; border-bottom: 0.8pt dotted #9aa7b4; }
+
+/* diagrams */
+.box { fill: #f2f5f8; stroke: #7a8794; stroke-width: 1.1; }
+.new { fill: #e3f1f1; stroke: #1d7f85; stroke-width: 1.5; }
+.ext { fill: #fbf0d9; stroke: #a77b22; stroke-width: 1.2; }
+.t { font-size: 13px; fill: #152e4a; font-weight: bold; text-anchor: middle; }
+.s { font-size: 11.5px; fill: #3d4f63; text-anchor: middle; }
+.l { font-size: 11px; fill: #3d4f63; }
+.a { stroke: #3d5a76; stroke-width: 1.3; fill: none; marker-end: url(#arr); }
+.d { stroke: #9aa7b4; stroke-width: 1; stroke-dasharray: 4 4; }

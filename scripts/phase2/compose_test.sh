@@ -47,6 +47,7 @@ write_env && setval POSTGRES_USER bgw && expect "Phase 1 user" "own POSTGRES_USE
 write_env && setval POSTGRES_PASSWORD bgw_local_dev && expect "Phase 1 password" "own POSTGRES_PASSWORD"
 write_env && setval API_PORT 8080 && expect "Phase 1 API port" "API_PORT=8080 is a Phase 1 port"
 write_env && setval COMPOSE_PROJECT_NAME blockchain-governance-watch && expect "other project name" "COMPOSE_PROJECT_NAME"
+write_env && setval AI_DEMO_SITE bench-fixtures && expect "demonstration site on bgw_p2" "sets AI_DEMO_SITE"
 
 # Overrides that would break isolation.
 write_env

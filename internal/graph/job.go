@@ -131,7 +131,7 @@ func (x *Extractor) ExtractVersion(ctx context.Context, jobID int64, p Payload, 
 	if err != nil {
 		return res, err
 	}
-	if !v.latest || v.removed || !productionSite(v.site) {
+	if !v.latest || v.removed || !index.Indexed(v.site) {
 		res.Skipped = "obsolete"
 		return res, nil
 	}
@@ -374,15 +374,6 @@ func loadChunks(ctx context.Context, pool *pgxpool.Pool, versionID int64, cfg st
 	return out, rows.Err()
 }
 
-func productionSite(s string) bool {
-	for _, x := range index.Sites {
-		if x == s {
-			return true
-		}
-	}
-	return false
-}
-
 // DocNode is a document's own node with its properties from stored fields.
 func DocNode(site, key, title string, f map[string]any) (extract.Node, map[string]any) {
 	get := func(k string) any { return f[k] }
@@ -434,7 +425,7 @@ func documentDate(site string, f map[string]any) *time.Time {
 	switch site {
 	case "forkcast":
 		return parseDate(f["call_date"])
-	case "bips", "bips-fixtures":
+	case "bips", "bips-fixtures", index.DemoSite:
 		return parseDate(f["assigned"])
 	}
 	return nil

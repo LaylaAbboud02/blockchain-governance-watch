@@ -83,7 +83,7 @@ func FromDocument(site, url, title string, fields map[string]any, blocks []docum
 		return vals
 	}
 	switch site {
-	case "bips", "bips-fixtures":
+	case "bips", "bips-fixtures", "bench-fixtures": // bench-fixtures: the changed-page demonstration's Site A copy (D-105)
 		self := Node{Type: "Proposal", Key: doc, Name: strings.Replace(doc, "-", " ", 1)}
 		for i, a := range list("authors") {
 			add(Edge{Type: Authored, Source: Node{Type: "Contributor", Key: ContributorKey("bip-author", a), Name: a},

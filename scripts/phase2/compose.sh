@@ -45,7 +45,7 @@ die() {
 # Compose lets the shell environment override the env file, so the variables
 # the configuration uses are cleared: .env.phase2 alone decides them.
 CLEARED_VARS=(BGW_DATA_ENV POSTGRES_DB POSTGRES_USER POSTGRES_PASSWORD API_PORT WEB_PORT
-	HOST_POSTGRES_PORT HOST_REDIS_PORT COMPOSE_PROJECT_NAME COMPOSE_FILE COMPOSE_PROFILES)
+	HOST_POSTGRES_PORT HOST_REDIS_PORT COMPOSE_PROJECT_NAME COMPOSE_FILE COMPOSE_PROFILES AI_DEMO_SITE)
 dc() {
 	local unset=() v
 	for v in "${CLEARED_VARS[@]}"; do unset+=(-u "$v"); done
@@ -65,6 +65,7 @@ check_env_file() {
 	name=$(envval COMPOSE_PROJECT_NAME)
 	[ -z "$name" ] || [ "$name" = "$PROJECT" ] || die "$ENV_FILE sets COMPOSE_PROJECT_NAME=$name"
 	[ "$(envval POSTGRES_DB)" = bgw_p2 ] || die "$ENV_FILE must set POSTGRES_DB=bgw_p2"
+	[ -z "$(envval AI_DEMO_SITE)" ] || die "$ENV_FILE sets AI_DEMO_SITE: the synthetic demonstration never runs on bgw_p2 (D-105)"
 	local user pass
 	user=$(envval POSTGRES_USER)
 	pass=$(envval POSTGRES_PASSWORD)

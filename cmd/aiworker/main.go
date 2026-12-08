@@ -134,6 +134,12 @@ func run() error {
 	if err := migrations.RequireCurrent(ctx, pool); err != nil {
 		return err
 	}
+	// The changed-page demonstration (D-105): synthetic site only, gated.
+	if on, err := index.EnableDemoSite(ctx, pool, os.Getenv); err != nil {
+		return fmt.Errorf("demonstration site refused: %w", err)
+	} else if on {
+		logger.Warn("DEMONSTRATION SITE ENABLED: only synthetic content is indexed, extracted and searched", "site", index.DemoSite)
+	}
 
 	if aiCfg.Provider != "mock" {
 		// Per-model request pacing, shared by all ai-workers through Redis.

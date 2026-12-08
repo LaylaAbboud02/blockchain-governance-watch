@@ -96,14 +96,22 @@ func (ix *Indexer) loadVersion(ctx context.Context, id int64) (Version, error) {
 }
 
 // Eligible returns the IDs of the latest version of every non-removed page
-// of the given sites (all production sites when sites is empty).
+// of the given sites (DefaultSites when sites is empty).
 func Eligible(ctx context.Context, pool *pgxpool.Pool, sites []string) ([]int64, error) {
 	if len(sites) == 0 {
-		sites = Sites
+		var err error
+		if sites, err = DefaultSites(ctx, pool); err != nil {
+			return nil, err
+		}
 	}
 	for _, s := range sites {
-		if !isProductionSite(s) {
+		if !Indexed(s) {
 			return nil, fmt.Errorf("site %q is not indexed (production sites: %v)", s, Sites)
+		}
+		if s == DemoSite {
+			if err := checkDemoDatabase(ctx, pool); err != nil {
+				return nil, err
+			}
 		}
 	}
 	rows, err := pool.Query(ctx, `
@@ -210,7 +218,7 @@ func (ix *Indexer) IndexVersion(ctx context.Context, jobID int64, p Payload, pro
 	if err != nil {
 		return res, err
 	}
-	if !v.Latest || v.PageRemoved || !isProductionSite(v.Site) {
+	if !v.Latest || v.PageRemoved || !Indexed(v.Site) {
 		res.Skipped = "obsolete"
 		return res, nil
 	}

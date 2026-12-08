@@ -79,6 +79,11 @@ x-ai-env: &ai-env
   AI_EMBED_RPM: ${AI_EMBED_RPM:-}
   AI_EXTRACT_RPM: ${AI_EXTRACT_RPM:-}
   AI_ANSWER_RPM: ${AI_ANSWER_RPM:-}
+  # Changed-page demonstration (D-105): the synthetic site is indexed only
+  # with AI_DEMO_SITE=bench-fixtures, a BGW_DATA_ENV starting with bgw-demo
+  # and no production page in the database (internal/index/demo.go).
+  AI_DEMO_SITE: ${AI_DEMO_SITE:-}
+  BGW_DATA_ENV: ${BGW_DATA_ENV:?BGW_DATA_ENV is not set; the release start sets it to release (README), Phase 2 data runs through scripts/phase2/compose.sh}
 
 # Services that use the database start only after migrations succeed (D-21).
 x-depends-on-stores: &depends-on-stores
@@ -388,6 +393,9 @@ services:
       BENCH_DELAY_MAX: ${BENCH_DELAY_MAX:-350ms}
       BENCH_EDITED: ${BENCH_EDITED:-}
       BENCH_REMOVED: ${BENCH_REMOVED:-}
+      # 1: the five labelled synthetic pages 9001-9005 of the changed-page
+      # demonstration (D-105) instead of the benchmark pages.
+      BENCH_DEMO: ${BENCH_DEMO:-}
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/healthz"]
       interval: 5s

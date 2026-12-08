@@ -287,13 +287,13 @@
 <h2>Hand-check of merges</h2>
 <p>AI-assisted, owner-reviewed: the cases and evidence for every spelling were generated from the stored data, each decision was drafted against the written rules, and the owner decided every case.</p>
 <table class="num">
-<tr><th>Cases</th><th>Merges accepted</th><th>Merges rejected</th><th>Kept-separate cases accepted</th></tr>
+<tr><th>Cases</th><th>Merges accepted</th><th>Merges rejected</th><th>Negative (kept-separate) cases accepted</th></tr>
 <tr><td>1–20</td><td>10 of 12</td><td>1 rejected, 1 partly rejected</td><td>8 of 8</td></tr>
 <tr><td>21–30</td><td>9 of 10</td><td>1 rejected</td><td>—</td></tr>
 <tr><td>31</td><td>1 of 1</td><td>0</td><td>—</td></tr>
 <tr><td><b>31 cases</b></td><td><b>20</b></td><td><b>2 rejected, 1 partly</b></td><td><b>8 of 8</b></td></tr>
 </table>
-<p>Of the 23 merge cases, 20 were correct. The accepted merges include case and plural variants (for example three spellings of "Schnorr signature"). All three rejections joined an affiliated label to a shorter name (<code>alex (ultra sound)</code> to <code>alex</code>, <code>emma (reth)</code> to <code>Emma</code>, <code>Karim T. (matkt)</code> to <code>Karim T.</code>). Each changed a rule, and the graph follows the corrected rules.</p>
+<p>In total: 20 accepted merge cases, 2 rejected, 1 partly rejected and 8 accepted negative cases. The accepted merges include case and plural variants (for example three spellings of "Schnorr signature"). All three rejections joined an affiliated label to a shorter name (<code>alex (ultra sound)</code> to <code>alex</code>, <code>emma (reth)</code> to <code>Emma</code>, <code>Karim T. (matkt)</code> to <code>Karim T.</code>). Each changed a rule, and the graph follows the corrected rules.</p>
 <h2>Correction by cache-only rebuild</h2>
 <p>After review, the affiliation rule and the 42 upgrade aliases were applied to 43 developer-call versions with <code>aictl graph-rebuild</code>: no model call, 960 cached responses, no evidence row lost (16,743 before and after), all 5,732 spellings kept. Rehearsed on a restored copy first; the graph went from 5,380 to 5,339 nodes and from 12,707 to 12,650 edges.</p>
 <h2>Remaining identity limitations</h2>
@@ -487,6 +487,7 @@
 </table>
 <h2>Run without any key (mock provider)</h2>
 <pre>git clone https://github.com/LaylaAbboud02/blockchain-governance-watch
+cd blockchain-governance-watch
 BGW_DATA_ENV=release docker compose -p bgw-release up --build
 go test ./...</pre>
 <p>The README covers accounts, scaling, indexing with <code>aictl</code>, real-provider settings and restoring the database dump.</p>
@@ -503,7 +504,7 @@ go run ./cmd/evalrun agreement -a eval/results/m3/ai-proposed-grades.labels.csv 
 <tr><td>First evaluation (chunking comparison)</td><td>code <code>367e289</code></td></tr>
 <tr><td>Paired RAG / GraphRAG evaluation</td><td>code <code>c51c8a3</code></td></tr>
 <tr><td>Release engineering verified by CI (6 of 6 jobs)</td><td><code>2e1ff2f</code></td></tr>
-<tr><td>Phase 2 dump after identity corrections (private)</td><td>SHA-256 prefix <code>3fb7628e</code></td></tr>
+<tr><td>Phase 2 submission dump, snapshot 8 December 2026, 19:34 UTC (private)</td><td>SHA-256 prefix <code>b16939be</code></td></tr>
 <tr><td>This report</td><td>source and build scripts in <code>reports/src/</code></td></tr>
 </table>
 <p>The database dump, full run records and the Phase 1 sample export are submitted privately: they contain scraped text and public usernames, and reuse rights for some sources are unclear.</p>

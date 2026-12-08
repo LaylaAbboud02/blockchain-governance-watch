@@ -422,7 +422,7 @@ curl -u "$VIEWER" "http://localhost:8080/graph/nodes?q=BIP%20157"
 EVIDENCE_DIR=../bgw-demo-evidence scripts/demo/changed-page.sh
 ```
 
-**Database dump.** The Phase 2 database (`bgw_p2`: corpus, chunks, vectors, graph, evaluation jobs) is handed in as a private dump with its checksum and restore instructions; dumps restore with plain `pg_restore` (D-88).
+**Database dump.** The Phase 2 database (`bgw_p2`: corpus, chunks, vectors, graph, evaluation jobs) is handed in as a private dump (snapshot 2026-12-08T19:34:11Z, SHA-256 `b16939be…647e`) with its checksum, fingerprints and restore instructions. It restores into an empty PostgreSQL 17 server with pgvector (the image pinned in `docker-compose.yml`) with `pg_restore --no-owner --no-privileges --exit-on-error` (D-88).
 
 ## Run tests and linters
 

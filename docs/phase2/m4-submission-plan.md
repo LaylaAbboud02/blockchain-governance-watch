@@ -385,3 +385,16 @@ Authorized: guarded `bgw-p2` start, rehearsal caps $0.025 (changed page) and $0.
 - **E6a changed page:** first attempt (`bgw-demo-r6`) stopped before extraction because the plan's worst-case bound $0.0262 exceeded the cap ($0.000459 spent); `changed-page.sh` now extracts in `aictl`'s bounded batches with a real provider; rerun (`bgw-demo-r7`, cap $0.0245) completed, $0.006222. One wrong RAG claim after the edit (report §23), not re-asked.
 - **M4 spend:** $0.010635 (journal). Phase 1 restored; mock mode; real-provider workers removed. Volumes of `bgw-demo-r6`/`r7` join the removal list of §12.
 - **E8 report:** `reports/Blockchain_Governance_Watch_Final_Report.pdf`, 33 pages, built by `reports/src/` (checks: Phase 1 pages 2–16 identical, fonts embedded, 56 bookmarks, 33 contents links); every page inspected.
+
+## 14. Execution log (E9 and packaging; 2026-12-08)
+
+Senior review: combined report approved, CI green on `a4b597d`. Authorized: report corrections, final dump, packaging, E9, stopping Phase 1 and starting Phase 2 (volumes preserved), commits and pushes. No paid call, crawl, tuning, destructive cleanup, PR or merge.
+
+- **Dump:** `bgw_p2-final.dump`, snapshot 2026-12-08T19:34:11Z, SHA-256 `b16939be464bc7c6ed884ec8d3f1e55b11d3878be493057721c13c03524d647e`. Restored into a throwaway `--rm` container (not a database inside `bgw_p2`'s server): corpus, graph and evaluation fingerprints and `graph-stats.sql` identical; no chunk without an embedding, no model evidence without a cache row. `graph-verify` on the source passed all checks. Since the post-correction backup only the 60 M3 and 4 rehearsal ask jobs and their ledger rows were added (ledger $1.725333).
+- **Reproducibility:** `eval/results/` checksums OK; summarize, compare and agreement outputs identical to `expected/`; Phase 1 sample export verified (300 documents, 310 versions); recorded snapshot and backup checksum files OK.
+- **Phase 1 compatibility (real data, `bgw-p2` API and web, mock mode):** 401 without or with wrong credentials, 403 for a viewer on `/dlq`, 200 on sites, crawls, documents, versions and search; web login page served; corpus and graph unchanged. Practice crawl and release start: CI on `a4b597d` (6/6). The `bgw-m8` demonstration scripts were not rerun (they delete that project's volumes; they run during the recording).
+- **Secrets and hygiene:** no key or private-key pattern in the history of any ref, none of the current Phase 2 passwords or key in the history or the dump; no `.env` file other than `.env.example`, dump, archive or assignment file tracked.
+- **Tests:** not rerun locally (documentation and report text only); CI covers them.
+- **Report:** pages 24 and 31 corrected (entity-resolution wording, `cd` after clone, submission dump); text identical on the other 31 pages; Phase 1 pages unchanged.
+- **Package:** private `bgw-m4-submission/` (`SUBMISSION.md`, `RECORDING-RUNBOOK.md`, `database/`, sample export, report copy, `SHA256SUMS`). Phase 1 restored; mock mode.
+

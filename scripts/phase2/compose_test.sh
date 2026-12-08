@@ -91,6 +91,39 @@ services:
 EOF
 EXTRA="$TMP/image.yml" expect "Phase 1 image" "postgres image postgres:17-alpine"
 
+# The data-guard scripts (D-104) are the only bind mounts accepted, and only
+# read-only, at their own targets, in postgres and redis.
+cat >"$TMP/guard-rw.yml" <<EOF2
+services:
+  postgres:
+    volumes:
+      - type: bind
+        source: $REPO/scripts/compose/data-guard.sh
+        target: /bgw/data-guard.sh
+        read_only: false
+EOF2
+EXTRA="$TMP/guard-rw.yml" expect "writable guard mount" "postgres: bind mount"
+cat >"$TMP/guard-elsewhere.yml" <<EOF2
+services:
+  worker:
+    volumes:
+      - type: bind
+        source: $REPO/scripts/compose/data-guard.sh
+        target: /bgw/data-guard.sh
+        read_only: true
+EOF2
+EXTRA="$TMP/guard-elsewhere.yml" expect "guard mount in another service" "worker: bind mount"
+cat >"$TMP/guard-other-source.yml" <<EOF2
+services:
+  redis:
+    volumes:
+      - type: bind
+        source: /tmp
+        target: /bgw/data-guard.sh
+        read_only: true
+EOF2
+EXTRA="$TMP/guard-other-source.yml" expect "other file at the guard target" "redis: bind mount"
+
 # Exported shell variables must not override .env.phase2.
 write_env
 out=$(BGW_P2_ENV_FILE="$TMP/env" POSTGRES_DB=bgw BGW_DATA_ENV=x COMPOSE_FILE=/nonexistent.yml "$HERE/compose.sh" check 2>&1) && status=0 || status=$?

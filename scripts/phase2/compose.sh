@@ -13,7 +13,8 @@
 # Before every Compose command it checks, failing closed:
 #   - .env.phase2: mode 600; BGW_DATA_ENV=bgw-p2; its own database name,
 #     user and password (not the Phase 1 defaults); its own API and web ports;
-#   - the resolved configuration: no container_name, no bind mount, only the
+#   - the resolved configuration: no container_name, no bind mount except
+#     the read-only data-guard scripts (D-104), only the
 #     project's own named volumes and default network, ports on 127.0.0.1
 #     only and none of the Phase 1 ports, the pinned PostgreSQL image;
 #   - commands that start containers: no Phase 1 container is running (the
@@ -78,17 +79,29 @@ check_env_file() {
 	done
 }
 
+# guard_mounts: the only bind mounts accepted (D-104): the data-directory
+# guard scripts of this repository, read-only, at their fixed targets in the
+# postgres and redis services. Anything else bound into a container,
+# including these files writable or elsewhere, is refused.
+guard_mounts() {
+	jq -n --arg r "$REPO/scripts/compose" '[
+		{service: "postgres", source: "\($r)/data-guard.sh", target: "/bgw/data-guard.sh", read_only: true},
+		{service: "postgres", source: "\($r)/initdb/00-bgw-data-env.sh", target: "/docker-entrypoint-initdb.d/00-bgw-data-env.sh", read_only: true},
+		{service: "redis", source: "\($r)/data-guard.sh", target: "/bgw/data-guard.sh", read_only: true}]'
+}
+
 # check_config: the resolved configuration of every profile.
 check_config() {
 	local cfg problems
 	cfg=$(dc --profile tools --profile demo --profile bench config --format json) ||
 		die "docker compose config failed"
-	problems=$(jq -r --arg p "$PROJECT" --arg img "$PG_IMAGE" --arg ports "$PHASE1_PORTS" '
+	problems=$(jq -r --arg p "$PROJECT" --arg img "$PG_IMAGE" --arg ports "$PHASE1_PORTS" --argjson guard "$(guard_mounts)" '
 		($ports | split(" ")) as $p1 |
 		[ (.services | to_entries[] | .key as $s | .value |
 			(if .container_name then "\($s): container_name \(.container_name)" else empty end),
 			(.volumes[]? | select(.type != "tmpfs") |
-				if .type != "volume" then "\($s): \(.type) mount \(.source)"
+				if .type == "bind" and ({service: $s, source, target, read_only} | IN($guard[])) then empty
+				elif .type != "volume" then "\($s): \(.type) mount \(.source)"
 				elif (.source | IN("pgdata", "redisdata") | not) then "\($s): volume \(.source)"
 				else empty end),
 			(.ports[]? |

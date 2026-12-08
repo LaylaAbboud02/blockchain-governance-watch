@@ -1,6 +1,8 @@
 # Blockchain Governance Watch — local development stack.
 #
-#   docker compose up --build                  # start everything
+#   BGW_DATA_ENV=release docker compose -p bgw-release up --build   # start everything (D-104)
+#   (with BGW_DATA_ENV and COMPOSE_PROJECT_NAME exported, as README.md shows,
+#   the commands below need no prefix)
 #   docker compose up --build --scale worker=4 # start with 4 workers
 #   (the browser-worker service renders JavaScript sites in Chromium, D-85)
 #   docker compose --profile demo up --build   # also start the local fixture server
@@ -17,7 +19,12 @@
 # therefore REQUIRED: every Compose command fails until it is set, and a
 # Phase 1 .env does not set it. Phase 2 runs as the isolated project bgw-p2
 # through scripts/phase2/compose.sh (.env.phase2); the scripted demonstrations
-# set BGW_DATA_ENV in their own env files.
+# set BGW_DATA_ENV in their own env files. The release start (D-104) uses
+# BGW_DATA_ENV=release in its own project, bgw-release. Defence in depth: the
+# data-directory guard (scripts/compose/data-guard.sh) marks every new
+# PostgreSQL and Redis volume with its BGW_DATA_ENV and refuses to start on a
+# volume marked for another environment, or on unmarked older data when
+# BGW_DATA_ENV=release.
 
 x-database-url: &database-url "postgres://${POSTGRES_USER:-bgw}:${POSTGRES_PASSWORD:-bgw_local_dev}@postgres:5432/${POSTGRES_DB:-bgw}?sslmode=disable"
 
@@ -87,7 +94,7 @@ services:
     # PostgreSQL 17.12 with pgvector 0.8.7 (Debian), pinned by digest.
     image: pgvector/pgvector:0.8.7-pg17-bookworm@sha256:b513c48566e4777cd3370451400000c78eda6a08131d68f4c31d4a76f27bd8fd
     labels:
-      bgw.data-environment: ${BGW_DATA_ENV:?BGW_DATA_ENV is not set; Phase 2 runs through scripts/phase2/compose.sh, see .env.example}
+      bgw.data-environment: ${BGW_DATA_ENV:?BGW_DATA_ENV is not set; the release start sets it to release (README), Phase 2 data runs through scripts/phase2/compose.sh}
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-bgw}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-bgw_local_dev}
@@ -97,8 +104,24 @@ services:
       # ORDER BY, case mapping and every search vector were compared, D-89).
       # It has no effect on an existing data directory.
       POSTGRES_INITDB_ARGS: "--locale-provider=builtin --builtin-locale=C.UTF-8"
+      # Written into a new data directory as its marker (D-104).
+      BGW_DATA_ENV: ${BGW_DATA_ENV:?BGW_DATA_ENV is not set; the release start sets it to release (README), Phase 2 data runs through scripts/phase2/compose.sh}
+    # Data-directory guard (D-104): refuses to start on data of another
+    # environment, then runs the image's own entrypoint. Overriding the
+    # entrypoint clears the image's command, so it is repeated here.
+    entrypoint: ["sh", "/bgw/data-guard.sh", "/var/lib/postgresql/data", "initdb", "--", "docker-entrypoint.sh"]
+    command: ["postgres"]
     volumes:
       - pgdata:/var/lib/postgresql/data
+      # Read-only scripts, the only bind mounts scripts/phase2/compose.sh accepts.
+      - type: bind
+        source: ./scripts/compose/data-guard.sh
+        target: /bgw/data-guard.sh
+        read_only: true
+      - type: bind
+        source: ./scripts/compose/initdb/00-bgw-data-env.sh
+        target: /docker-entrypoint-initdb.d/00-bgw-data-env.sh
+        read_only: true
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
       interval: 5s
@@ -107,9 +130,17 @@ services:
 
   redis:
     image: redis:7-alpine
+    environment:
+      BGW_DATA_ENV: ${BGW_DATA_ENV:?BGW_DATA_ENV is not set; the release start sets it to release (README), Phase 2 data runs through scripts/phase2/compose.sh}
+    # Data-directory guard (D-104); the guard marks a new, empty /data itself.
+    entrypoint: ["sh", "/bgw/data-guard.sh", "/data", "now", "--", "docker-entrypoint.sh"]
     command: ["redis-server", "--appendonly", "yes"]
     volumes:
       - redisdata:/data
+      - type: bind
+        source: ./scripts/compose/data-guard.sh
+        target: /bgw/data-guard.sh
+        read_only: true
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s

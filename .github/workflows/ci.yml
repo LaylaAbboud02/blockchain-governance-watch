@@ -108,6 +108,12 @@ jobs:
       - name: Phase 2 environment isolation checks (D-89)
         # Runs only "docker compose config": no container is started.
         run: scripts/phase2/compose_test.sh
+      - name: Data-directory guard (D-104)
+        # Shell tests in temporary directories; no Docker.
+        run: scripts/compose/data-guard_test.sh
+      - name: Every Compose environment resolves with the guard (D-104)
+        # Runs only "docker compose config".
+        run: scripts/compose/environments_test.sh
       - name: Phase 2 evaluation runner guards (M3)
         # Stubs only: no container, database, API or model call.
         run: scripts/phase2/eval-run_test.sh
@@ -134,6 +140,25 @@ jobs:
         # build skips; browser-worker is built from the Dockerfile's
         # "browser" target with Chromium.
         run: docker compose --profile tools --profile demo --profile bench build
+
+  release-start:
+    name: Release start from a clean checkout
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Data-directory guard on real volumes (D-104)
+        # New throwaway projects bgw-ci-guard-*: a release start marks its
+        # volumes; a Phase 1-like volume and another environment's volume
+        # are refused (exit 78) and left unchanged.
+        run: scripts/compose/guard-docker_test.sh bgw-ci-guard
+      - name: One-command start, then authenticated use (D-104)
+        # BGW_DATA_ENV=release docker compose -p bgw-release-ci up -d --build
+        # with no .env: fail-closed API without accounts; then accounts
+        # generated for this run only, practice crawl, search, mock answer.
+        run: scripts/compose/release-start_test.sh bgw-release-ci
+      - name: Logs on failure
+        if: failure()
+        run: BGW_DATA_ENV=release docker compose -p bgw-release-ci -f docker-compose.yml logs --no-color --tail 60 || true
 
   browser-container:
     name: Browser worker container

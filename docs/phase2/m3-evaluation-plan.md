@@ -1,6 +1,8 @@
 # M3 evaluation execution plan: hybrid RAG versus GraphRAG (P2-GR-7)
 
-Status: **DRAFT for senior review (2026-12-08); owner decisions Q2–Q4 preliminary, Q1 pending (§12). Nothing in this plan has been executed.** No question, retrieval setting, extraction, graph or prompt is changed by it, and no paid call is made before the owner authorizes step E.
+Status: **APPROVED with corrections (senior review of `f6e37002`, owner authorization 2026-12-08; §12).** Authorized: harness implementation, mock rehearsal, pre-flight and one paid paired evaluation (steps A–F) with at most $0.20 of additional cumulative ledger spending. Not authorized: grading integration beyond the blinded package, repeat evaluation, tuning, PR or merge. No question, retrieval algorithm, extraction, graph, model or prompt is changed.
+
+Reviewer corrections incorporated: (1) immutable fingerprints separated from expected mutable records (§3.1); (2) `reachable_edges` labelled as the bounded neighbourhood size, graph evidence metrics taken from the exact facts given to the model (§4.3); (3) fresh answer jobs in both arms, resumability within each new run, cached question embeddings (§6.5); (4) spending and provider rules enforced during execution, unanswered requests distinguished from answered provider violations (§5.1).
 
 Branch `feat/phase2-m3-evaluation`, cut from `phase-2` at `9180ca5` (merge of PR #40; tree identical to the reviewed head `eceaf33`).
 
@@ -30,9 +32,9 @@ Therefore:
 | Item | Value | Check |
 |---|---|---|
 | Questions | `eval/questions.json`, SHA-256 `b6c18ae7b4cb72571acdb5109efe780398fcc934aa2693c816478f37a3546152`; 10/6/8/2/4 | `shasum -a 256`; `evalrun run` validates the full set |
-| Corpus snapshot | latest non-removed versions of bips, forkcast, bitcointalk (870 documents) | `scripts/phase2/corpus-fingerprint.sql` equals `fp-corpus-after.txt` of `../bgw-phase2-backups/phase2-db-20261208b-identity-corrections/`, before and after |
-| Index | configuration B, 10,512 chunks, all with vectors | count query before the run |
-| Graph | after the 2026-12-08 identity corrections: 5,339 nodes, 12,650 edges | `scripts/phase2/graph-fingerprint.sql` equals `fp-graph-after.txt` of the same backup, before and after; `aictl graph-verify` passes |
+| Corpus snapshot | latest non-removed versions of bips, forkcast, bitcointalk (870 documents) | immutable fingerprint (§3.1) identical before and after |
+| Index | configuration B, 10,512 chunks, all with vectors | immutable fingerprint (§3.1): chunks and document embeddings |
+| Graph and extraction cache | after the 2026-12-08 identity corrections: 5,339 nodes, 12,650 edges | immutable fingerprint (§3.1) identical before and after; its graph lines equal those of `fp-graph-after.txt` in `../bgw-phase2-backups/phase2-db-20261208b-identity-corrections/`; `aictl graph-verify` passes |
 | Answer model | `openai/gpt-6-luna`, reasoning low, Azure only, strict ZDR; query embeddings `openai/text-embedding-3-small` | eligibility check (no model call) |
 | Context | 6,000 tokens in both arms; in G, graph facts take at most 1,500 tokens and 20 facts, chunks the rest | constants `DefaultContextTokens`, `GraphContextTokens`, `MaxGraphFacts` unchanged from `9180ca5` |
 | Validation | citation validation v2 in both arms | every result records `validation_version: 2` |
@@ -40,6 +42,14 @@ Therefore:
 | Code | `feat/phase2-m3-evaluation` at the approved commit (harness changes only, §6); images rebuilt from it | `git rev-parse`, image IDs recorded |
 
 Known, disclosed asymmetry: G's prompt is `answer_v2` plus one rule on citing graph facts. This is part of the GraphRAG method (D-101) and is not equalized.
+
+### 3.1 Immutable fingerprints versus expected changes (reviewer correction 1)
+
+The existing `corpus-fingerprint.sql` and `graph-fingerprint.sql` include records that an evaluation run legitimately changes: all embeddings (query embeddings live in the same table as document embeddings), non-graph `ai_jobs` (every question creates an ask job) and `ai_usage` (every paid call adds a row). They stay unchanged for their M2 purposes. M3 uses two new read-only scripts:
+
+- **`scripts/phase2/eval-fingerprint.sql` — must be identical before and after:** schema version; pages; document versions; chunks; **document embeddings** (embeddings whose key is a chunk's `embedding_hash`); page links; graph nodes, aliases, edges and evidence; the extraction cache (`graph_extractions`); graph-extraction and indexing jobs (every `ai_jobs` kind except `ask`/`search`).
+- **`scripts/phase2/eval-reconcile.sql` — expected changes, reconciled separately against a baseline taken before the run:** new ask jobs (exactly 60, 30 per mode, all `succeeded`, none older than the baseline); new `ai_usage` rows (only `answer` and `embed` operations, only for the run's ask jobs; settled, released and open counts; answered versus unanswered; served-by provider; generation IDs); query embeddings (embeddings not belonging to any chunk; expected +0 because the 30 questions are cached for space B); ledger delta (equals the sum of the run's `ai_usage` rows and reconciles with the results' recorded usage).
+
 
 ## 4. Metrics
 
@@ -66,7 +76,8 @@ Graph facts are edges ordered by connectivity, depth and support, not a relevanc
 - **Graph evidence hit:** an expected URL is the source of a graph fact given to the model (the fact's first current evidence, exactly what the prompt shows).
 - **Graph evidence URL share:** share of expected URLs among the facts' evidence URLs.
 - **Combined context coverage:** share of expected URLs in chunk context ∪ graph-fact evidence; and **graph-only coverage:** expected URLs reached only through graph facts.
-- **Subgraph statistics:** reachable edges, truncated (more than 200 reachable), facts in context, fact tokens, cited edges; check that every cited edge is in the returned subgraph.
+- **Subgraph statistics:** **retrieved neighbourhood size** (the API field `reachable_edges`: edges returned by the bounded traversal, at most 200; *not* the total number of edges reachable in the graph), whether the traversal was truncated at that bound, facts in context, fact tokens, cited edges; check that every cited edge is among the facts given to the model.
+- **Exact facts (reviewer correction 2):** the facts given to the model are the edges of the returned supporting subgraph (`Subgraph.Restrict` of the fact edge IDs), and each fact's evidence is that edge's first evidence row (`Subgraph.Facts`). The harness takes the graph evidence URLs only from these edges' first evidence rows and checks per result that the number of subgraph edges equals `facts_in_context` and that each has evidence; any mismatch is reported and excludes the result from the graph evidence metrics.
 
 ### 4.4 Refusals
 
@@ -91,17 +102,35 @@ Graph facts are edges ordered by connectivity, depth and support, not a relevanc
 | **Total** | | **≈ $0.06–0.09** |
 
 - Ledger now $1.659926 of the $4.50 cumulative application budget; key limit $5 (provider-reported use $1.5701 at the last check).
-- **Proposed cap:** `AI_BUDGET_USD=1.860` on the worker (≈ $0.20 above the current ledger, about twice the high estimate, so per-call reservations never block a question). Expected ledger afterwards ≈ $1.73.
-- Abort rule: stop if either arm exceeds $0.10, if any call is served by a provider other than Azure, or on any 429 storm (> 3 consecutive), and report before continuing.
+- **Cap:** the worker's `AI_BUDGET_USD` is the baseline ledger + $0.20 (≈ $1.860 at today's ledger; about twice the high estimate, so per-call reservations never block a question). Expected ledger afterwards ≈ $1.73.
+- **Authorized limit:** at most **$0.20 of additional cumulative ledger spending** (settled costs plus open reservations above the baseline).
+
+### 5.1 Enforcement during execution (reviewer correction 4)
+
+Three layers, all active while the run is in progress:
+
+1. **Worker hard cap (before every call):** the real-provider worker runs with `AI_BUDGET_USD` = baseline ledger + $0.20. The ledger refuses a reservation that would exceed it, before the call is sent.
+2. **Runner guard before each question** (`scripts/phase2/eval-run.sh`, one question at a time): the next question is submitted only if the run's spending plus a per-question reserve ($0.010) stays within $0.20 in total and $0.10 for the current arm, and no earlier check failed.
+3. **Runner guard after each question**, on the `ai_usage` rows created since the baseline, classified as in M2 (`aictl graph-verify`):
+   - *answered* call (tokens, provider or generation ID recorded): **served by any provider other than Azure → immediate stop (privacy violation)**; answered without a generation ID → immediate stop (audit failure);
+   - *unanswered* call (settled with its estimate, no tokens, provider or generation ID: sent, no response): not a privacy violation; stop when more than 2;
+   - *released* reservation (`rate_limited` 429 or `not_sent`, not billed): stop when more than 5 (rate-limit storm);
+   - any `ai_usage` row not belonging to an ask job of this run, or any `extract` operation → stop;
+   - open reservations left after a finished question → stop;
+   - a question that does not end `succeeded` → stop (the result is kept; investigated before anything else).
+   On a stop the worker is removed at once; nothing resumes without a report to the owner.
 
 ## 6. Harness changes needed before the run (code only, mock-tested, no paid call)
 
 `evalrun` currently decodes only the chunk retrieval, answer and usage of a job; it drops the `graph` block and `timings_ms`. Without the following, §4.3 and the server timings cannot be measured. None of them changes how answers are produced.
 
-1. **Record G's graph context** in each result: matched entities (key, type, via), depth, reachable edges, truncated, facts in context with edge ID, evidence URL and chunk ID, fact tokens, cited edges; plus `timings_ms`, `prompt_version` and `validation_version`.
-2. **Score** the §4.3 metrics and the in-context chunk share; the R/G ranked-hit identity check.
+1. **Record G's graph context** in each result: matched entities (key, type, via), depth, retrieved neighbourhood size, truncated, facts in context with edge ID, evidence URL and chunk ID, fact tokens, cited edges; plus `timings_ms`, `prompt_version` and `validation_version`.
+2. **Score** the §4.3 metrics (with the exact-facts check) and the in-context chunk share; the R/G ranked-hit identity check.
 3. **`evalrun compare`:** per-question paired table (grades, G − R, retrieval and graph metrics) and the per-category table with the M1 B column read from the unchanged M1 files; p90 latency.
-4. **Blinded grading sheets and agreement:** `evalrun grades -blind` writes one sheet with the 60 answers under seeded random labels (mode, config, prompt fields removed) and a separate key file; `evalrun agreement` computes exact agreement, a confusion table and weighted Cohen's kappa between two grade files.
+4. **Blinded grading package and agreement:** `evalrun blind` writes the 60 answers under seeded random labels (mode, configuration, prompt and graph fields removed), a separate AI-proposed-grades sheet and owner hand-check sheet, and a key file kept apart; `evalrun agreement` computes exact agreement, a confusion table and linearly weighted Cohen's kappa between two grade sheets; `evalrun unblind` maps grades back to question, mode and configuration for `summarize`/`compare`.
+
+5. **Fresh answer jobs, resumable within the new run (reviewer correction 3):** `POST /ask` has no deduplication and no answer cache, so every submission is a new paid job; `evalrun run` resumes only from its own new results file and job journal (`<results>.jobs`) in the new run directory, never from M1's. The runner records the highest `ai_jobs` ID before the run; `evalrun compare -min-job-id` fails unless all 60 results carry distinct job IDs above it (so no M1 job, ID ≤ the baseline, can appear). Each result records `query_embedding_cached`; the reconciliation expects 30/30 cached per arm and no new query embedding.
+6. **Runner** `scripts/phase2/eval-run.sh` (§5.1): baseline, worker with the hard cap, one `evalrun run -ids <Q>` per question (R first, then G), guards before and after each question, worker removed on every exit. `evalrun validate` checks the full frozen set first (a run with `-ids` skips that check).
 
 Tests: unit tests with saved JSON fixtures of a mock graph-mode job (no live site, no paid call); the existing ask integration test extended to check that evalrun records a mock graph result. Docs: `eval/README.md` (new metrics and commands). The frozen question file is untouched.
 
@@ -121,11 +150,11 @@ Requirement P2-EV-3 allows an LLM judge with ≥ 10 hand-checked answers and the
 
 ## 8. Execution steps and commands
 
-Each step writes its log to the private run directory `RUN=../bgw-phase2-m3-eval-<date>/`. Steps A–D are free; **E needs the owner's authorization**; F–H follow after E.
+Each step writes its log to the private run directory `RUN=../bgw-phase2-m3-eval-20261208/`. Authorized: A–F. G (grading integration) and H (report) follow after the owner's grading.
 
-**A. Preserve M1 (free).** `cd ../bgw-phase2-eval-20261207 && shasum -a 256 -c SHA256SUMS && shasum -a 256 -c SHA256SUMS.closure`; record `eval/RESULTS-M1.md` SHA-256.
+**A. Preserve M1 (free).** `cd ../bgw-phase2-eval-20261207 && shasum -a 256 -c SHA256SUMS && shasum -a 256 -c SHA256SUMS.closure`; record `eval/RESULTS-M1.md` SHA-256. Repeated after the run.
 
-**B. Harness (free).** Implement §6 with tests; `go vet ./...`; `go test -race ./...`; focused integration `go test -tags integration -p 1 ./internal/rag/... ./internal/eval/... ./cmd/evalrun/...` against the disposable `bgw-test-pg`/`bgw-test-redis`. Local commit(s); push and PR review per the usual approval.
+**B. Harness (free).** Implement §6 with tests; `go vet ./...`; `go test -race ./...`; integration `go test -tags integration -p 1 ./...` against the disposable `bgw-test-pg`/`bgw-test-redis`. Commit and push.
 
 **C. Pre-flight on the real stack (free, no model call).**
 
@@ -135,36 +164,35 @@ scripts/phase2/compose.sh check
 scripts/phase2/compose.sh build api        # one image at a time (2 GB VM)
 scripts/phase2/compose.sh build ai-worker
 scripts/phase2/compose.sh build aictl
-scripts/phase2/compose.sh up -d postgres redis api
+scripts/phase2/compose.sh up -d --no-deps postgres redis api
 ```
 
-Then, recorded in `$RUN`: questions SHA-256; corpus and graph fingerprints (`scripts/phase2/corpus-fingerprint.sql`, `graph-fingerprint.sql`) compared with the 2026-12-08 values; `compose.sh run --rm --no-deps aictl graph-verify`; chunk/vector counts for B; ledger and open reservations; `compose.sh run --rm --no-deps ai-worker key-status -need 0.20`; the strict-ZDR eligibility check of the three models (as in the smoke run, no model call); git SHA and image IDs.
+Then, recorded in `$RUN/preflight/`: questions SHA-256; `eval-fingerprint.sql` (before) and its graph lines compared with `fp-graph-after.txt`; `eval-reconcile.sql` baseline; `aictl graph-verify`; ledger and open reservations; `ai-worker key-status -need 0.20`; the strict-ZDR eligibility check of the three models (the `aictl graph-extract` dry run with the real-provider environment, as in the smoke run: 0 versions, no model call); git SHA and image IDs.
 
-**D. Mock rehearsal (free).** Covered by the step B integration test (mock provider, disposable database). No mock run against `bgw_p2` (it would mix mock rows into the real ledger and embedding cache).
+**D. Mock rehearsal (free).** The step B integration test drives `evalrun` against a real API and worker with the mock provider on the disposable database, in both modes; `eval-run.sh` is rehearsed with a stub (`EVALRUN`, `PSQL` overridable) in `scripts/phase2/eval-run_test.sh`. No mock run against `bgw_p2` (it would mix mock rows into the real ledger and embedding cache).
 
-**E. Paid run (owner authorization required).** Real provider only on the worker, per command:
+**E. Paid paired run (authorized once).**
 
 ```bash
-AI_PROVIDER=openrouter AI_EXTERNAL_CALLS=authorized AI_BUDGET_USD=1.860 scripts/phase2/compose.sh up -d ai-worker
+RUN_DIR=../bgw-phase2-m3-eval-20261208 scripts/phase2/eval-run.sh
 ```
 
-Credentials from `.env.phase2` via the environment (never printed):
+The runner (§5.1, §6.6) takes the baseline, starts the real-provider worker with `AI_BUDGET_USD` = baseline + 0.20, validates the frozen set, then runs R (30 questions) and G (30 questions) one question at a time with guards before and after each, and removes the worker on every exit. API credentials are read from `.env.phase2` inside the runner and passed to `evalrun` through its environment only (never printed). An interruption resumes from the new run's own journals (never pays twice for a submitted job). Afterwards: `eval-fingerprint.sql` (after, must be identical), `eval-reconcile.sql` (after), `aictl graph-verify`, `key-status`, `shasum -a 256` of all results and journals into `$RUN/SHA256SUMS`; Phase 2 stopped, `compose.sh start-phase1`, `.env.phase2` still in mock mode.
+
+**F. Automatic metrics and blinded grading package (free).**
 
 ```bash
-EVAL_API_USER="$API_VIEWER_USER" EVAL_API_PASSWORD="$API_VIEWER_PASSWORD" go run ./cmd/evalrun run -questions eval/questions.json -config B -mode rag -out "$RUN/results-R.jsonl" | tee "$RUN/run-R.txt"
+go run ./cmd/evalrun summarize -results "$RUN/results-R.jsonl"
+go run ./cmd/evalrun summarize -results "$RUN/results-G.jsonl"
+go run ./cmd/evalrun compare -r "$RUN/results-R.jsonl" -g "$RUN/results-G.jsonl" -min-job-id <baseline> -m1 ../bgw-phase2-eval-20261207/results-B.jsonl
+go run ./cmd/evalrun blind -results "$RUN/results-R.jsonl,$RUN/results-G.jsonl" -seed <recorded> -handcheck Q01,Q11,Q18,Q24,Q25,Q27 -dir "$RUN/grading"
 ```
 
-```bash
-EVAL_API_USER="$API_VIEWER_USER" EVAL_API_PASSWORD="$API_VIEWER_PASSWORD" go run ./cmd/evalrun run -questions eval/questions.json -config B -mode graph -out "$RUN/results-G.jsonl" | tee "$RUN/run-G.txt"
-```
+`blind` writes, never overwriting: `ai-proposed-grades.csv` (all 60 answers under random labels, blank grade column, for the AI reviewer), `owner-handcheck.csv` (only the 12 pre-registered answers, same labels, blank grades, no AI grade column), `answers.jsonl` (the blinded answers with citations and claim excerpts for grading), and `key.csv` (label → question, mode, configuration, job ID), which is kept apart from what the graders receive. The package is zipped with SHA256SUMS. The two grade sheets are separate files and are never merged before the agreement is measured.
 
-Both runs are resumable through `<results>.jobs` (an interruption never pays twice). Afterwards: `scripts/phase2/compose.sh stop ai-worker` and `scripts/phase2/compose.sh rm -f ai-worker`; ledger after; `ai_usage` rows of the run (all Azure, generation IDs, 0 open reservations); `key-status`; fingerprints and `graph-verify` again; `shasum -a 256 results-* > SHA256SUMS`; `.env.phase2` still in mock mode; Phase 2 stopped, `compose.sh start-phase1`.
+**G. Grading (after owner action; not part of this authorization).** AI-proposed grades on `ai-proposed-grades.csv`; owner's blind hand-check on `owner-handcheck.csv`; `evalrun agreement -a ai.csv -b owner.csv`; gate (§7); owner approval of all 60; `evalrun unblind -key key.csv -grades … -out grades-{R,G}.csv`; `evalrun compare` with grades.
 
-**F. Automatic metrics (free).** `evalrun summarize` per arm (automatic columns) and `evalrun compare -r results-R.jsonl -g results-G.jsonl -m1 ../bgw-phase2-eval-20261207/results-B.jsonl -m1-grades .../grades-B.approved.csv`.
-
-**G. Grading (free).** `evalrun grades -blind -seed <recorded> -results ... -out grades-blind.csv -key grades-key.csv`; AI-proposed grades; owner's blind hand-check of the 12 (§7); `evalrun agreement`; owner review and approval of all 60; unblinded approved sheets; `evalrun compare` with grades.
-
-**H. Report (free).** `eval/RESULTS-M3.md` (snapshot, method, tables per §4, paired comparison, agreement, at least three examined failures, the multi-hop explanation if G does not win there, limitations); requirements P2-EV-2..4 (GraphRAG part) and P2-GR-7 updated only after the owner approves the grades; architecture decision record. Private package with SHA256SUMS. Commit and PR only with authorization.
+**H. Report.** `eval/RESULTS-M3.md` (snapshot, method, tables per §4, paired comparison, agreement, at least three examined failures, the multi-hop explanation if G does not win there, limitations); requirements P2-EV-2..4 (GraphRAG part) and P2-GR-7 updated only after the owner approves the grades; architecture decision record. Commit and PR only with authorization.
 
 ## 9. Privacy and safety checks
 
@@ -194,23 +222,20 @@ Disclosed limitations:
 ## 11. Acceptance criteria (M3 is done when)
 
 1. M1 files and `eval/RESULTS-M1.md` unchanged (checksums verified before and after).
-2. Fixed inputs (§3) verified before and after: question hash, corpus and graph fingerprints equal, `graph-verify` passes, `validation_version: 2` in all 60 results.
-3. 60/60 results recorded (30 per arm) with no unresolved errors; ranked chunk hits identical between arms or every difference explained.
-4. Spending within the cap: ledger delta ≤ $0.20, 0 open reservations, all rows Azure with generation IDs, results' usage reconciles with the ledger.
+2. Fixed inputs (§3) verified before and after: question hash, the immutable fingerprint (§3.1) identical, `graph-verify` passes, `validation_version: 2` in all 60 results; the expected changes reconciled (§3.1): exactly 60 new ask jobs, only the run's `ai_usage` rows, no new query embedding (or every new one explained).
+3. 60/60 results recorded (30 per arm) with no unresolved errors, from fresh jobs (distinct IDs above the baseline); ranked chunk hits identical between arms or every difference explained; graph context consistent with the facts given to the model in all 30 G results.
+4. Spending within the cap, enforced during the run (§5.1): ledger delta ≤ $0.20 (≤ $0.10 per arm), 0 open reservations, every answered call Azure with a generation ID, unanswered and released calls reported separately, results' usage reconciles with the ledger.
 5. All §4 metrics reported per category and overall for R and G, with M1 B labelled historical; chunk Recall@5 and graph-assisted evidence retrieval reported under separate names.
 6. All 60 answers graded and owner-approved; the 12 pre-registered answers hand-graded blind by the owner; agreement (exact, kappa, confusion) reported; the §7 gate applied.
 7. Paired comparison per category; if G does not win on multi-hop, an evidence-based explanation (P2-GR-7); at least three failures examined (P2-REP-1).
-8. Harness changes tested (unit with fixtures, mock integration); `go vet` and `go test -race ./...` pass; CI green on the PR.
+8. Harness changes tested (unit with fixtures, mock integration, runner stub test); `go vet` and `go test -race ./...` pass; CI green on the branch.
 9. Privacy checks of §9 recorded; no tuning, no question, extraction or graph change.
 
 ## 12. Decisions
 
-Preliminary owner decisions (2026-12-08):
+Owner decisions (2026-12-08), after senior review of `f6e37002`:
 
-- **Q2 — one run per arm:** decided (no repeat run; single-run non-determinism stays a disclosed limitation, §10).
-- **Q3 — hand-check sample:** approved as pre-registered in §7 (Q01, Q11, Q18, Q24, Q25, Q27 × both arms = 12 answers).
-- **Q4 — agreement gate:** approved as in §7 (exact agreement ≥ 10/12 and no 0-versus-1 disagreement, otherwise full owner review).
-
-Pending:
-
-- **Q1 — authorize the plan** including the harness changes (§6), the budget cap `AI_BUDGET_USD=1.860` (≈ $0.06–0.09 expected) and the paid step E. **Waits for the senior reviewer's approval of this plan;** no harness change is implemented and no paid call is made before it.
+- **Q1 — authorized, with the reviewer's corrections 1–4** (incorporated above): harness implementation, mock rehearsal, pre-flight checks and **one** paid paired evaluation, at most **$0.20 additional cumulative ledger spending**; steps A–F only. Not authorized: tuning, a repeat evaluation, a PR or merge, any change to the frozen questions, graph, retrieval algorithms, models or prompts.
+- **Q2 — one run per arm.**
+- **Q3 — hand-check sample approved** as pre-registered in §7 (Q01, Q11, Q18, Q24, Q25, Q27 × both arms = 12 answers).
+- **Q4 — agreement gate approved** as in §7 (exact agreement ≥ 10/12 and no 0-versus-1 disagreement, otherwise full owner review).

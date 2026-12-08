@@ -4,6 +4,11 @@
 //	EVAL_API_USER=… EVAL_API_PASSWORD=… evalrun run -questions eval/questions.json -config A -out results-A.jsonl
 //	evalrun grades -results results-A.jsonl -out grades-A.csv     # sheet for manual grading
 //	evalrun summarize -results results-A.jsonl -grades grades-A.csv
+//	evalrun validate -questions eval/questions.json             # the full frozen set
+//	evalrun compare -r results-R.jsonl -g results-G.jsonl -min-job-id N [-m1 results-B.jsonl] [-grades-r …]
+//	evalrun blind -results R.jsonl,G.jsonl -seed S -handcheck Q01,… -dir grading -key-dir private
+//	evalrun unblind -key key.csv -grades graded.csv -out grades.csv
+//	evalrun agreement -a ai.csv -b owner.csv
 //
 // Credentials come from the environment, never from flags. Every question
 // becomes a real ask job: with a real provider it costs money, so it needs
@@ -38,7 +43,7 @@ func main() {
 
 func run(ctx context.Context, args []string, out io.Writer) error {
 	if len(args) == 0 {
-		return errors.New("usage: evalrun run|grades|summarize [flags]")
+		return errors.New("usage: evalrun run|grades|summarize|validate|compare|blind|unblind|agreement [flags]")
 	}
 	fs := flag.NewFlagSet(args[0], flag.ContinueOnError)
 	switch args[0] {
@@ -169,5 +174,176 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		_, err = io.WriteString(out, eval.FormatSummary(eval.Summarize(rs, grades), rs[0].Mode, rs[0].Config))
 		return err
 	}
-	return fmt.Errorf("unknown command %q", args[0])
+	return m3(args[0], fs, args[1:], out)
+}
+
+// m3 runs the paired-evaluation commands (docs/phase2/m3-evaluation-plan.md).
+func m3(cmd string, fs *flag.FlagSet, args []string, out io.Writer) error {
+	switch cmd {
+	case "validate":
+		questions := fs.String("questions", "eval/questions.json", "questions file")
+		if err := fs.Parse(args); err != nil {
+			return err
+		}
+		qs, err := eval.LoadQuestions(*questions)
+		if err != nil {
+			return err
+		}
+		if err := eval.ValidateDataset(qs); err != nil {
+			return fmt.Errorf("invalid evaluation set %s: %w", *questions, err)
+		}
+		var ids []string
+		for _, q := range qs {
+			ids = append(ids, q.ID)
+		}
+		_, err = fmt.Fprintln(out, strings.Join(ids, " "))
+		return err
+	case "compare":
+		rPath := fs.String("r", "", "results of the RAG arm")
+		gPath := fs.String("g", "", "results of the GraphRAG arm")
+		m1Path := fs.String("m1", "", "historical results shown as a third, labelled column (optional)")
+		grR := fs.String("grades-r", "", "grades of the RAG arm (optional)")
+		grG := fs.String("grades-g", "", "grades of the GraphRAG arm (optional)")
+		grM1 := fs.String("grades-m1", "", "grades of the historical results (optional)")
+		minJob := fs.Int64("min-job-id", -1, "highest ask job ID before the run: every result's job must be above it")
+		config := fs.String("config", "B", "chunk configuration of both arms")
+		promptR := fs.String("prompt-r", "answer_v2", "answer prompt of the RAG arm")
+		promptG := fs.String("prompt-g", "answer_graph_v1", "answer prompt of the GraphRAG arm")
+		validation := fs.Int("validation", 2, "citation validation version of both arms")
+		if err := fs.Parse(args); err != nil {
+			return err
+		}
+		if *rPath == "" || *gPath == "" || *minJob < 0 {
+			return errors.New("-r, -g and -min-job-id are required")
+		}
+		arm := func(name, path, grades string) (eval.Arm, error) {
+			a := eval.Arm{Name: name, Grades: eval.Grades{}}
+			var err error
+			if a.Results, err = eval.ReadResults(path); err != nil {
+				return a, fmt.Errorf("%s: %w", path, err)
+			}
+			if grades != "" {
+				if a.Grades, err = eval.LoadGrades(grades); err != nil {
+					return a, err
+				}
+			}
+			return a, nil
+		}
+		r, err := arm("RAG", *rPath, *grR)
+		if err != nil {
+			return err
+		}
+		g, err := arm("GraphRAG", *gPath, *grG)
+		if err != nil {
+			return err
+		}
+		arms := []eval.Arm{r, g}
+		var historical []eval.Result
+		if *m1Path != "" {
+			m, err := arm("M1 B (historical, validation v1)", *m1Path, *grM1)
+			if err != nil {
+				return err
+			}
+			historical = m.Results
+			arms = append(arms, m)
+		}
+		problems := eval.CheckArm(r, "rag", *config, *promptR, *validation)
+		problems = append(problems, eval.CheckArm(g, "graph", *config, *promptG, *validation)...)
+		problems = append(problems, eval.CheckFresh(*minJob, historical, r, g)...)
+		if len(r.Results) != len(g.Results) {
+			problems = append(problems, fmt.Sprintf("%d RAG results, %d GraphRAG results", len(r.Results), len(g.Results)))
+		}
+		diffs := eval.HitDifferences(r.Results, g.Results)
+		var b strings.Builder
+		fmt.Fprintf(&b, "Checks: %d RAG and %d GraphRAG results; fresh jobs above %d; mode, configuration %s, prompts, validation v%d, graph context\n",
+			len(r.Results), len(g.Results), *minJob, *config, *validation)
+		if len(problems) == 0 {
+			b.WriteString("All checks passed.\n")
+		} else {
+			b.WriteString("PROBLEMS:\n- " + strings.Join(problems, "\n- ") + "\n")
+		}
+		if len(diffs) == 0 {
+			b.WriteString("Ranked chunk hits identical in both arms for every question.\n\n")
+		} else {
+			b.WriteString("Ranked chunk hits differ:\n- " + strings.Join(diffs, "\n- ") + "\n\n")
+		}
+		b.WriteString(eval.FormatComparison(arms))
+		if _, err := io.WriteString(out, b.String()); err != nil {
+			return err
+		}
+		if len(problems) > 0 {
+			return fmt.Errorf("%d check(s) failed", len(problems))
+		}
+		return nil
+	case "blind":
+		results := fs.String("results", "", "comma-separated results files, one per arm")
+		seed := fs.Uint64("seed", 0, "label seed (record it; required)")
+		handcheck := fs.String("handcheck", "", "comma-separated question IDs of the owner's hand-check")
+		dir := fs.String("dir", "", "directory for the graders' files")
+		keyDir := fs.String("key-dir", "", "directory for the label key, kept apart from the graders' files")
+		if err := fs.Parse(args); err != nil {
+			return err
+		}
+		if *results == "" || *seed == 0 || *handcheck == "" || *dir == "" || *keyDir == "" || *keyDir == *dir {
+			return errors.New("-results, -seed, -handcheck, -dir and a separate -key-dir are required")
+		}
+		var arms [][]eval.Result
+		for _, p := range strings.Split(*results, ",") {
+			rs, err := eval.ReadResults(strings.TrimSpace(p))
+			if err != nil {
+				return err
+			}
+			arms = append(arms, rs)
+		}
+		answers, key, err := eval.Blind(arms, *seed)
+		if err != nil {
+			return err
+		}
+		if err := eval.WritePackage(*dir, *keyDir, answers, key, strings.Split(*handcheck, ",")); err != nil {
+			return err
+		}
+		_, err = fmt.Fprintf(out, "%d blinded answers in %s (key in %s)\n", len(answers), *dir, *keyDir)
+		return err
+	case "unblind":
+		keyPath := fs.String("key", "", "label key")
+		grades := fs.String("grades", "", "blinded grade sheet")
+		outPath := fs.String("out", "", "grades CSV to write (id, mode, config, grade)")
+		if err := fs.Parse(args); err != nil {
+			return err
+		}
+		key, err := eval.ReadKey(*keyPath)
+		if err != nil {
+			return err
+		}
+		g, err := eval.LoadBlindGrades(*grades)
+		if err != nil {
+			return err
+		}
+		f, err := os.OpenFile(*outPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+		if err != nil {
+			return fmt.Errorf("creating %s (never overwritten): %w", *outPath, err)
+		}
+		if err := eval.Unblind(f, key, g); err != nil {
+			_ = f.Close()
+			return err
+		}
+		return f.Close()
+	case "agreement":
+		a := fs.String("a", "", "first grade sheet (blinded)")
+		b := fs.String("b", "", "second grade sheet (blinded)")
+		if err := fs.Parse(args); err != nil {
+			return err
+		}
+		ga, err := eval.LoadBlindGrades(*a)
+		if err != nil {
+			return err
+		}
+		gb, err := eval.LoadBlindGrades(*b)
+		if err != nil {
+			return err
+		}
+		_, err = io.WriteString(out, eval.FormatAgreement(eval.Agreement(ga, gb)))
+		return err
+	}
+	return fmt.Errorf("unknown command %q", cmd)
 }

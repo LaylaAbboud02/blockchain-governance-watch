@@ -1,0 +1,70 @@
+{
+  "job_id": 41,
+  "kind": "ask",
+  "status": "succeeded",
+  "result": {
+    "question": "Which BIP does BIP 9001 depend on, and who authored it?",
+    "config": "B",
+    "embedding_space": "mock:embed@mock/d8",
+    "model": "mock-answer",
+    "answer": {
+      "mode": "graph",
+      "answerable": true,
+      "answer": "BIP 9001 depends on BIP 9000 [1], which Alice authored [2].",
+      "claims": [
+        {"text": "BIP 9001 depends on BIP 9000.", "citations": [1], "support": [{"n": 1, "excerpt": "Requires: 9000", "verified": true}]},
+        {"text": "Alice authored BIP 9000.", "citations": [2], "support": [{"n": 2, "excerpt": "Author: Alice", "verified": true, "speaker": ""}]}
+      ],
+      "citations": [
+        {"n": 1, "evidence_id": "f1", "chunk_id": 501, "url": "https://bips.dev/9001/", "snippet": "Requires: 9000", "fact": "BIP 9001 (Proposal) depends on BIP 9000 (Proposal)", "edge_id": 7001},
+        {"n": 2, "evidence_id": "f2", "chunk_id": 400, "url": "https://bips.dev/9000/", "snippet": "Author: Alice", "fact": "Alice (Contributor) authored BIP 9000 (Proposal)", "edge_id": 7002}
+      ],
+      "partial": false,
+      "removed_citations": 0,
+      "unsupported_claims": 0,
+      "unverified_excerpts": 0,
+      "generation_attempts": 1,
+      "prompt_version": "answer_graph_v1",
+      "validation_version": 2
+    },
+    "retrieval": {
+      "hits": [
+        {"url": "https://bips.dev/9001/", "chunk_id": 501, "provenance": "spec_text", "keyword_rank": 1, "vector_rank": 2, "fused_score": 0.032, "in_context": true},
+        {"url": "https://forkcast.org/calls/acde/9", "chunk_id": 610, "provenance": "transcript", "vector_rank": 1, "fused_score": 0.016, "in_context": false}
+      ],
+      "context_tokens": 900
+    },
+    "usage": {"input_tokens": 2100, "output_tokens": 120, "reasoning_tokens": 40, "cost_usd": 0.0011, "query_embedding_cached": true},
+    "graph": {
+      "entities": [{"node": {"id": 11, "type": "Proposal", "key": "bip-9001", "name": "BIP 9001", "depth": 0, "seed": true}, "text": "BIP 9001", "via": "key"}],
+      "depth": 2,
+      "reachable_edges": 200,
+      "facts_in_context": 3,
+      "fact_tokens": 310,
+      "cited_edges": [7001, 7002],
+      "subgraph": {
+        "seeds": [11],
+        "depth": 2,
+        "truncated": true,
+        "nodes": [
+          {"id": 11, "type": "Proposal", "key": "bip-9001", "name": "BIP 9001", "depth": 0, "seed": true},
+          {"id": 10, "type": "Proposal", "key": "bip-9000", "name": "BIP 9000", "depth": 1},
+          {"id": 20, "type": "Contributor", "key": "bips:alice", "name": "Alice", "depth": 2},
+          {"id": 30, "type": "DeveloperCall", "key": "acde-9", "name": "ACDE 9", "depth": 1}
+        ],
+        "edges": [
+          {"id": 7001, "type": "DEPENDS_ON", "source": 11, "target": 10, "mention_count": 1, "quoted_only": false, "evidence_count": 1, "depth": 0,
+            "evidence": [{"id": 1, "url": "https://bips.dev/9001/", "site": "bips", "document_id": 3, "document_version_id": 33, "version": 1, "chunk_id": 501, "source_kind": "spec_text", "method": "structured", "supporting_text": "Requires: 9000", "quoted": false, "mentions": 1}]},
+          {"id": 7002, "type": "AUTHORED", "source": 20, "target": 10, "mention_count": 1, "quoted_only": false, "evidence_count": 1, "depth": 1,
+            "evidence": [{"id": 2, "url": "https://bips.dev/9000/", "site": "bips", "document_id": 2, "document_version_id": 22, "version": 1, "chunk_id": 400, "source_kind": "metadata", "method": "structured", "supporting_text": "Author: Alice", "quoted": false, "mentions": 1}]},
+          {"id": 7003, "type": "DISCUSSES", "source": 30, "target": 11, "mention_count": 2, "quoted_only": false, "evidence_count": 2, "depth": 0,
+            "evidence": [
+              {"id": 3, "url": "https://forkcast.org/calls/acde/9", "site": "forkcast", "document_id": 4, "document_version_id": 44, "version": 1, "chunk_id": 610, "source_kind": "transcript", "method": "mention", "supporting_text": "we discussed BIP 9001", "quoted": false, "mentions": 1},
+              {"id": 4, "url": "https://bips.dev/9999/", "site": "bips", "document_id": 9, "document_version_id": 99, "version": 1, "chunk_id": 999, "source_kind": "spec_text", "method": "model", "supporting_text": "not shown to the model", "quoted": false, "mentions": 1}
+            ]}
+        ]
+      }
+    },
+    "timings_ms": {"retrieval": 180, "generation": 2400}
+  }
+}

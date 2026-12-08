@@ -111,6 +111,24 @@ wait_ai() { # all AI jobs finished, none failed
 	[ "$(sql "SELECT count(*) FROM ai_jobs WHERE state NOT IN ('succeeded', 'failed', 'canceled')")" = 0 ] || die "AI jobs still running after 600 s"
 	[ "$(sql "SELECT count(*) FROM ai_jobs WHERE state <> 'succeeded'")" = 0 ] || die "AI jobs failed: $(sql "SELECT id, kind, error FROM ai_jobs WHERE state <> 'succeeded'")"
 }
+# extract: graph extraction of every version without a succeeded job. With a
+# real provider it runs in bounded batches (aictl's -batch-max-usd), one after
+# another, so that each submission's worst case fits the step's cap; the
+# ledger's AI_BUDGET_USD still bounds the total.
+extract() {
+	if [ -z "$REAL" ]; then
+		aictl graph-extract -execute >>"$LOG" 2>&1 || die "graph-extract failed"
+		wait_ai
+		return
+	fi
+	local i
+	for i in $(seq 8); do
+		aictl graph-extract -skip-done -batch-max-usd "${DEMO_BATCH_USD:-0.012}" -execute >>"$LOG" 2>&1 || die "graph-extract failed"
+		wait_ai
+		[ "$(sql "SELECT count(*) FROM ai_jobs WHERE kind = 'graph_extract' AND state = 'succeeded'")" -ge "$(sql "SELECT count(*) FROM document_versions")" ] && return
+	done
+	die "graph extraction not complete after 8 batches"
+}
 crawl() { # crawlctl submit args → waits until finished, prints the crawl ID
 	local out id i
 	out=$(dc run --rm --no-deps crawlctl submit "$@") || die "crawlctl submit failed: $out"
@@ -191,8 +209,7 @@ log "2. index and extract"
 aictl index >"$EVIDENCE_DIR/index-plan-1.txt" 2>&1 || die "index dry run failed"
 aictl index -execute >>"$LOG" 2>&1 || die "index failed"
 wait_ai
-aictl graph-extract -execute >>"$LOG" 2>&1 || die "graph-extract failed"
-wait_ai
+extract
 state "after revision 1"
 log "3. ask (rag, graph)"
 ask answer-1-rag rag
@@ -208,8 +225,7 @@ log "5. re-index (dry run, then execute) and re-extract"
 aictl index >"$EVIDENCE_DIR/index-plan-2.txt" 2>&1 || die "index dry run failed"
 aictl index -execute >>"$LOG" 2>&1 || die "index failed"
 wait_ai
-aictl graph-extract -execute >>"$LOG" 2>&1 || die "graph-extract failed"
-wait_ai
+extract
 {
 	echo "== index jobs after the edit (id, config, result)"
 	jobs_since "$MARK" index_version

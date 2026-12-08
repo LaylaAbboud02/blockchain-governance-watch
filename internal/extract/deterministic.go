@@ -9,15 +9,45 @@ import (
 )
 
 // ContributorKey is a namespaced contributor key (bip-author, bitcointalk or
-// forkcast-speaker): case-folded, parenthetical suffixes removed, spaces
-// collapsed. Names are never merged across namespaces (D-96). Diacritics are
-// kept as stored; transliteration is a Milestone 2 entity-resolution step.
+// forkcast-speaker): case-folded, diacritics transliterated, whitespace
+// collapsed, and a parenthetical affiliation removed only when at least two
+// full name words (not initials) remain. Names are never merged across namespaces (D-96) and
+// never by first name alone.
 func ContributorKey(namespace, name string) string {
-	if i := strings.IndexByte(name, '('); i > 0 {
-		name = name[:i]
-	}
-	return namespace + ":" + strings.Join(strings.Fields(strings.ToLower(name)), " ")
+	return namespace + ":" + ContributorName(name)
 }
+
+// ContributorName is the normalized name part of a contributor key. A
+// parenthetical suffix ("Łukasz Rozmej (Nethermind)") is removed only when
+// the name before it has two or more words; a single-word label keeps it
+// ("alex (ultra sound)" stays apart from "alex"), because removing it would
+// leave a first name, which is not an identity (owner decision, M2 Batch B).
+// Case differences alone still merge ("Emma" and "emma"). An initial
+// ("t.", "k") is not a full name word: "Karim T. (matkt)" keeps its
+// affiliation, because "Karim T." alone does not show that the labels name
+// the same person (ER26, owner decision 2026-12-08).
+func ContributorName(name string) string {
+	if i := strings.IndexByte(name, '('); i > 0 {
+		if base := normName(name[:i]); fullNameWords(base) >= 2 {
+			return base
+		}
+	}
+	return normName(name)
+}
+
+// fullNameWords counts the words of a normalized name that are not an
+// initial (one letter, with or without a period).
+func fullNameWords(name string) int {
+	n := 0
+	for _, w := range strings.Fields(name) {
+		if len([]rune(strings.TrimSuffix(w, "."))) > 1 {
+			n++
+		}
+	}
+	return n
+}
+
+func normName(s string) string { return strings.Join(strings.Fields(strings.ToLower(Fold(s))), " ") }
 
 var (
 	postHeading = regexp.MustCompile(`^Post (\d+) by (.+?), [A-Z][a-z]+ \d{1,2}, \d{4}`)
@@ -33,7 +63,7 @@ func FromDocument(site, url, title string, fields map[string]any, blocks []docum
 	var out []Edge
 	seen := map[string]bool{}
 	add := func(e Edge) {
-		e.SourceKind = "structured_metadata"
+		e.SourceKind, e.Method = "structured_metadata", MethodStructured
 		if k := e.CanonicalKey(); !seen[k] {
 			seen[k] = true
 			out = append(out, e)

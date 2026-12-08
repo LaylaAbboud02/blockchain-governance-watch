@@ -26,6 +26,7 @@ type askCitation struct {
 	Snippet     string   `json:"snippet"`
 	DocumentID  int64    `json:"document_id"`
 	Version     int      `json:"version"`
+	Fact        string   `json:"fact"` // a cited graph fact (mode graph)
 }
 
 type askClaim struct {
@@ -49,6 +50,27 @@ type askResult struct {
 			InContext bool `json:"in_context"`
 		} `json:"hits"`
 	} `json:"retrieval"`
+	Graph *struct {
+		Entities []struct {
+			Node graphNode `json:"node"`
+			Text string    `json:"text"`
+		} `json:"entities"`
+		Depth          int      `json:"depth"`
+		Reachable      int      `json:"reachable_edges"`
+		FactsInContext int      `json:"facts_in_context"`
+		CitedEdges     []int64  `json:"cited_edges"`
+		Subgraph       subgraph `json:"subgraph"`
+	} `json:"graph"`
+}
+
+// GraphView draws a GraphRAG answer's supporting subgraph, cited edges
+// highlighted.
+func (r *askResult) GraphView() *graphView {
+	if r.Graph == nil {
+		return nil
+	}
+	v := layout(r.Graph.Subgraph, r.Graph.CitedEdges)
+	return &v
 }
 
 type askJob struct {
@@ -61,6 +83,8 @@ type askJob struct {
 
 type askData struct {
 	Question, Site, Config string
+	Mode                   string
+	Depth                  int
 	Sites                  []string
 	CSRF                   string
 	Error                  string
@@ -86,7 +110,7 @@ func (j *askJob) finished() bool {
 
 // askPage is GET /ask: the question form.
 func (s *Server) askPage(w http.ResponseWriter, r *http.Request) {
-	s.render(w, r, http.StatusOK, "ask", "Ask", "ask", askData{Sites: indexedSites, CSRF: sessionFrom(r).CSRF})
+	s.render(w, r, http.StatusOK, "ask", "Ask", "ask", askData{Sites: indexedSites, CSRF: sessionFrom(r).CSRF, Mode: "rag", Depth: 2})
 }
 
 // askSubmit is POST /ask: submits the question as an API job and redirects
@@ -96,8 +120,18 @@ func (s *Server) askSubmit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	d := askData{Question: strings.TrimSpace(r.PostFormValue("question")), Site: r.PostFormValue("site"),
-		Config: r.PostFormValue("config"), Sites: indexedSites, CSRF: sessionFrom(r).CSRF}
+		Config: r.PostFormValue("config"), Sites: indexedSites, CSRF: sessionFrom(r).CSRF, Mode: r.PostFormValue("mode"), Depth: 2}
+	if d.Mode == "" {
+		d.Mode = "rag"
+	}
+	if v := r.PostFormValue("depth"); v != "" {
+		d.Depth, _ = strconv.Atoi(v)
+	}
 	switch {
+	case d.Mode != "rag" && d.Mode != "graph":
+		d.Error = "Choose RAG or GraphRAG."
+	case d.Mode == "graph" && (d.Depth < 1 || d.Depth > 3):
+		d.Error = "The graph depth must be 1, 2 or 3."
 	case d.Question == "":
 		d.Error = "Enter a question."
 	case len(d.Question) > maxQuestionLength:
@@ -107,7 +141,10 @@ func (s *Server) askSubmit(w http.ResponseWriter, r *http.Request) {
 		s.render(w, r, http.StatusBadRequest, "ask", "Ask", "ask", d)
 		return
 	}
-	body := map[string]string{"question": d.Question, "mode": "rag"}
+	body := map[string]any{"question": d.Question, "mode": d.Mode}
+	if d.Mode == "graph" {
+		body["depth"] = d.Depth
+	}
 	if d.Site != "" {
 		body["site"] = d.Site
 	}
@@ -146,7 +183,10 @@ func (s *Server) askResultPage(w http.ResponseWriter, r *http.Request) {
 		s.apiFailed(w, r, err)
 		return
 	}
-	d := askData{Sites: indexedSites, CSRF: sessionFrom(r).CSRF, Job: &job, Finished: job.finished()}
+	d := askData{Sites: indexedSites, CSRF: sessionFrom(r).CSRF, Job: &job, Finished: job.finished(), Mode: "rag", Depth: 2}
+	if job.Result != nil && job.Result.Graph != nil {
+		d.Mode, d.Depth = "graph", job.Result.Graph.Depth
+	}
 	s.render(w, r, http.StatusOK, "ask", "Question "+strconv.FormatInt(id, 10), "ask", d)
 }
 

@@ -167,3 +167,77 @@ These projections use the pilot's measured averages: about 1,075 input and 109 o
 - embeddings ≈ $0.15;
 - extraction ≈ $1.6–2.3;
 - evaluation answers ≈ $0.15.
+
+## 9. M2 Batch A: extract_v2 regression and revised projection (2026-12-07, D-100)
+
+Authorized by the owner: one `extract_v2` run on the frozen 43-chunk gold set (at most $0.10 more, within the cumulative $1). It is a **regression test**, not validation: the prompt was revised after reading the pilot's failures on these chunks. Gold set and `extract_v1` results unchanged.
+
+| Run | Precision | Recall | Schema-valid |
+|---|---:|---:|---:|
+| `extract_v1` (pilot, rescored with this build: identical) | 0.78 (36/46) | 0.35 (36/102) | 42/43 |
+| deterministic numbered mentions only | 1.00 (32/32) | 0.31 (32/102) | — |
+| `extract_v2` model only | 0.62 (82/133) | 0.80 (82/102) | 42/43 |
+| `extract_v2` + mentions (combined, as in production) | 0.62 (83/134) | 0.81 (83/102) | 42/43 |
+
+- **Improved:** SUPERSEDES 3/3 with correct direction; SPECIFIES 4/7 (was 0); TARGETS 11/12, 1 false stage (was 3); DISCUSSES 61/72 (was 19); optional edges 9/26 matched.
+- **New failure:** concept over-generation. 33 of the 51 false positives are DISCUSSES → Concept (5 more are SPECIFIES); 7 are devnet or testnet names returned as Upgrades.
+- **Truncation:** one genuine-negative BIP chunk ran away to the 2,000-token cap; it was recorded as truncated and gave no edges. 5 of 43 responses exceeded the old 800-token cap.
+- **Cost:** $0.008433, 43 calls, 70,715 input and 11,963 output tokens, all served by Azure with generation IDs; no 429s. Ledger $0.275665.
+
+**Revised production projection (dry run, configuration B, `extract_v2`):** 870 versions, 9,638 content chunks, ≈ 16.4 M estimated input tokens (× 1.08 measured native ratio) and 278 output tokens per call: **≈ $3.1** and **≈ 8.9 h** at 18 requests per minute. This is about twice the M1 projection (longer prompt and more edges per chunk) and exceeds the OpenRouter key's $1 limit.
+
+Quality is to be measured on the fresh validation sample (44 configuration-B chunks, disjoint from the pilot pool, the samples, the development and the evaluation sources), after the owner's review and annotation.
+
+## 10. M2 Batch B: extract_v3 regression and validation (2026-12-07, D-101)
+
+Authorized by the owner after green local tests and CI on the frozen extract_v3 (commit 4333c25, prompt SHA-256 d50bb974…): one regression run on the frozen 43-chunk sample and one validation run on the fresh 44-chunk sample (owner-corrected gold, frozen beforehand, SHA-256 7d074d18…9ab6: 109 required and 47 optional edges, 18 chunks without required edges). Strict ZDR, Azure only, 18 requests per minute; at most $0.10 more, enforced by the ledger. extract_v3 was designed from the regression failures only and was not changed after either run.
+
+| Run | Precision | Recall | Schema-valid | Truncated | Evidence verbatim |
+|---|---:|---:|---:|---:|---:|
+| Regression, `extract_v2` + mentions (§9) | 0.62 (83/134) | 0.81 (83/102) | 42/43 | 1 | — |
+| Regression, `extract_v3` model only | 0.83 (76/92) | 0.75 (76/102) | 43/43 | 0 | 98/98 |
+| Regression, `extract_v3` + mentions | 0.83 (78/94) | 0.76 (78/102) | 43/43 | 0 | 100/100 |
+| **Validation, `extract_v3` + mentions** | **0.70 (64/92)** | **0.59 (64/109)** | **44/44** | **0** | **102/102** |
+
+Validation per edge type (TP/FP/FN): DISCUSSES 51/18/27, SPECIFIES 10/4/3, REFERENCES 2/0/11, DEPENDS_ON 1/6/1, TARGETS 0/0/3, SUPERSEDES none expected. Optional edges matched 10 of 47 (DISCUSSES 9/43, SPECIFIES 1/4). Mentions added nothing on this sample (the model returned every numbered mention). Rejected by the validator: 4 of 106 proposed edges (one TARGETS without the upgrade in its evidence, one self-edge, one parenthetical concept, one numberless proposal).
+
+**The targets (precision ≥ 0.85, schema validity ≥ 99%, valid evidence 100%) are met for schema validity and evidence, not for precision; recall fell.** Failure classes on the validation sample (recorded, not tuned):
+- *DEPENDS_ON vs REFERENCES* (6 FP + 6 FN, VB09, VB16): the model types "deploys BIP 141/143/147" and "as required by BIP65" as dependencies; the owner's annotation is REFERENCES. Without this one disagreement precision would be 0.74.
+- *Under-emitted citations* in specification text: REFERENCES 2 of 13 (VB06, VB07, VB16).
+- *TARGETS 0 of 3*: VB02's summary line "DFI FOCIL (EIP-7805) for Glamsterdam; CFI for Hegota" became DISCUSSES only; v3's stricter stage wording made the model more conservative.
+- *Concepts*: 16 FP (proposal nicknames such as ePBS, BPO, quick slots taken as concepts; descriptive names) and 17 FN; upgrades missed 8 times (Heze, I-Star, Jstar, Amsterdam, Hegota).
+- VB17 "gas repricing" (required) is reachable only with longer evidence than its 3-word heading (v3's 6-word rule).
+
+What v3 fixed on both samples: no devnet or testnet Upgrade and no malformed proposal identity among the 200 accepted edges (the timestamp-joined `EIP-80451:12:44` in VB02 gave no proposal; `EIP-8045` came from its correctly written mention); no truncation (largest response 1,477 output tokens).
+
+**Cost:** regression $0.006423 (93,290 input, 7,363 output tokens), validation $0.008320 (108,060 / 8,314); 87 calls, all served by Azure, no 429s. Ledger $0.275665 → **$0.290415**; remaining under the $1 key limit ≈ $0.71.
+
+**Production projection (dry run, configuration B, `extract_v3`):** 870 versions, 9,638 calls, ≈ 21.6 M estimated input tokens (the prompt is longer), 180 output tokens per call (v3's measured mean): **≈ $3.0** (≈ $3.2 with the measured native-token ratio), **≈ 8.9 h** at 18 requests per minute; ledger reservations up to $12.34. Still above the key's remaining budget: an owner decision.
+
+## 11. M2 production graph population (2026-12-07, D-102)
+
+The owner accepted extract_v3 **with documented limitations**: the independent precision target was not met. Production uses the conservative policy `graph_policy_v1` ([production-graph-policy.md](production-graph-policy.md)), and the quality gate is **not** claimed to have passed. The budget is $4.50 cumulative (application ledger) under a $5 key limit, with strict-ZDR Azure, 18 RPM and unchanged reservations.
+
+**Retrospective effect of the policy on the existing outputs (not validation; the validation results were already seen):**
+
+| Sample (extract_v3 + mentions) | Before policy | With graph_policy_v1 | Dropped |
+|---|---|---|---|
+| Regression, 43 chunks | P 0.83 (78/94), R 0.76 | P 0.84 (76/90), R 0.75 | 3 model DEPENDS_ON, 1 nickname concept |
+| Validation, 44 chunks | P 0.70 (64/92), R 0.59 | P 0.77 (63/82), R 0.58 | 7 model DEPENDS_ON, 3 nickname concepts |
+
+Production adds the BIP `Requires` dependencies deterministically. The samples score model and mention edges only, so their DEPENDS_ON recall shows 0/2.
+
+**Steps and checks:**
+1. Backup `../bgw-phase2-backups/phase2-db-20261207c/bgw_p2-before-production-graph.dump` (185 MB, SHA-256 d7c824fa…). Restored into a disposable `bgw_p2_restore_test`: identical corpus fingerprint; database dropped afterwards.
+2. Deterministic pass over all 870 current versions, no calls: 6,172 structured and 1,562 mention edges, 7,734 evidence rows; 2,278 nodes and 6,668 edges. The verification gate stopped two earlier attempts before any paid call, on two integrity defects that are now fixed: mention evidence split a no-break space, and 5-digit mistranscribed proposal numbers produced identities.
+3. Key limit $5 with $4.73 remaining; account credits sufficient.
+4. Initial bounded batch: 33 BIP versions and 152 calls, $0.021334. It was interrupted mid-batch by TERM and resumed: the interrupted jobs requeued, 2 responses were reused from the cache, and the one call caught before sending was released as `not_sent`. Verification passed: 152/152 served by Azure with generation IDs, 0 inputs paid twice, 0 truncated, 0 schema-invalid, 0 failed jobs, no obsolete evidence, every span equal to its supporting text. All 7,734 deterministic evidence rows were kept after enrichment, and the corpus fingerprint is unchanged. Policy drops: 18 model DEPENDS_ON.
+5. Continuous unattended run from batch 2 ($0.60 worst-case bound per batch; `../bgw-phase2-production-20261207/`: `run.log`, `STATUS`, `checkpoint`, `batches/NNN-{key,plan,submit,verify}.txt`, `failures.log`).
+
+**Projection from measured cost:** $0.00014 per call, so ≈ $1.35 for the 9,638 calls (the dry-run estimate of ≈ $3.0 overstates input tokens), ≈ 8.9 h at 18 RPM.
+
+**Stop after batch 2 and resolution (2026-12-07 13:02 UTC).** The runner stopped itself because 2 of 615 settled calls had no provider and no generation ID. Both were requests sent at 12:38 that failed together with a retryable error and no response: 0 tokens, no `served_by`. The ledger kept their estimates ($0.0027 in total, D-98), and both jobs succeeded on retry. Requests carry the Azure-only, no-fallback, ZDR routing, and no call was served by any other provider. The check conflated unanswered calls with non-Azure service, so it was split (08c9ef2, CI green): any non-Azure provider, or an answered call without a generation ID, still stops the run; unanswered calls stop it only above 2% (at least 3). Re-verified: 613/613 answered calls served by Azure with generation IDs, 2 unanswered (0.3%), all other checks passed. The worker log of that failure was lost when the container was removed; the runner now saves worker logs first. Resumed from batch 3.
+
+**Stop after batch 3 and resolution (13:47 UTC).** A local network outage between 13:34 and 13:38 UTC left 17 calls without a response: 11 DNS failures (never sent), 4 unexpected EOFs and 1 timeout. All jobs succeeded on retry. Unanswered calls stood at 19 of 1,091 (1.7%, below the 2% stop), but the double-payment check also counted them as paid and uncached. It now compares only answered calls with cached responses (11a1139, CI green). Re-verified: 1,072 answered calls, all Azure with generation IDs, all cached. The ledger keeps the 19 unanswered calls at their estimates, about $0.02 overstated since the DNS failures were never sent. Resumed from batch 4. Ledger after batch 3: $0.493786; 180 of 870 versions enriched.
+
+**Finished (2026-12-07 22:29 UTC).** Batches 4–22 ran without a stop; batch 23's plan was empty, so the runner wrote `FINISHED` and removed the real-provider worker. 870/870 versions enriched, ledger $1.648485 (production $1.358070, close to the $1.35 projection), ≈ 9 h 41 min of running. Independent closure checks, final statistics, the restore-verified backup and the real-data GraphRAG smoke test: [production-results.md](production-results.md).

@@ -202,7 +202,7 @@ func TestProbeDryRunPrintsTheExactBodies(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := out.String()
-	for _, want := range []string{"POST /embeddings", `"max_completion_tokens":800`, `"max_completion_tokens":1200`, `"reasoning":{"effort":"none"}`,
+	for _, want := range []string{"POST /embeddings", `"max_completion_tokens":2000`, `"max_completion_tokens":1200`, `"reasoning":{"effort":"none"}`,
 		`"reasoning":{"effort":"low"}`, `"only":["azure"]`, `"zdr":true`, `"require_parameters":true`, `"data_collection":"deny"`, `"allow_fallbacks":false`} {
 		if !strings.Contains(s, want) {
 			t.Errorf("dry run lacks %s", want)

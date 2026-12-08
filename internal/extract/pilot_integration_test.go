@@ -47,7 +47,7 @@ func TestPilotRunValidatesAndScores(t *testing.T) {
 	cfg, _ := ai.LoadConfig(func(string) string { return "" })
 	mock := &ai.Mock{Respond: func(req ai.ChatRequest) (string, error) {
 		if req.Schema == nil || req.Reasoning != "none" || !strings.Contains(req.Messages[1].Content, "FOCIL") ||
-			req.Params != (ai.ChatParams{TokenLimitParam: ai.MaxCompletionTokens, OmitTemperature: true}) || req.MaxTokens != 800 {
+			req.Params != (ai.ChatParams{TokenLimitParam: ai.MaxCompletionTokens, OmitTemperature: true}) || req.MaxTokens != MaxOutputTokens {
 			t.Errorf("request %+v", req)
 		}
 		return `{"edges":[` +
@@ -101,7 +101,7 @@ func TestPilotRunValidatesAndScores(t *testing.T) {
 		Evidence: chunks[1].Evidence, Expected: []ExpectedEdge{
 			goodEdge(Discusses, "Proposal", "EIP 7805", "", "FOCIL (EIP-7805)"),
 			goodEdge(Targets, "Upgrade", "Glamsterdam", "scheduled", "moved to SFI for Fusaka"), // not in the chunk
-			goodEdge(Discusses, "Proposal", "EIP-7805", "", "FOCIL"),                            // the same edge twice
+			goodEdge(Discusses, "Proposal", "EIP-7805", "", "(EIP-7805) moved"),                 // the same edge twice
 		}}
 	changed := item
 	changed.ID, changed.Evidence, changed.Expected = "X02", "edited text", nil

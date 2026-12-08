@@ -354,3 +354,23 @@ func TestOnlyTheModelClientNeedsTheKey(t *testing.T) {
 		t.Errorf("model client with the key: %v", err)
 	}
 }
+
+func TestKeyStatusReadsLimitUsageAndCredits(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer k" {
+			w.WriteHeader(401)
+			return
+		}
+		switch r.URL.Path {
+		case "/key":
+			_, _ = io.WriteString(w, `{"data":{"label":"secret-label","limit":5,"usage":0.3,"limit_remaining":4.7}}`)
+		case "/credits":
+			_, _ = io.WriteString(w, `{"data":{"total_credits":10,"total_usage":0.5}}`)
+		}
+	}))
+	defer srv.Close()
+	ks, err := New(srv.URL, "k").Key(context.Background())
+	if err != nil || ks.LimitUSD == nil || *ks.LimitUSD != 5 || *ks.RemainingUSD != 4.7 || ks.UsageUSD != 0.3 || *ks.CreditsUSD != 10 || *ks.CreditsUsedUSD != 0.5 {
+		t.Fatalf("%+v %v", ks, err)
+	}
+}

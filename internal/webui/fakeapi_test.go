@@ -44,6 +44,7 @@ type fakeAPI struct {
 	document   map[string]any
 	stopped    bool
 	askJob     map[string]any // GET /ask/{id}
+	graphDepth string         // depth of the last GET /graph/nodes/1/neighbors
 	askEvents  string         // GET /ask/{id}/events body
 	lastEvent  string         // Last-Event-ID the stream received
 }
@@ -155,9 +156,9 @@ func (f *fakeAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.URL.Path == "/dlq/9/retry":
 		apiErr(w, 409, "not_eligible", "crawl URL 9 belongs to bips, a real site")
 	case r.URL.Path == "/ask" && r.Method == "POST":
-		var b map[string]string
+		var b map[string]any
 		_ = json.Unmarshal(body, &b)
-		if b["mode"] != "rag" || b["question"] == "" {
+		if (b["mode"] != "rag" && b["mode"] != "graph") || b["question"] == "" {
 			apiErr(w, 400, "invalid_request", "bad question")
 			return
 		}
@@ -170,6 +171,20 @@ func (f *fakeAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.WriteString(w, f.askEvents)
 	case r.URL.Path == "/ask/5":
 		writeJSONT(w, 200, f.askJob)
+	case r.URL.Path == "/graph/nodes":
+		if r.URL.Query().Get("q") == "" {
+			apiErr(w, 400, "invalid_request", "q is required")
+			return
+		}
+		writeJSONT(w, 200, map[string]any{"query": r.URL.Query().Get("q"), "nodes": []map[string]any{
+			{"id": 1, "type": "Proposal", "key": "BIP-342", "name": "BIP 342", "url": "https://bips.dev/342/", "depth": 0}}})
+	case r.URL.Path == "/graph/nodes/1/neighbors":
+		f.mu.Lock()
+		f.graphDepth = r.URL.Query().Get("depth")
+		f.mu.Unlock()
+		writeJSONT(w, 200, fakeSubgraph())
+	case r.URL.Path == "/graph/nodes/404/neighbors":
+		apiErr(w, 404, "not_found", "graph node not found")
 	case r.URL.Path == "/search":
 		if r.URL.Query().Get("q") == "bad(" {
 			apiErr(w, 400, "invalid_request", "q must not contain a NUL character")
@@ -355,4 +370,20 @@ func (u *ui) loginAs(role string) {
 func (u *ui) csrf() string {
 	u.t.Helper()
 	return csrfFrom(u.t, u.get("/").Body)
+}
+
+// fakeSubgraph: BIP 342 depends on BIP 340, authored by a contributor.
+func fakeSubgraph() map[string]any {
+	return map[string]any{"seeds": []int{1}, "depth": 2, "truncated": false,
+		"nodes": []map[string]any{
+			{"id": 1, "type": "Proposal", "key": "BIP-342", "name": "BIP 342", "url": "https://bips.dev/342/", "depth": 0, "seed": true},
+			{"id": 2, "type": "Proposal", "key": "BIP-340", "name": "BIP 340", "depth": 1},
+			{"id": 3, "type": "Contributor", "key": "bip-author:jonas nick", "name": "Jonas <b>Nick</b>", "depth": 2}},
+		"edges": []map[string]any{
+			{"id": 9, "type": "DEPENDS_ON", "source": 1, "target": 2, "evidence_count": 1, "evidence": []map[string]any{
+				{"url": "https://bips.dev/342/", "title": "BIP 342", "site": "bips", "document_id": 7, "version": 2, "source_kind": "structured_metadata",
+					"method": "structured", "field_path": "requires[0]", "supporting_text": "340 <script>x</script>"}}},
+			{"id": 10, "type": "AUTHORED", "source": 3, "target": 2, "evidence_count": 4, "evidence": []map[string]any{
+				{"url": "javascript:alert(1)", "title": "BIP 340", "site": "bips", "document_id": 8, "version": 1, "source_kind": "structured_metadata",
+					"method": "structured", "field_path": "authors[1]", "supporting_text": "Jonas Nick"}}}}}
 }

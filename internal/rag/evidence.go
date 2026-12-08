@@ -105,6 +105,9 @@ func speakerAt(h Hit, regions []quoteRegion, off int) (speaker string, quoted bo
 // quoted user, so quoted words are never attributed to the quoting poster
 // (the pilot's DEV06 misattribution).
 func renderEvidence(h Hit) string {
+	if h.Fact != "" {
+		return graphFactPrefix + ai.Redact(h.Fact) + "\n" + supportingPrefix + "\n" + ai.Redact(h.Evidence)
+	}
 	regions := quoteRegions(h)
 	if len(regions) == 0 {
 		return ai.Redact(h.Evidence)

@@ -21,6 +21,7 @@ import (
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/aijobs"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/api"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/config"
+	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/graph"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/queue"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/server"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/sites/production"
@@ -98,6 +99,7 @@ func run() error {
 		TaskTimeouts: queue.NewTaskTimeouts(cfg.FetchTimeout, cfg.RenderTimeout),
 		AI:           aiRunner,
 		AISettings:   api.AISettings{ChunkConfig: os.Getenv("AI_QUERY_CHUNK_CONFIG")},
+		Graph:        graph.Reader{Pool: pool},
 	})
 	return server.RunHTTP(ctx, logger, cfg.HTTPAddr, router)
 }

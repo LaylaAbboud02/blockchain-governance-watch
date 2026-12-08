@@ -74,6 +74,8 @@ type Deps struct {
 	// AI submits and reads search and ask jobs (nil: those routes answer 503).
 	AI         AIJobs
 	AISettings AISettings
+	// Graph reads the knowledge graph (nil: the graph endpoints answer 503).
+	Graph GraphReader
 }
 
 type server struct {
@@ -126,6 +128,8 @@ func NewRouter(d Deps) http.Handler {
 	viewer.Post("/ask", s.ask)
 	viewer.Get("/ask/{id}", s.getAsk)
 	viewer.Get("/ask/{id}/events", s.askEvents)
+	viewer.Get("/graph/nodes", s.findGraphNodes)
+	viewer.Get("/graph/nodes/{id}/neighbors", s.graphNeighbors)
 
 	admin.Get("/dlq", s.listDLQ)
 	admin.Post("/dlq/{id}/retry", s.retryDLQ)

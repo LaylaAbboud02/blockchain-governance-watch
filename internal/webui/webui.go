@@ -154,6 +154,8 @@ func (s *Server) Routes() http.Handler {
 		r.Post("/ask", s.askSubmit)
 		r.Get("/ask/{id}", s.askResultPage)
 		r.Get("/ask/{id}/events", s.askEvents)
+		r.Get("/graph", s.graphPage)
+		r.Get("/graph/nodes/{id}", s.graphNodePage)
 		r.Get("/documents/{id}", s.documentPage)
 		r.Get("/documents/{id}/versions/{version}", s.documentPage)
 		r.Get("/pages/{id}/raw", s.rawPage)

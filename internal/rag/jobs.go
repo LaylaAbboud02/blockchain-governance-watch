@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -30,9 +31,11 @@ const MaxQuestionLen = 1000
 // Request is the payload of a search or ask job.
 type Request struct {
 	Query  string   `json:"query"`
-	Mode   string   `json:"mode,omitempty"` // "rag" (GraphRAG arrives in Milestone 2)
+	Mode   string   `json:"mode,omitempty"` // "rag" or "graph" (GraphRAG, D-101)
 	Sites  []string `json:"sites,omitempty"`
 	Config string   `json:"config"`
+	// Depth is the graph traversal depth of mode graph (0: the default 2).
+	Depth int `json:"depth,omitempty"`
 }
 
 // Usage sums what a query job consumed.
@@ -63,7 +66,9 @@ type AskResult struct {
 	Answer    Answer `json:"answer"`
 	Retrieval Result `json:"retrieval"`
 	Usage     Usage  `json:"usage"`
-	Timings   struct {
+	// Graph is the graph part of a mode graph answer.
+	Graph   *GraphContext `json:"graph,omitempty"`
+	Timings struct {
 		RetrievalMS  int64 `json:"retrieval"`
 		GenerationMS int64 `json:"generation"`
 	} `json:"timings_ms"`
@@ -165,13 +170,15 @@ func parseVector(s string, dims int) ([]float32, error) {
 	return v, nil
 }
 
-func (s *Service) retrieve(ctx context.Context, jobID int64, req Request, u *Usage) (Result, error) {
+// retrieve runs the hybrid retrieval; contextTokens (0: the default) is the
+// chunk share of the answer context.
+func (s *Service) retrieve(ctx context.Context, jobID int64, req Request, u *Usage, contextTokens int) (Result, error) {
 	vec, err := s.queryVector(ctx, jobID, req.Query, u)
 	if err != nil {
 		return Result{}, err
 	}
 	return Retrieve(ctx, s.Pool, Query{Text: req.Query, Vector: vec, Space: s.Cfg.EmbeddingSpace(), Dims: s.Cfg.EmbedDims,
-		Config: req.Config, Sites: req.Sites})
+		Config: req.Config, Sites: req.Sites, ContextTokens: contextTokens})
 }
 
 func (s *Service) searchHandler(ctx context.Context, job aijobs.Job, p *aijobs.Progress) (any, error) {
@@ -182,7 +189,7 @@ func (s *Service) searchHandler(ctx context.Context, job aijobs.Job, p *aijobs.P
 	start := time.Now()
 	_ = p.Emit(ctx, "retrieving", nil)
 	var u Usage
-	res, err := s.retrieve(ctx, job.ID, req, &u)
+	res, err := s.retrieve(ctx, job.ID, req, &u, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -195,13 +202,17 @@ func (s *Service) askHandler(ctx context.Context, job aijobs.Job, p *aijobs.Prog
 	if err != nil {
 		return nil, err
 	}
-	if req.Mode != "" && req.Mode != "rag" {
-		return nil, &ai.Error{Class: ai.ClassInvalid, Message: "mode " + req.Mode + " is not available yet"}
+	switch req.Mode {
+	case "", "rag":
+	case "graph":
+		return s.askGraph(ctx, job, p, req)
+	default:
+		return nil, &ai.Error{Class: ai.ClassInvalid, Message: "unknown mode " + req.Mode}
 	}
 	out := AskResult{Question: req.Query, Config: req.Config, Space: s.Cfg.EmbeddingSpace(), Model: s.Cfg.Answer.Model}
 	start := time.Now()
 	_ = p.Emit(ctx, "retrieving", nil)
-	res, err := s.retrieve(ctx, job.ID, req, &out.Usage)
+	res, err := s.retrieve(ctx, job.ID, req, &out.Usage, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -215,7 +226,7 @@ func (s *Service) askHandler(ctx context.Context, job aijobs.Job, p *aijobs.Prog
 		return out, nil
 	}
 	start = time.Now()
-	answer, err := s.generate(ctx, job.ID, req.Query, ctxHits, p, &out.Usage)
+	answer, err := s.generate(ctx, job.ID, BuildMessages(req.Query, ctxHits), req.Query, ctxHits, p, &out.Usage)
 	out.Timings.GenerationMS = time.Since(start).Milliseconds()
 	if err != nil {
 		return nil, err
@@ -232,8 +243,7 @@ func (s *Service) askHandler(ctx context.Context, job aijobs.Job, p *aijobs.Prog
 // MaxAttempts when claims came back without valid citations or the JSON was
 // invalid; remaining unsupported claims are dropped, and an answer left
 // without claims becomes the insufficient-evidence refusal.
-func (s *Service) generate(ctx context.Context, jobID int64, question string, hits []Hit, p *aijobs.Progress, u *Usage) (Answer, error) {
-	msgs := BuildMessages(question, hits)
+func (s *Service) generate(ctx context.Context, jobID int64, msgs []ai.Message, question string, hits []Hit, p *aijobs.Progress, u *Usage) (Answer, error) {
 	attempts := max(s.MaxAttempts, 1)
 	var last validation
 	var lastErr error
@@ -295,14 +305,15 @@ func (s *Service) recheckEligibility(ctx context.Context, a *Answer) error {
 	if !a.Answerable || len(a.Citations) == 0 {
 		return nil
 	}
+	// A citation is current when its document version is the latest one
+	// of a page that is not removed (a chunk or a graph fact's evidence).
 	ids := make([]int64, len(a.Citations))
 	for i, c := range a.Citations {
-		ids[i] = c.ChunkID
+		ids[i] = c.VersionID
 	}
-	rows, err := s.Pool.Query(ctx, `SELECT c.id FROM chunks c JOIN pages p ON p.id = c.page_id
-		JOIN document_versions dv ON dv.id = c.document_version_id
-		WHERE c.id = ANY($1) AND p.removed_at IS NULL
-		AND dv.version = (SELECT max(v2.version) FROM document_versions v2 WHERE v2.page_id = c.page_id)`, ids)
+	rows, err := s.Pool.Query(ctx, `SELECT dv.id FROM document_versions dv JOIN pages p ON p.id = dv.page_id
+		WHERE dv.id = ANY($1) AND p.removed_at IS NULL
+		AND dv.version = (SELECT max(v2.version) FROM document_versions v2 WHERE v2.page_id = dv.page_id)`, ids)
 	if err != nil {
 		return err
 	}
@@ -312,10 +323,8 @@ func (s *Service) recheckEligibility(ctx context.Context, a *Answer) error {
 	}
 	ok := map[int]bool{}
 	for _, c := range a.Citations {
-		for _, id := range current {
-			if c.ChunkID == id {
-				ok[c.N] = true
-			}
+		if slices.Contains(current, c.VersionID) {
+			ok[c.N] = true
 		}
 	}
 	if len(ok) == len(a.Citations) {

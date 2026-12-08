@@ -1,6 +1,8 @@
 # M4 execution plan: final submission (Phase 1 + Phase 2)
 
-Status: **FINAL DRAFT for senior review (2026-12-08). Not approved for execution.** Owner decisions B-1 to B-6 are approved in principle (§1); their designs below need senior review. Authorized so far: branch creation, this plan, commits and pushes of the plan. **Not authorized:** implementation, paid calls, destructive cleanup, production-corpus changes, retrieval tuning, prompt changes, repeat evaluation, PRs, merges. Every later step that needs approval is marked **[approval]**.
+Status: **APPROVED with corrections (senior review of dc41113, 2026-12-08).** The free engineering work E2–E5 and E7 was authorized and is executed (§12 execution log). **Not authorized:** paid calls, live crawls, destructive cleanup, volume removal, production-corpus changes, retrieval tuning, prompt changes, repeat evaluation, PRs, merges. Every later step that needs approval is marked **[approval]**.
+
+Senior review corrections and decisions (2026-12-08): (1) B-1 dedicated project name instead of the directory name, so Phase 1 containers cannot be recreated by accident; guard kept as defence in depth — **revised the same day** because Compose's top-level `name:` is rejected by the installed Compose v2.2.1: `BGW_DATA_ENV` stays required and the one command is `BGW_DATA_ENV=release docker compose -p bgw-release up --build` (§1 B-1); (2) reconcile the guard mounts with `compose.sh` without broadly relaxing it, and test that Phase 1 stays untouched and every script still resolves; (3) test fresh start separately from authenticated use, fail-closed authentication, no default application passwords; (4) one combined video ≤ 10 min, option A preferred subject to separate authorization and compliance re-check, the strongest verified multi-source example even if partial; (5) chromedp and pypdf approved as build tools, Carlito installed locally (no font binaries committed), Phase 1 PDF preserved, combined PDF visually inspected (contents, pagination, bookmarks); (6) bounded synthetic changed-page demo approved with strict isolation and mock verification; (7) sanitized export approved, answer texts and notes out of Git, the Phase 1 sample export packaged explicitly; (8) total additional M4 spend ≤ $0.15 across both ledgers; (9) hosting later (private dump link, one unlisted or restricted video).
 
 Branch `docs/phase2-m4-submission`, cut from `phase-2` at `7249357` (merge of PR #41; parents `9180ca5` and `21d58a4`; tree identical to `21d58a4`; CI green, run 48048032901). `main` unchanged at `bd6cb8c`; tags `phase1-baseline` and `phase1-final` unchanged.
 
@@ -17,38 +19,18 @@ Fixed facts used throughout (never restated differently):
 
 ## 1. Owner decisions and designs
 
-### B-1 One-command start that cannot open the wrong data (approved in principle)
+### B-1 One-command start that cannot open the wrong data (approved; revised 2026-12-08; IMPLEMENTED)
 
-**Problem.** `docker-compose.yml` requires `BGW_DATA_ENV` (D-89), so a clean checkout's `docker compose up` aborts (Phase 1 T1-4 and DEL-2). Simply defaulting the variable is unsafe: in this working directory the default Compose project is `blockchain-governance-watch`, whose `pgdata` volume holds the Phase 1 database (postgres:17-alpine, schema 7), and the pgvector image must never open it.
+**Problem.** `docker-compose.yml` requires `BGW_DATA_ENV` (D-89), so a clean checkout's plain `docker compose up` aborts. Defaulting it is unsafe: in this working directory the default project is `blockchain-governance-watch`, whose `pgdata` volume holds the Phase 1 database, and plain Compose there would also recreate the Phase 1 containers.
 
-**Design (data-directory marker guard).** Safety is enforced on the data itself, not on naming:
+**Design as implemented (senior reviewer's decision after the Compose v2.2.1 finding):**
 
-1. `BGW_DATA_ENV` gets the default `release` (`${BGW_DATA_ENV:-release}`) on the `postgres` label and is passed into the `postgres` and `redis` containers.
-2. **Marker written only at first initialization:** a read-only bind-mounted init script `scripts/compose/initdb/00-bgw-data-env.sh` (run by the image's `/docker-entrypoint-initdb.d` only when the data directory is empty) writes `$PGDATA/bgw-data-env` containing `BGW_DATA_ENV`. Redis: the guard writes `/data/bgw-data-env` only when `/data` is empty.
-3. **Guard before the server starts:** `postgres` and `redis` get `entrypoint: ["sh", "/bgw/data-guard.sh", ...]` (read-only bind mount of `scripts/compose/data-guard.sh`, POSIX sh, ≈ 30 lines), which then `exec`s the image's normal entrypoint:
-   - empty data directory → normal start (initialization writes the marker);
-   - marker present and equal to `BGW_DATA_ENV` → normal start;
-   - marker present and different → **refuse** (exit 78, message naming the marker, the expected value and the volume path);
-   - **no marker and `BGW_DATA_ENV=release` (the default path) → refuse.** This is the Phase 1 volume case and any other pre-existing data reached without an explicit environment;
-   - no marker and an explicit, non-default `BGW_DATA_ENV` (`bgw-p2`, `bgw-m8-demo`, …) → start unchanged (legacy volumes created before the guard keep working exactly as today; no marker is written into them, nothing in them is modified).
-   The guard only reads (`test -s`, `cat`); it never deletes, moves or chmods anything.
-4. `scripts/phase2/compose.sh`, `scripts/demo/*.env` and `scripts/bench/bench.env` are unchanged (they already set explicit projects and `BGW_DATA_ENV`).
-5. README: "Start the system" becomes `docker compose up --build` again for a clean checkout. A warning box tells developers who ran Phase 1 **from the same directory** to use `scripts/phase2/compose.sh` or `-p <new project>`: in such a directory, plain Compose would recreate the Phase 1 containers' configuration, and the guard (not the naming) is what keeps the data safe.
+1. `BGW_DATA_ENV` **stays required** (no default): any plain Compose command without it still fails before anything starts. The documented one command names the data environment and a dedicated project: `BGW_DATA_ENV=release docker compose -p bgw-release up --build`. No top-level `name:` (rejected by Compose v2.2.1), no Docker upgrade, no change to the owner's `.env`. README: export `BGW_DATA_ENV=release COMPOSE_PROJECT_NAME=bgw-release` once per shell for the other commands.
+2. **Data-directory guard (defence in depth):** `postgres` and `redis` run `sh /bgw/data-guard.sh DATA_DIR initdb|now -- docker-entrypoint.sh`, then the images' own command. Empty directory → start (PostgreSQL: `scripts/compose/initdb/00-bgw-data-env.sh` writes `bgw-data-env` at first initialization; Redis: the guard writes it); marker equal → start; marker different → refuse (exit 78); no marker and `release` → refuse; no marker and another explicit environment → start unchanged, nothing written (bgw-p2, bgw-m8-demo volumes). The guard only reads existing data. The init script is executable with a shebang and safe to source (Docker Desktop's file sharing reports the mount as executable for the container user).
+3. **Wrapper reconciliation:** `scripts/phase2/compose.sh` accepts exactly three bind mounts — the two guard scripts in `postgres` and the guard in `redis`, read-only, at their fixed targets, from this repository — and refuses every other bind mount (writable, other source, other target, other service: tested). It also refuses `AI_DEMO_SITE` in `.env.phase2` and clears it from the shell.
+4. `scripts/demo/*.env`, `scripts/bench/bench.env` and `.env.phase2` unchanged; all resolve to their own projects and volumes with the guard (`scripts/compose/environments_test.sh`).
 
-**Why this satisfies the assignment:** a grader's clean checkout has no volumes, so one command builds, initializes fresh `release` volumes and starts everything (Phase 1 and Phase 2 services, mock provider, schema 13).
-
-**Scope (files):** `docker-compose.yml` (default, two entrypoints, two read-only mounts, env pass-through), `scripts/compose/data-guard.sh`, `scripts/compose/initdb/00-bgw-data-env.sh`, `scripts/compose/data-guard_test.sh` (pure shell, temp directories, no Docker), one CI step, `scripts/phase2/compose_test.sh` (static checks still pass), `.env.example`, README, architecture **D-104**, requirements T1-4/DEL-2 note. No Go code.
-
-**Verification (no existing volume is ever used for a negative test):**
-
-1. Shell unit tests (CI and local): empty dir → allowed and marker written (redis) / left to initdb (postgres); matching marker → allowed; different marker → refused; no marker + default → refused; no marker + explicit env → allowed; the guard never changes a pre-existing file (checksums of a populated temp dir before/after).
-2. CI step (fresh runner, no volumes): `docker compose up -d postgres redis` with no `.env` → both healthy, marker `release` present; then a throwaway volume initialized by `postgres:17-alpine` mounted under the release configuration with project `bgw-guard-ci` → postgres exits 78, volume file listing unchanged.
-3. Local, before anything else: record `docker volume ls` and `docker volume inspect` of every `bgw*`/`blockchain-governance-watch*` volume, the Phase 1 schema/document counts and the `bgw_p2` `eval-fingerprint.sql` output.
-4. Local negative test on **disposable** volumes only: project `bgw-guardtest`, a volume initialized with `postgres:17-alpine` → the release configuration refuses; then remove **only** `bgw-guardtest_*` **[approval, destructive on disposable volumes]**.
-5. Local positive test: fresh clone into a temporary directory (`…/bgw-clean-check/`, so its default project name is new), no `.env`, images built one at a time, then the single command `docker compose up -d` → health, migrations to 13, marker `release`, Phase 1 practice crawl on `fixture-server`, `aictl index` dry run, mock `POST /ask`; then `docker compose down` (containers only); its volumes are removed only with **[approval]**.
-6. Repeat step 3 and compare: no volume added except the disposable ones, Phase 1 counts and the `bgw_p2` fingerprint identical; `start-phase1` and `compose.sh` still work.
-
-Acceptance: all six steps pass; nothing in `blockchain-governance-watch_*`, `bgw-p2_*` or `bgw-m8_*` changed.
+**Verification (done 2026-12-08, §12):** shell unit tests (`data-guard_test.sh`, 30 checks); configuration of every environment (`environments_test.sh`); Docker tests on new disposable projects only (`guard-docker_test.sh bgw-guardtest2`: 12/12 — release start marks both volumes, restart, refusal under another environment, Phase 1-like PostgreSQL and Redis volumes refused and unchanged, legacy pgvector volume starts without a marker); clean clone of `b4ac00b`, images built one at a time, then the one command (`release-start_test.sh bgw-release-check2`: fresh start without accounts, then authenticated use); container and volume snapshots of `blockchain-governance-watch`, `bgw-p2` and `bgw-m8` identical before and after. CI: new job "Release start from a clean checkout" and config steps. **Not yet run:** a start of the production `bgw-p2` stack with the guard (legacy mode; its first start recreates the postgres and redis containers, volumes unchanged), because it needs the Phase 1 containers stopped [owner].
 
 ### B-2 One combined video, at most 10 minutes (approved)
 
@@ -56,9 +38,11 @@ Script in §3. Covers every mandatory video item of both specifications (Phase 1
 
 ### B-3 Report: PDF supplement, one coherent document (approved)
 
-Design in §4. The Phase 1 pages are carried over byte-for-byte; a Phase 2 part continues sections, figures, pagination and bookmarks.
+Design in §4. The Phase 1 pages are carried over byte-for-byte; a Phase 2 part continues sections, figures, pagination and bookmarks. Reviewer decisions: chromedp (existing dependency) and pypdf (build-only) approved; Carlito from a local installation, no font binaries committed; the Phase 1 PDF stays unchanged in Git; the combined PDF is inspected visually (readable contents, consistent pagination, working bookmarks) before submission. Not started (E8 follows the paid rehearsal).
 
-### B-4 Changed-page demonstration (approved in principle)
+### B-4 Changed-page demonstration (approved; IMPLEMENTED and mock-verified 2026-12-08, real run not authorized yet)
+
+As implemented (differences from the design below): the demo pages carry 36 specification rules each, so an edit of one section leaves the other chunks unchanged (otherwise every chunk of a small page changes and no reuse is visible); the site is gated in `internal/index/demo.go` (`EnableDemoSite` at aictl and ai-worker startup; `DefaultSites`, `Indexed`, the database re-checked on every listing), used by indexing, graph planning and jobs, and retrieval; the project may be `bgw-demo` or `bgw-demo-*`, always from new volumes (the script never removes any), and that name is also its `BGW_DATA_ENV`; Phase 1 containers may keep running (memory only), bgw-p2 and bgw-m8 may not. Mock rehearsal results in §12.
 
 **Goal:** on real models, show that a new version of one page (1) is re-chunked and re-embedded alone, (2) changes the cited answer, (3) replaces the page's old graph evidence and deletes an edge no longer supported, (4) reuses cached embeddings and extractions for unchanged content. **Never** in `bgw_p2`.
 
@@ -86,7 +70,9 @@ Design in §4. The Phase 1 pages are carried over byte-for-byte; a Phase 2 part 
 
 **Expected cost:** embeddings < $0.001, ≈ 10–15 extraction calls < $0.005, ≈ 8 answers ≈ $0.01 per pass; rehearsal + recording ≤ $0.05.
 
-### B-5 Sanitized evaluation results in Git (approved)
+### B-5 Sanitized evaluation results in Git (approved; IMPLEMENTED 2026-12-08)
+
+As implemented: `evalrun sanitize` and `evalrun columns`; `scripts/phase2/eval-export.sh` builds `eval/results/` read-only from the private runs and fails unless summarize (M1 A/B, M3 R/G), compare (with M1 B and grades) and agreement are byte-identical on originals and sanitized files; the M3 outputs also equal the recorded closure files. Also removed: refusal reasons (model text). The Phase 1 sample export is packaged explicitly (private, beside the dump; §6.2).
 
 **Goal:** the instructor can recompute every reported metric from files in Git with the repository's own tool; complete results stay private.
 
@@ -99,11 +85,15 @@ Design in §4. The Phase 1 pages are carried over byte-for-byte; a Phase 2 part 
 4. **Private, complete (on request):** the run directories as they are, with their existing checksum files; nothing in them is edited.
 5. Excluded from Git: answer texts, excerpts, snippets, grader notes, provider generation IDs, logs, ledgers, `.env*`.
 
-### B-6 Disk space (owner action)
+### B-6 Disk space (owner action; updated 2026-12-08)
+
+Update: the owner cleared about 10 GB of build cache; macOS reported about 11 GiB free; Docker's reclaim utility failed (architecture error) and is not retried. The 20 GiB minimum is relaxed: storage is measured before and after builds and restores, images are built one at a time and reused, and storage-intensive steps pause below 5 GiB free. Measured during E3–E5: 9.7 GiB free before the builds; one cold build of every image (Go base image, Chromium) peaked at about 8 GiB free; 11.1 GiB free at the end (macOS reports purgeable space variably). New: 26 small disposable volumes (≈ 610 MB, §12) awaiting approval for removal; build cache ≈ 2 GB (rebuildable).
+
+Original assessment:
 
 Measured read-only: host volume 11 GiB free (98 %); the project workspace (`Assignments/`, all private run, backup and evidence directories) is only **1.7 GB**; Docker's disk image uses 46 GB of its 64 GB limit: images 5.7 GB (2.96 GB not used by any container), build cache **10.6 GB** (all reclaimable), volumes 4.35 GB.
 
-- **Minimum practical free host space before execution: 20 GiB; recommended 30 GiB.** Needs: clean-checkout images ≈ 3–4 GB, `bgw-demo` images and volumes ≈ 1–2 GB (fewer if images are reused), restore test ≈ 2 GB inside the VM, screen recording and editing ≈ 5–8 GB, final dump copies ≈ 0.5 GB.
+- *(Superseded by the update above.)* **Minimum practical free host space before execution: 20 GiB; recommended 30 GiB.** Needs: clean-checkout images ≈ 3–4 GB, `bgw-demo` images and volumes ≈ 1–2 GB (fewer if images are reused), restore test ≈ 2 GB inside the VM, screen recording and editing ≈ 5–8 GB, final dump copies ≈ 0.5 GB.
 - **Safe candidates (owner's choice, owner runs them):** Docker build cache (`docker builder prune`; only cost: slower rebuilds); dangling/unused images not tagged for `bgw-p2_*`, `bgw-m8_*` or the Phase 1 project (rebuildable); macOS user caches and downloads outside this project.
 - **Never:** `docker volume prune` or `docker system prune --volumes` (Docker counts the stopped `bgw-p2_pgdata` and Phase 1 volumes as "reclaimable"); anything under `../bgw-phase2-backups/`, the evaluation, production, closure or evidence directories; `docs/assignment/`.
 
@@ -115,7 +105,7 @@ Status: **OK** met and verified; **PARTIAL** met with an M4 action; **GAP** not 
 
 | Area (points) | Requirement | Evidence | Status | M4 action |
 |---|---|---|---|---|
-| Ground rules | individual work; no LLM extraction in Phase 1; no secrets, `.env.example`; **one-command start from a clean checkout** | D-3; `.env.example`; T1-4 DONE on `main` | **PARTIAL** on `phase-2` (B-1) | B-1 |
+| Ground rules | individual work; no LLM extraction in Phase 1; no secrets, `.env.example`; **one-command start from a clean checkout** | D-3; `.env.example`; GR-4: `BGW_DATA_ENV=release docker compose -p bgw-release up --build` verified on a clean clone with Compose v2.2.1 (§12) | **OK** locally (CI job pending its first run) | release CI |
 | Sites | 3 sites, one theme; A static, B JS, C pagination 500+; ≤ 1 sandbox | bips.dev (217), forkcast.org (118), bitcointalk.org (535) | OK | — |
 | Compliance | robots.txt, terms, descriptive UA with contact, no login/paywall/CAPTCHA/bypass | docs/compliance.md; report §9 | OK | Video: show robots/stop evidence briefly |
 | Task 1 Environment (10) | language justified; meaningful history; CI lint+unit+builds on push; one container per component, `--scale worker=4`, env settings; unit tests on saved HTML | CI 5 jobs; report §2 | OK (start: B-1) | CI green on release commit |
@@ -126,7 +116,7 @@ Status: **OK** met and verified; **PARTIAL** met with an M4 action; **GAP** not 
 | Task 6 UI (5) | login with roles; live dashboard; admin start/retry; search with snippets + site filter; document page with history | M7 | OK | Video |
 | Report (15) | REP-1..8 | Phase 1 report | OK | carried unchanged (§4) |
 | **Video** | **VID-1..6** (narrated, ≤ 10 min) | — | **GAP** (deferred by instructor) | combined video (§3) |
-| Deliverables | repo link + **CI passing on the submitted commit**; README setup + scaling; sample export ≥ 100/site incl. multi-version; report PDF + video link | DEL-1 IN PROGRESS, DEL-2/3/4 DONE, DEL-5 DEFERRED | **PARTIAL** | release CI; README rewrite; video link |
+| Deliverables | repo link + **CI passing on the submitted commit**; README setup + scaling; sample export ≥ 100/site incl. multi-version; report PDF + video link | DEL-1 IN PROGRESS; DEL-2 README updated (E7); DEL-3 packaged explicitly (private, beside the dump); DEL-4 DONE; DEL-5 PLANNED | **PARTIAL** | release CI; video link |
 
 ### 2.2 Phase 2, Track 1 (PDF Phase 2)
 
@@ -139,10 +129,10 @@ Status: **OK** met and verified; **PARTIAL** met with an M4 action; **GAP** not 
 | | track declared in README by end of week 1 | PR #38 | OK (no requirements row) | add row P2-ST-0 |
 | Part A (25) | structure-aware chunking, no table split, chunk metadata; **compare two settings** | D-94, RESULTS-M1 | OK | — |
 | | vector store justified vs one alternative | pgvector vs Qdrant (D-90) | OK | — |
-| | **re-indexing** of a changed page only; old chunks not retrieved | integration test (mock) | **PARTIAL** | B-4 real demonstration |
+| | **re-indexing** of a changed page only; old chunks not retrieved | integration tests + B-4 mock rehearsal (§12) | **PARTIAL** (real run pending) | B-4 real demonstration [approval] |
 | | hybrid retrieval with RRF and site filter | P2-RAG-4 | OK | video: site filter on `/search/hybrid` or UI |
 | | cited answers only from retrieved chunks, snippets, unretrieved citations removed, "not in sources" | validation v2; 0 unverified excerpts | OK | — |
-| | **multi-source answers citing two sites** | Q11, Q13, Q16 cite bips.dev and bitcointalk.org | **PARTIAL**: all graded 0.5, none fully correct | disclosed in report and video |
+| | **multi-source answers citing two sites** | Q11, Q13, Q16 cite bips.dev and bitcointalk.org in M3 R and G (Q13, Q16 also in M1 B) | **PARTIAL**: all graded 0.5, none fully correct | disclosed in report and video (Q13 shown) |
 | | bonus re-ranking | — | DEF | — |
 | Part B (15) | 30 checked questions 10/6/8/2/4 in `eval/questions.json` | four verification rounds, frozen | OK | — |
 | | script vs API; Recall@5, correctness, refusals per category | evalrun; RESULTS-M1/M3 | OK | — |
@@ -151,20 +141,20 @@ Status: **OK** met and verified; **PARTIAL** met with an M4 action; **GAP** not 
 | | extraction per chunk as jobs, validated JSON, rejects logged, selector fields reused, provenance | 870/870, 1,136 rejected edges logged, 6,172 structured evidence | OK, quality gate not met (disclosed) | report §17 |
 | | entity resolution with aliases; **hand-check 20 merges** | 20 accepted, 2 rejected, 1 partly rejected, 8 negatives accepted | OK | report §18 wording |
 | | plain PG tables; WITH RECURSIVE | migration 13; `Traverse` | OK | — |
-| | **updates**: old evidence removed, re-extract, unsupported edges deleted | integration test (mock) | **PARTIAL** | B-4 |
+| | **updates**: old evidence removed, re-extract, unsupported edges deleted | integration tests + B-4 mock rehearsal (§12) | **PARTIAL** (real run pending) | B-4 [approval] |
 | | graph retrieval ≥ 2 hops, facts + chunks, cited, subgraph returned | D-101, smoke tests, M3 | OK | — |
 | | comparison per category; explain if no multi-hop win | RESULTS-M3 §6 | OK | report §20–22 |
 | | bonus link-table edges | — | DEF | — |
-| API & UI (10) | **Phase 1 endpoints and views stay, same auth** | CI tests; no requirements row | **PARTIAL** (untracked; real-data check missing) | row P2-API-0; release smoke |
+| API & UI (10) | **Phase 1 endpoints and views stay, same auth** | CI tests; P2-API-0; release start test (503/401/403/200) | **PARTIAL** (real-data check at release) | release smoke (§5) |
 | | `GET /search/hybrid`, `POST /ask` (mode), `GET /graph/nodes/:id/neighbors` | P2-API-1..3 | OK | — |
 | | Ask page with numbered citations opening the source; RAG/GraphRAG toggle | mock-verified; **not run on real data** | **PARTIAL** | rehearsal (E6) |
 | | graph view: search, neighbourhood, edge click → source URLs | BIP 157 real data | OK | video |
 | Report & video (15) | report items 1–5 (diagram + sequence, chunking, models + alternatives + cost, ontology + merge check, per-category RAG vs GraphRAG + three failures) | inputs ready | **GAP** (not written) | §4 |
 | | video items | — | **GAP** | §3 |
 | Engineering (5) | queued jobs with retries, caching, **cost reported** | — | **PARTIAL** (cost in report) | §4 |
-| Deliverables | repo; `eval/questions.json` **with results**; ontology doc; prompt templates in repo; **database dump**; report; video link | questions, ontology, five prompt files in Git; results private; dump restore-verified (post-production) | **PARTIAL** | B-5; final dump (E9); report; video |
+| Deliverables | repo; `eval/questions.json` **with results**; ontology doc; prompt templates in repo; **database dump**; report; video link | questions, sanitized results (`eval/results/`, D-106), ontology, five prompt files in Git; dump restore-verified (post-production) | **PARTIAL** | final dump (E9); report; video |
 
-### 2.3 Gaps in `docs/requirements.md` to fix in E2
+### 2.3 Gaps in `docs/requirements.md` to fix in E2 (done 2026-12-08: P2-ST-0, P2-API-0, P2-DEL-1 split, GR-4, DEL-2, DEL-3, DEL-5, VID-*, P2-VID-1, P2-ST-3 reconciliation, P2-RAG-3 and P2-GR-5 mock evidence; P2-GR-3 wording already matched)
 
 1. Add **P2-ST-0** (track declared in README, PR #38) and **P2-API-0** (Phase 1 endpoints and views stay, same authentication).
 2. Split **P2-DEL-1** into questions+results, ontology, prompts, dump, report, video.
@@ -200,7 +190,7 @@ Status: **OK** met and verified; **PARTIAL** met with an M4 action; **GAP** not 
 | 4:50–5:20 | **P1 UI** | login admin vs viewer, dashboard (queue, workers, errors), search with highlighted snippets and site filter, DLQ retry button (admin only) | REAL DATA (search) |
 | 5:20–5:35 | P2 intro | Ask page, RAG/GraphRAG toggle, what "configuration B" means (one line) | — |
 | 5:35–6:15 | **P2 single fact + citations** | **Q01** (BIP 110 signalling threshold and active duration), mode RAG; click citation [1] → bips.dev/110 opens | FORMAL EVALUATION; recorded grade **correct** in RAG, GraphRAG and M1 B (owner hand-checked) |
-| 6:15–6:55 | **P2 multi-source + citations** | **Q11** (BIP 360 name vs the BitcoinTalk opening post), mode RAG; citations to bips.dev **and** bitcointalk.org | FORMAL EVALUATION; recorded grade **partial (0.5)**; say: no multi-source answer was fully correct |
+| 6:15–6:55 | **P2 multi-source + citations** | **Q13** (a BitcoinTalk user's Testnet 4 problems and how BIP 95's Testnet 5 addresses them), mode RAG; citations to bitcointalk.org **and** bips.dev | FORMAL EVALUATION; recorded grade **partial (0.5)**; say: no multi-source answer was fully correct. Chosen over Q11 (reviewer item 4): Q13 genuinely joins the forum report with the BIP's explanation and cites both sites in all three recorded runs (M1 B, M3 R, M3 G), while Q11's answer states that half of it is not in the sources |
 | 6:55–7:40 | **P2 multi-hop + citations** | **FR01** (common authors of BIP 157 and 158), mode GraphRAG; cited AUTHORED graph facts; returned subgraph | DEVELOPMENT/SMOKE QUESTION; recorded **correct** (chunk retrieval missed both BIPs; the graph facts carried the answer). Say: on the formal set, multi-hop was 0/8 strict in both modes |
 | 7:40–8:05 | **P2 unanswerable refused** | **Q28** (authors of the EIP-7805 specification; no EIP specification is stored), mode RAG | FORMAL EVALUATION; recorded **refused** (automatic and graded) |
 | 8:05–8:55 | **P2 changed page updates the answer** | `bgw-demo`: ask about proposal 9003 (90 %, requires 9001) → serve revision 2 → incremental re-crawl → re-index (calls vs cache hits) → re-extract → `DEPENDS_ON` edge gone → ask again (75 %, cites v2) | SYNTHETIC DEMONSTRATION CONTENT; ACCELERATED |
@@ -231,8 +221,8 @@ Reserve: none; if over time, shorten the intro and the UI segment, never a manda
 
 - **Part II and the new page 1:** HTML + CSS from a Markdown source under `reports/src/` (text, tables, figure references), rendered to PDF with **headless Chrome's print-to-PDF** through the existing `chromedp` dependency (a small Go program `reports/src/build/`, no new Go module dependency). Page numbers and headers from CSS paged-media rules Chrome supports (`@page` margins + running header via `displayHeaderFooter` templates).
 - **Diagrams:** hand-written SVG (architecture, sequence diagram), matching Figure 1's boxes and colours; charts as SVG from recorded numbers.
-- **Font:** Carlito (SIL OFL) embedded from a font file committed under `reports/src/fonts/` with its licence, or from a local LibreOffice installation **[owner decision]**.
-- **Merging:** `pypdf` (already installed locally, outside the Go module) in a short documented script `reports/src/merge.py` run with `python3 -I`; it takes page 1 from Part II's build, pages 2–16 from the Phase 1 PDF, then Part II, and writes the outline. **[owner decision: approve pypdf as a build-only tool; alternative: `qpdf` if installed]**.
+- **Font:** Carlito (SIL OFL) from a local installation (reviewer decision: no font binaries committed); the build fails if it is missing.
+- **Merging:** `pypdf` (approved as a build-only tool; installed locally, outside the Go module) in a short documented script `reports/src/merge.py` run with `python3 -I`; it takes page 1 from Part II's build, pages 2–16 from the Phase 1 PDF, then Part II, and writes the outline.
 - **Checks:** page count, text extraction of every page, Phase 1 pages' content streams identical to the original (hash per page), bookmarks resolve, fonts embedded, file size.
 
 ### 4.3 Part II outline (≈ 12–14 pages + appendices)
@@ -294,7 +284,8 @@ scripts/ (phase2/, demo/ incl. changed-page.sh, bench/)  cmd/  internal/ …
 
 - `bgw_p2-final.dump` + `SHA256SUMS` + `RESTORE.md` + fingerprints (corpus, graph, eval). Public corpus text and public forum usernames; no credentials.
 - Video link (unlisted).
-- On request: complete evaluation run directories, sample data export (Phase 1).
+- **Phase 1 sample data export** (DEL-3), packaged explicitly: `bgw-m4-submission/phase1-sample-export.zip` (SHA-256 `f0c6c78c…890e`; README with reuse and personal-data notes; verified with `crawlctl export-verify`), graders only.
+- On request: complete evaluation run directories.
 
 ### 6.3 Never shared
 
@@ -312,7 +303,7 @@ scripts/ (phase2/, demo/ incl. changed-page.sh, bench/)  cmd/  internal/ …
 | Step | Work | Depends on | Paid | Acceptance | Owner |
 |---|---|---|---|---|---|
 | E0 | Senior review of this plan; owner authorization of M4 | — | — | approved | approve |
-| E1 | Owner prepares: free disk (≥ 20 GiB), decide §9 items, crawl authorization if option A | E0 | — | §9 answered | **yes** |
+| E1 | Owner prepares: free disk (done: build cache cleared, 20 GiB minimum relaxed), decide §9 items, crawl authorization if option A | E0 | — | §9 answered | **yes** |
 | E2 | Requirements rows (§2.3); read-only cost query; checksums of all snapshots and backups (baseline) | E0 | no | rows updated; costs reconcile with the ledger | review |
 | E3 | **B-1** guard + tests + CI step + README start section; verification steps 1–6 | E1 | no | §1 B-1 acceptance | approve disposable-volume removals |
 | E4 | **B-5** `evalrun sanitize` + tests; `eval/results/` files; byte-identical summarize/compare/agreement | E0 | no | identical outputs; no text fields | review |
@@ -330,24 +321,28 @@ E3 and E4 can proceed in parallel after E0; E5 needs E3 (the guard protects the 
 
 ## 9. Remaining decisions (owner) and genuine blockers
 
-Blockers: none on the plan itself. Execution is blocked only on E0 (review and authorization) and E1 (disk space and the decisions below).
+Resolved by the senior review (2026-12-08): report tooling (chromedp, pypdf, local Carlito); answer texts stay out of Git; video option A preferred subject to authorization; hosting later; B-1 revised (no `name:`, `BGW_DATA_ENV` required).
 
-1. **VID-2 crawls of the real sites:** option A (small authorized live crawls) or option B (synthetic copies + stored real-crawl records) (§3.3).
-2. **Report tooling:** approve headless Chrome via `chromedp` for Part II and `pypdf` as a build-only merge tool; Carlito from a committed OFL font file or local LibreOffice (§4.2).
-3. **Hosting** of the private dump and the video; graders' access to the private repository.
-4. **Answer texts in Git:** excluded by default (B-5); include them (without excerpts) only if the owner wants graders to read answers without requesting the private files.
-5. Authorization moments: paid steps E6/E10 (total cap below), destructive steps on disposable projects (`bgw-guardtest`, clean-check project, `bgw-demo`, `bgw-m8` resets, the restore-test DB), PRs, merges, tag.
+Open:
 
-## 10. Costs
+1. **Live crawls for VID-2 (option A):** a separate authorization per site with renewed compliance checks (robots.txt, terms, budgets); option B remains the fallback.
+2. **Hosting** of the private dump, the Phase 1 sample export and the video; graders' access to the private repository.
+3. **Authorization moments:** paid steps E6 and E10 (caps below); the first start of the production `bgw-p2` stack with the guard (needs the Phase 1 containers stopped); removal of the disposable volumes listed in §12; PRs, merges, tag.
 
-| Item | Estimate | Cap |
-|---|---:|---:|
-| B-4 changed-page demo, rehearsal + recording (`bgw-demo` ledger) | ≈ $0.02 | $0.05 |
-| Ask page check and the five video questions, rehearsal + recording (`bgw-p2` ledger) | ≈ $0.02 | $0.05 |
-| Contingency (one repeated take after a technical failure, labelled) | — | $0.05 |
-| **M4 total** | **≈ $0.04–0.05** | **$0.15**, pending separate owner authorization |
+## 10. Costs (caps reconciled across both ledgers)
 
-Ledger `bgw_p2` $1.721379 → at most $1.871 of the $4.50 application budget (plus the separate `bgw-demo` ledger, ≤ $0.05, reported with it); key usage $1.6430 of $5. Everything else is free (mock provider, read-only SQL, documentation, local builds).
+The M4 total is enforced outside both databases by a private journal (`scripts/phase2/m4-budget.sh`, `M4_JOURNAL=../bgw-m4-submission/m4-spend.tsv`, mode 600): each paid step is opened with its ledger's value before and its cap, the worker runs with `AI_BUDGET_USD` = before + cap, and the step is closed with the ledger's value after. An open step counts at its full cap. Shares: `bgw-demo` (all demonstration databases together, since each new one starts at $0) ≤ $0.05; `bgw_p2` ≤ $0.10; total ≤ $0.15.
+
+| Step | Ledger | Estimate | Cap |
+|---|---|---:|---:|
+| E6a changed-page rehearsal (real models, new `bgw-demo-*` project) | bgw-demo | ≈ $0.008 | $0.025 |
+| E10a changed-page recording | bgw-demo | ≈ $0.008 | $0.025 |
+| E6b Ask page check + Q01, Q13, FR01, Q28 rehearsal | bgw_p2 | ≈ $0.006 | $0.03 |
+| E10b the same questions in the recording | bgw_p2 | ≈ $0.006 | $0.03 |
+| Contingency (one labelled repeat after a technical failure) | bgw_p2 | — | $0.04 |
+| **M4 total** | both | **≈ $0.03** | **$0.15** |
+
+Estimates from recorded unit costs: an answer ≈ $0.0009 (M3: $0.061453 for 70 answer calls), an extraction call ≈ $0.00014 (production: $1.358070 for 9,638 calls), embeddings < $0.001 per demo pass (≈ 30,000 tokens). Ledger `bgw_p2` $1.721379 → at most $1.821379 of the $4.50 application budget; key usage $1.6430 of $5. Everything else is free.
 
 ## 11. Risks
 
@@ -358,6 +353,25 @@ Ledger `bgw_p2` $1.721379 → at most $1.871 of the $4.50 application budget (pl
 | Live answers differ from recorded grades | stated on screen; recorded grade shown; no re-asking |
 | Ten minutes too short for 15 items | segment budget in §3.2; time-lapses labelled; intro and UI shortened first |
 | Report continuity | Phase 1 pages byte-identical; style matched (A4, Carlito, headers, numbering) |
-| Disk exhaustion | ≥ 20 GiB free before E3; clean-check and demo images removed after use with approval |
+| Disk exhaustion | measure before and after builds and restores; pause below 5 GiB free; images built one at a time and reused; disposable images and volumes removed only with approval |
 | 2 GB VM | one stack at a time; images built one by one |
 | Overstating GraphRAG | fixed-fact wording rules; senior review of report and narration |
+
+## 12. Execution log (E2–E5, E7; 2026-12-08)
+
+Authorized free work only: no paid call, no live crawl, no volume removal, no production-corpus change, no PR. Commits on `docs/phase2-m4-submission`: `fe8348f` (D-104 guard and release start), `02ff3f2` (D-106 sanitized results), `874f126` (D-105 gated demo site), `b4ac00b` (changed-page runner, M4 spending cap), `8653d4b` (fixes from the rehearsals), then the documentation commit.
+
+**E2 requirements and costs.** Requirement rows updated (§2.3). Cost reconciliation from the recorded values (requirements P2-ST-3): the components add up to the recorded ledger $1.721379, with an unexplained $0.000007 at the Batch B step; the read-only `ai_usage` query is pending (needs the `bgw-p2` stack, i.e. Phase 1 stopped). For the report: the current index also contains the pilot's vectors ($0.018561), so its embedding cost is $0.166036 including the pilot, $0.147475 without.
+
+**E3 B-1.** Shell tests 30/30, configuration tests 10/10 (`environments_test.sh`), wrapper tests 21/21 (`compose_test.sh`, incl. three refused guard-mount variants and `AI_DEMO_SITE`). Docker tests: a first run (`bgw-guardtest`) found that Docker Desktop reports the mounted init script as executable, so the image ran it instead of sourcing it (exit 126, PostgreSQL volume left unmarked); fixed (shebang, executable); second run `bgw-guardtest2` 12/12. Clean clone of `b4ac00b`, images built one at a time (Go base image and Chromium downloaded once), then `BGW_DATA_ENV=release docker compose -p bgw-release-check2 up -d --build` with Compose v2.2.1: all default services, schema 13, pgvector, markers `release`, mock provider without key, 503 without accounts; then accounts generated for the test: 401, 401 (wrong password), 200 (viewer), 403 (viewer on `/dlq`), 200 (admin), practice crawl (3 documents), search, mock `POST /ask` succeeded, `aictl index` dry run. A first run (`bgw-release-check`) had a test bug (`wait` above 30 s) and recreated PostgreSQL through `crawlctl run` dependencies (the guard accepted the matching marker); fixed with `--no-deps`. Snapshots of `blockchain-governance-watch`, `bgw-p2` and `bgw-m8` containers and volumes: identical before and after. Phase 1 PostgreSQL and Redis kept running throughout.
+
+**E4 B-5.** `eval/results/` built by `scripts/phase2/eval-export.sh`: summarize (M1 A, M1 B, M3 R, M3 G), compare (M3 with M1 B and grades) and agreement byte-identical on originals and sanitized files, and equal to the recorded closure files; no answer text, snippet, claim, reason, entity name or raw graph left (checked). Phase 1 sample export packaged (§6.2).
+
+**E5 B-4.** Unit tests (golden hashes of the benchmark site unchanged; demo pages valid Site A documents; revision 2 changes only page 9003); integration tests with the mock provider (`TestDemoSiteGate`, `TestDemoChangedPageUpdatesIndexGraphAndAnswer`); regression: index, graph, rag, extract and api integration suites pass. Mock rehearsal `scripts/demo/changed-page.sh` (project `bgw-demo-r5`; earlier attempts `bgw-demo`, `-r2` to `-r4` stopped on script bugs, each fixed): crawl 2 = 1 × 200 + 5 × 304, only page 9003 gets version 2; re-index A 1 embedded + 6 from the cache (8 chunks), B 2 + 3 (5 chunks); re-extraction 1 model call + 3 cache hits (4 content chunks), 2 evidence rows of version 1 and the `DEPENDS_ON BIP-9003 → BIP-9001` edge removed; graph checks of `graph-verify` all pass (its provider audit fails by design under the mock); answers cite version 1 before and version 2 after (the mock's wording is extractive, not meaningful). Evidence: `../bgw-m4-submission/evidence-20261208/changed-page-mock/`.
+
+**E7.** README (release start, exports, guard, Phase 2 section, CI, deliverables), `.env.example`, architecture §9, compliance (DEL-3 packaging), this plan.
+
+**Storage.** Host free 9.7 GiB before the builds, about 8 GiB at the lowest, 11.1 GiB at the end. Left for an approved removal (≈ 610 MB, disposable only): volumes of `bgw-guardtest-{fresh,phase1,legacy}`, `bgw-guardtest2-{fresh,phase1,legacy}`, `bgw-release-check`, `bgw-release-check2`, `bgw-demo`, `bgw-demo-r2` to `-r5` (pgdata and redisdata each); their stopped containers; images `bgw-release-check*_*`, `bgw-demo*_*` (shared layers); build cache ≈ 2 GB.
+
+**Not done (needs the owner):** the first `bgw-p2` start with the guard and the read-only ledger query (Phase 1 must be stopped; stopping it from this session was refused by the permission system); everything paid, live, destructive or release-related.
+

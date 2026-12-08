@@ -425,6 +425,8 @@ All 300 documents pass the schema, match their recomputed content hashes and are
 
 **Submission (2026-12-03):** the instructor requires only the GitHub repository link, with the report in the repository. The export is therefore not handed in: it stays private outside Git and is available on request. The report quotes no scraped content beyond summary numbers, and its screenshots show synthetic test data only. Anyone who later asks for the export must be given the reuse and personal-data notes above.
 
+**M4 (2026-12-08, senior review):** the export is now **packaged explicitly** for the final submission instead of "on request": a private package `bgw-m4-submission/phase1-sample-export.zip` (outside the repository, mode 600) holds a byte-identical copy of the four files, a README with the notes above and SHA256SUMS; `crawlctl export-verify` passed on the copy (300 documents, 310 versions). It is handed in beside the database dump through a private link (hosting decided later), for the graders only, never published and never committed.
+
 ## Sites B and C — feasibility assessment (M5 Checkpoint A, 2026-11-29)
 
 **Desk review only. No request was sent to gov.tools, bitcointalk.org or any other site for this assessment**, and nothing here authorizes a probe or a crawl. "Verified" below means recorded in this repository from the user's earlier manual checks (2026-11-25) or established by our own code and tests; everything else is an **unverified assumption** that the user must check by hand (in a browser, not with the crawler) before the site's adapter is built. Both candidates stay **provisional**.

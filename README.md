@@ -2,7 +2,7 @@
 
 > **Phase 1 technical report (PDF): [reports/Blockchain_Governance_Watch_Phase_1_Report.pdf](reports/Blockchain_Governance_Watch_Phase_1_Report.pdf)**. It covers the theme and the three sites, the architecture, the URL lifecycle and crash-recovery diagrams, the data model, the technology choices, fault tolerance, the scaling benchmark, compliance and the optional automatic worker scaling (§8.1).
 
-> **Phase 2 track: Track 1 — GraphRAG.** Phase 2 (RAG and GraphRAG) follows Track 1, GraphRAG, as defined in the Phase 2 assignment. Phase 2 work is in progress and will be developed on a separate `phase-2` branch; `main` holds the completed Phase 1 submission (tags `phase1-baseline` and `phase1-final`) and contains no Phase 2 functionality yet.
+> **Phase 2 track: Track 1 — GraphRAG.** Phase 2 (RAG and GraphRAG) follows Track 1, GraphRAG, as defined in the Phase 2 assignment, on the `phase-2` branch; `main` holds the completed Phase 1 submission (tags `phase1-baseline` and `phase1-final`). Phase 2 status: hybrid RAG, the knowledge graph (5,339 nodes, 12,650 edges with provenance) and GraphRAG are built on the crawled corpus; the frozen 30-question evaluation compares them ([eval/RESULTS-M3.md](eval/RESULTS-M3.md), sanitized results in [eval/results/](eval/results/)). See [Phase 2: RAG and GraphRAG](#phase-2-rag-and-graphrag).
 
 A distributed, fault-tolerant web crawler for blockchain governance proposals, improvement proposals and technical discussions, with an authenticated REST API and a server-rendered web UI. Built in Go.
 
@@ -29,13 +29,15 @@ A distributed, fault-tolerant web crawler for blockchain governance proposals, i
 | `fixture-server` | Local demo only: serves a synthetic home page and the saved BIP fixtures as `http://fixture-server:8080`, with `ETag`/`Last-Modified` and 304 responses (`demo` profile). | internal only |
 | `forkcast-fixture` | Local demo only: the same image serving a synthetic Forkcast archive (invented calls, no real transcript) as `http://forkcast-fixture:8080`, a local browser site with Site B's safeguards (`demo` profile). | internal only |
 | `bench-server` | Local benchmark and demos only: the same image in bench mode, serving 600 synthetic Site A-style pages with fixed 150-350 ms delays as `http://bench-server:8080` (`bench` profile). | internal only |
+| `ai-worker` | Phase 2: runs every embedding, graph extraction and answer as a queued job (queues `ai-index`, `ai-query`); offline mock provider by default. See [Phase 2](#phase-2-rag-and-graphrag). | — |
+| `aictl` | Phase 2 operator tool: indexing and graph-extraction plans and job submission, status, graph verification (`tools` profile, run on demand). | — |
 | `migrate` | Applies database migrations once, then exits. Other services wait for it. | — |
-| `postgres` | PostgreSQL 17, data kept in the `pgdata` volume. | internal only |
+| `postgres` | PostgreSQL 17 with pgvector, data kept in the `pgdata` volume, behind the data-directory guard (D-104). | internal only |
 | `redis` | Redis 7 with append-only persistence in the `redisdata` volume. | internal only |
 
 ## Phase 2 environment (isolated)
 
-Phase 2 runs as its own Compose project, `bgw-p2`, so the Phase 1 data and containers stay untouched (D-89). PostgreSQL uses the pinned `pgvector/pgvector` PostgreSQL 17 image with the built-in `C.UTF-8` locale. `docker-compose.yml` requires `BGW_DATA_ENV`, which a Phase 1 `.env` does not set, so a plain `docker compose` command fails on this branch. Use the wrapper, configured by the Git-ignored `.env.phase2` (see the Phase 2 section of `.env.example`):
+The crawled Phase 2 data (index, graph, evaluation) lives in its own Compose project, `bgw-p2`, so the Phase 1 data and containers stay untouched (D-89). PostgreSQL uses the pinned `pgvector/pgvector` PostgreSQL 17 image with the built-in `C.UTF-8` locale. `docker-compose.yml` requires `BGW_DATA_ENV`, which a Phase 1 `.env` does not set, so a plain `docker compose` command without it fails. That project is operated through a wrapper, configured by the Git-ignored `.env.phase2` (see the Phase 2 section of `.env.example`):
 
 ```bash
 scripts/phase2/compose.sh check          # isolation checks only
@@ -45,6 +47,8 @@ scripts/phase2/compose.sh stop
 scripts/phase2/compose.sh start-phase1   # start the stopped Phase 1 containers again
 ```
 
+A new, empty system (for example a grader's clean checkout) starts with the one command in [Start the system](#start-the-system).
+
 ## Requirements
 
 - Docker with Docker Compose v2 (`docker compose`)
@@ -53,25 +57,33 @@ scripts/phase2/compose.sh start-phase1   # start the stopped Phase 1 containers 
 
 ## Start the system
 
-From a clean checkout:
+From a clean checkout, with one command:
 
 ```bash
-docker compose up --build
+BGW_DATA_ENV=release docker compose -p bgw-release up --build
 ```
 
-Then open http://localhost:8081 and log in with an account from your `.env` (see [REST API](#rest-api); without accounts the login page explains the setup). Check the API directly with:
+This builds every image, creates new volumes, applies all migrations (schema 13, with pgvector) and starts every service: API, web UI, crawl workers, browser worker, dispatcher and the Phase 2 `ai-worker`, with the offline mock AI provider (no external call, no key). `BGW_DATA_ENV` names the data environment and `-p bgw-release` gives the release its own Compose project, so it never shares containers or volumes with another checkout of this repository (D-104).
+
+Then open http://localhost:8081 and log in with an account from your `.env` (see [REST API](#rest-api); without accounts the login page explains the setup and every API route except `GET /health` answers 503: authentication fails closed, and no default passwords exist). Check the API directly with:
 
 ```bash
 curl http://localhost:8080/health
 ```
 
+**Every other Compose command in this README** runs against the same project. Export both values once per shell, and the commands work as written:
+
+```bash
+export BGW_DATA_ENV=release COMPOSE_PROJECT_NAME=bgw-release
+```
+
 On a Docker VM with little memory (about 2 GB), `--build` compiles all images in parallel and the Go compiler can be killed. Build one image at a time first, then start without `--build`:
 
 ```bash
-for s in migrate api web dispatcher worker browser-worker; do docker compose build "$s"; done
+for s in migrate api web dispatcher worker browser-worker ai-worker; do docker compose build "$s"; done
 ```
 
-No `.env` file is needed. `docker-compose.yml` contains **local-development-only** defaults. To override them (for example, to change ports or the database password), copy the example file and edit it:
+No `.env` file is needed. `docker-compose.yml` contains **local-development-only** defaults. To override them (for example, to change ports or the database password, or to add API accounts), copy the example file and edit it:
 
 ```bash
 cp .env.example .env
@@ -81,7 +93,9 @@ cp .env.example .env
 
 Stop everything with `docker compose down`. **Never add `-v` to a stack holding crawled data:** it deletes the database and Redis volumes.
 
-A cold `docker compose up --build` also builds the `browser-worker` image with Chromium (about 730 MB; the download took about 45 minutes on a slow connection). CI builds every image from scratch and starts the stack from a clean checkout on every push.
+**Data-directory guard (defence in depth, D-104).** `BGW_DATA_ENV` is required: a Compose command without it fails before anything starts. In addition, PostgreSQL and Redis start behind `scripts/compose/data-guard.sh`: a new volume is marked with its `BGW_DATA_ENV`, a volume marked for another environment is refused, and `BGW_DATA_ENV=release` never opens older, unmarked data such as a Phase 1 volume (exit code 78, nothing in the volume is changed). If you ran Phase 1 from this same directory, keep using its own setup for that data; the release start above uses its own project and new volumes.
+
+A cold build also builds the `browser-worker` image with Chromium (about 745 MB; the download took about 45 minutes on a slow connection). CI starts the release from a clean checkout on every push with exactly this command (`scripts/compose/release-start_test.sh`: fresh start without accounts, then authenticated use with accounts generated for the test), and tests the guard on real volumes (`scripts/compose/guard-docker_test.sh`).
 
 ## Scale workers
 
@@ -377,6 +391,37 @@ Documents from a local fixture site are labelled as such. Viewers never see the 
 
 Settings: `API_BASE_URL` (Compose: `http://api:8080`) and `WEB_COOKIE_SECURE`. Logins over plain HTTP are accepted only on localhost; to serve the UI to other machines, put it behind HTTPS and set `WEB_COOKIE_SECURE=true` (the session cookie then also gets the `Secure` flag).
 
+## Phase 2: RAG and GraphRAG
+
+Track 1, GraphRAG. Design and decisions: [docs/architecture.md](docs/architecture.md) §9; ontology: [graph/ontology.md](graph/ontology.md); prompt templates: `internal/rag/prompts/` (answers) and `internal/extract/prompts/` (graph extraction); progress: [docs/requirements.md](docs/requirements.md) (P2 rows).
+
+**Services.** `ai-worker` runs every embedding, extraction and answer as a queued job (queues `ai-index` and `ai-query`, PostgreSQL job state, the Phase 1 retry and dead-letter policy); the API only submits and reads jobs. `aictl` (tools profile) plans and submits indexing and graph extraction (dry run unless `-execute`). Vectors are stored with pgvector in PostgreSQL; the graph is four plain tables (nodes, aliases, edges, evidence) traversed with `WITH RECURSIVE`.
+
+**Provider.** The default is the offline, deterministic mock: everything works without a key and nothing leaves the machine. Real models (OpenRouter with strict zero-data-retention routing to Azure) need `AI_PROVIDER=openrouter`, `AI_EXTERNAL_CALLS=authorized`, a key and an `AI_BUDGET_USD` limit, set per command and only with the owner's authorization; the application ledger refuses anything beyond the limit.
+
+**Use it** (with the shell exports from [Start the system](#start-the-system); `$VIEWER` stands for `user:password` of a viewer account):
+
+```bash
+docker compose --profile tools run --rm aictl index            # dry run: documents, chunks, tokens, cost
+docker compose --profile tools run --rm aictl index -execute   # embed (mock provider: no cost)
+docker compose --profile tools run --rm aictl graph-extract -execute
+curl -u "$VIEWER" "http://localhost:8080/search/hybrid?q=taproot&site=bips"
+curl -u "$VIEWER" -H 'Content-Type: application/json' -d '{"question":"Who wrote BIP 157?","mode":"graph","depth":2}' "http://localhost:8080/ask?wait=30"
+curl -u "$VIEWER" "http://localhost:8080/graph/nodes?q=BIP%20157"
+```
+
+`POST /ask` answers with numbered citations (URL and verified snippet) from retrieved chunks only, or refuses ("not in the sources"); `mode: graph` adds graph facts with their evidence and returns the matched entities and the supporting subgraph. In the web UI, **Ask** (`/ask`) has the RAG/GraphRAG toggle and citations that open the source page, and **Graph** (`/graph`) searches a node, draws its neighbourhood and links every edge to its source URLs.
+
+**Evaluation.** 30 frozen questions in [eval/questions.json](eval/questions.json); results: [eval/RESULTS-M1.md](eval/RESULTS-M1.md) (chunking configurations A and B) and [eval/RESULTS-M3.md](eval/RESULTS-M3.md) (RAG versus GraphRAG). Every reported metric can be recomputed from the sanitized results in [eval/results/](eval/results/) with `go run ./cmd/evalrun summarize|compare|agreement` (commands and expected outputs in [eval/results/README.md](eval/results/README.md)). Answer texts stay private.
+
+**Changed-page demonstration (D-105).** `scripts/demo/changed-page.sh` shows a new page version being re-chunked, re-embedded and re-extracted alone (unchanged chunks from the caches), its unsupported graph edge removed and the answer citing the new version. It runs in its own project (`bgw-demo`, from new volumes) on five synthetic pages labelled "SYNTHETIC DEMONSTRATION CONTENT", never on the crawled corpus: the synthetic site is indexed only with `AI_DEMO_SITE=bench-fixtures`, a `bgw-demo` data environment and no page of a real site in the database. Mock provider by default:
+
+```bash
+EVIDENCE_DIR=../bgw-demo-evidence scripts/demo/changed-page.sh
+```
+
+**Database dump.** The Phase 2 database (`bgw_p2`: corpus, chunks, vectors, graph, evaluation jobs) is handed in as a private dump with its checksum and restore instructions; dumps restore with plain `pg_restore` (D-88).
+
 ## Run tests and linters
 
 ```bash
@@ -445,12 +490,14 @@ GitHub Actions ([.github/workflows/ci.yml](.github/workflows/ci.yml)) runs on ev
 - **Integration tests:** `go test -race -p 1 -tags integration ./...` against PostgreSQL and Redis service containers
 - **Container builds:** validates `docker-compose.yml` (including the browser worker's hardening) and builds every service image
 - **Browser worker container:** `scripts/demo/browser.sh` from a clean checkout: builds the images, starts the stack and crawls the local synthetic Forkcast site in the `browser-worker` container
+- **Release start from a clean checkout:** the data-directory guard on real throwaway volumes (`scripts/compose/guard-docker_test.sh`), then the one-command start and authenticated use (`scripts/compose/release-start_test.sh`)
+- **Configuration checks:** every Compose environment resolves to its own project, volumes and data environment (`scripts/compose/environments_test.sh`), the Phase 2 isolation checks (`scripts/phase2/compose_test.sh`), the guard's shell tests, the evaluation runner and the M4 spending cap
 
 ## Deliverables and known limitations
 
 - **Report:** [reports/Blockchain_Governance_Watch_Phase_1_Report.pdf](reports/Blockchain_Governance_Watch_Phase_1_Report.pdf) (PDF, in this repository).
-- **Video:** deferred by the instructor until after Phase 2. The demonstrations are scripted (`scripts/demo/`, `scripts/bench/`).
-- **Sample data export:** generated privately with `crawlctl export` and kept outside Git, never committed. The instructor requires only the repository link; the export is available on request ([Sample data export](#sample-data-export)).
+- **Video:** one combined, narrated video for Phase 1 and Phase 2 (at most 10 minutes), in preparation. The demonstrations are scripted (`scripts/demo/`, `scripts/bench/`).
+- **Sample data export:** generated privately with `crawlctl export` (300 documents, 100 per site, 10 multi-version) and never committed: it contains scraped content and personal data. It is handed in as a private package with the database dump, with its checksums and the reuse and personal-data notes ([Sample data export](#sample-data-export)).
 - **Browser container security:** `browser-worker` runs with `seccomp=unconfined` so that Chrome keeps its own sandbox. That was accepted for local demonstration and testing only, so the container refuses real sites (`BROWSER_REAL_SITES` pinned to `false`, D-85).
 - **Real Site B crawls:** these use the authorized host browser worker (`scripts/siteb/crawl.sh`, [Headless browser](#headless-browser-site-b)).
 - **API and UI crawls:** limited to local test sites by design (D-68). Real sites are crawled only through `crawlctl` with their own authorization.

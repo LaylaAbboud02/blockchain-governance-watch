@@ -1,6 +1,6 @@
 # M3 evaluation execution plan: hybrid RAG versus GraphRAG (P2-GR-7)
 
-Status: **APPROVED with corrections (senior review of `f6e37002`, owner authorization 2026-12-08; §12). Steps A–F executed 2026-12-08 (§13); grading (G) and report (H) pending.** Authorized: harness implementation, mock rehearsal, pre-flight and one paid paired evaluation (steps A–F) with at most $0.20 of additional cumulative ledger spending. Not authorized: grading integration beyond the blinded package, repeat evaluation, tuning, PR or merge. No question, retrieval algorithm, extraction, graph, model or prompt is changed.
+Status: **APPROVED with corrections (senior review of `f6e37002`, owner authorization 2026-12-08; §12). Steps A–F executed 2026-12-08 (§13); steps G–H done 2026-12-08 (§14), results in [eval/RESULTS-M3.md](../../eval/RESULTS-M3.md); awaiting senior review.** Authorized: harness implementation, mock rehearsal, pre-flight and one paid paired evaluation (steps A–F) with at most $0.20 of additional cumulative ledger spending. Not authorized: grading integration beyond the blinded package, repeat evaluation, tuning, PR or merge. No question, retrieval algorithm, extraction, graph, model or prompt is changed.
 
 Reviewer corrections incorporated: (1) immutable fingerprints separated from expected mutable records (§3.1); (2) `reachable_edges` labelled as the bounded neighbourhood size, graph evidence metrics taken from the exact facts given to the model (§4.3); (3) fresh answer jobs in both arms, resumability within each new run, cached question embeddings (§6.5); (4) spending and provider rules enforced during execution, unanswered requests distinguished from answered provider violations (§5.1).
 
@@ -270,3 +270,25 @@ Code `c51c8a3` (CI green), api and ai-worker images rebuilt from it. Private run
 - No unverified excerpt in either arm.
 
 **Grading package** (step F, not graded): `../bgw-phase2-m3-eval-20261208/grading/` — `m3-ai-reviewer-package.zip` (60 blinded answers and the AI-proposed-grades sheet) and `m3-owner-handcheck-package.zip` (the 12 pre-registered answers and the owner's sheet), checksums in `SHA256SUMS.packages`; the label key and seed are in `../bgw-phase2-m3-eval-20261208/grading-key/`, outside both packages. Labels balanced (X: 16 GraphRAG, 14 RAG).
+
+## 14. Grading and report (steps G–H, 2026-12-08)
+
+Owner action: the 12-answer blind hand-check completed (finalized after an AI-assisted consistency check that had no access to the AI-proposed grades or system identities) and all 60 AI-proposed grades approved (independent AI proposals made from the AI package, without the key). Authorized for G–H: verification, unblinding, comparison, documentation, commits and pushes; **not** authorized: paid calls, repeat evaluation, tuning, prompt or graph changes, PR, merge.
+
+**Verification before unblinding**
+
+- Checksums OK: run files (9/9), both grading packages, the key and its README, the packages' extracted contents (3/3 each), M1 (11/11 and the closure files).
+- Completed sheets against their templates (independent Python check, outside `evalrun`): identical header, row order and every non-grade field; 60/60 and 12/12 labels; grades only 0, 0.5, 1; the hand-check labels are the pre-registered 12. `ai-proposed-grades.csv` `a630d797…c73b`, `owner-handcheck.completed.csv` `cf9aad5e…a0d35`.
+- Agreement recomputed independently and with `evalrun agreement`: 12/12 exact, no 0-versus-1, weighted kappa 1.00 (equals the senior reviewer's figures). Gate (§7) passed.
+
+**Unblinding and comparison** (private `graded/`, checksums in `SHA256SUMS.closure`)
+
+- `evalrun unblind -key grading-key/key.csv -grades grading/ai-proposed-grades.csv -out graded/grades-M3.approved.csv`: 60 rows, one per question and mode, each matching the key; the owner's 12 grades equal the unblinded ones.
+- `evalrun compare … -min-job-id 2933 -m1 … -grades-r/-grades-g graded/grades-M3.approved.csv -grades-m1 grades-B.approved.csv`: all checks passed; graded tables in `graded/compare-graded.txt`; per-arm summaries `summary-graded-{R,G}.txt`. Totals recomputed independently (same per-category grades and sign test).
+- Low-impact deviation from §8 G: one unblinded file `grades-M3.approved.csv` (it carries the mode column) instead of separate `grades-{R,G}.csv`; `compare` reads it for both arms.
+
+**Failure analysis** (free, read-only): the recorded facts of each G result, plus SQL that ranks edges with the traversal's ordering, run once in a `READ ONLY` transaction on `bgw_p2` (Phase 1 stopped for its duration and restarted; only the Phase 2 postgres container started; `eval-fingerprint.sql` identical to the post-run fingerprint before and after; mock mode unchanged). Queries and output: private `analysis/` (`rank.sql`, `rank2.sql`, `traversal-ranks.txt`).
+
+**Report:** [eval/RESULTS-M3.md](../../eval/RESULTS-M3.md) (snapshot, grading and agreement, per-category tables with M1 B, paired comparison, graph-assisted metrics, multi-hop explanation, four examined failures, limitations, reproduction commands); requirements P2-EV-2..4 and P2-GR-7 updated, P2-REP-1 inputs noted; architecture D-103 and R-13.
+
+Acceptance (§11): 1–5, 7 and 9 met (see §13 and RESULTS-M3.md); 6 met (60 graded and owner-approved, 12 hand-checked, agreement reported, gate applied); 8 met (harness unit, mock integration and runner stub tests at `c51c8a3`, CI green; `go vet`, `go test -race ./...` and CI re-run on the closure commits).

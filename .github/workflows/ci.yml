@@ -114,6 +114,9 @@ jobs:
       - name: Every Compose environment resolves with the guard (D-104)
         # Runs only "docker compose config".
         run: scripts/compose/environments_test.sh
+      - name: M4 spending cap across both ledgers
+        # A temporary journal only; no database or model call.
+        run: scripts/phase2/m4-budget_test.sh
       - name: Phase 2 evaluation runner guards (M3)
         # Stubs only: no container, database, API or model call.
         run: scripts/phase2/eval-run_test.sh

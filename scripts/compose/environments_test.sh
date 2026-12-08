@@ -56,6 +56,24 @@ check() {
 check "demonstrations (demo.env)" bgw-m8 bgw-m8-demo bgw --env-file scripts/demo/demo.env
 check "autoscaling demo (autoscale.env)" bgw-m8 bgw-m8-demo bgw --env-file scripts/demo/autoscale.env
 check "benchmark (bench.env)" bgw-m8 bgw-m8-demo bgw --env-file scripts/bench/bench.env
+# The Phase 2 changed-page demonstration (D-105, disposable project bgw-demo).
+check "changed-page demonstration (changed-page.env)" bgw-demo bgw-demo bgw --env-file scripts/demo/changed-page.env
+if (cd "$REPO" && docker compose -p bgw-demo --env-file scripts/demo/changed-page.env -f docker-compose.yml --profile tools --profile bench config --format json) |
+	jq -e '.services["ai-worker"].environment | .AI_DEMO_SITE == "bench-fixtures" and .BGW_DATA_ENV == "bgw-demo" and .AI_PROVIDER == "mock"' >/dev/null &&
+	(cd "$REPO" && docker compose -p bgw-demo --env-file scripts/demo/changed-page.env -f docker-compose.yml --profile bench config --format json) |
+	jq -e '.services["bench-server"].environment.BENCH_DEMO == "1"' >/dev/null; then
+	echo "ok   demonstration: gate variables reach the ai-worker, bench site in demo mode, mock provider"
+else
+	echo "FAIL demonstration settings"
+	fails=$((fails + 1))
+fi
+# No other environment enables the demonstration site.
+for f in scripts/demo/demo.env scripts/demo/autoscale.env scripts/bench/bench.env; do
+	if grep -q '^AI_DEMO_SITE=.' "$REPO/$f"; then
+		echo "FAIL $f sets AI_DEMO_SITE"
+		fails=$((fails + 1))
+	fi
+done
 # The CI value.
 (export BGW_DATA_ENV=ci && check "CI" bgw-ci ci bgw)
 

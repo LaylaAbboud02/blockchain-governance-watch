@@ -1,12 +1,12 @@
 //go:build ignore
 
-// Build prints reports/src/report.html (the combined cover and Part II of the
-// final report) to a PDF with the locally installed Chrome through chromedp,
-// and writes the bookmarks and contents links for merge.py. Every section.page
-// is one A4 page; the build fails if a page's content overflows or Carlito is
-// not installed. Run from the repository root:
-//
-//	go run ./reports/src/build/main.go -out DIR
+// Build (candidate v2) concatenates src/parts/*.html into one document, prints
+// it to a PDF with the locally installed Chrome through chromedp and writes the
+// bookmarks and contents links for assemble.py. The whole report is HTML:
+// cover, Part I (re-typeset from the Phase 1 report) and Part II. Every
+// section.page is one A4 page; the build fails if a page's content overflows or
+// Carlito is not installed. The repository is only read (eval/results).
+// See src/README.md for the command.
 package main
 
 import (
@@ -19,20 +19,19 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
 	"github.com/chromedp/chromedp"
 )
 
-// firstPart2Page is the printed number of the first Part II page: the Phase 1
-// pages 2-16 follow the cover unchanged.
-const firstPart2Page = 17
-
 func main() {
-	out := flag.String("out", "", "output directory (outside reports/src)")
+	out := flag.String("out", "", "output directory")
+	repo := flag.String("repo", "", "repository root (read only: eval/questions.json, eval/results)")
+	src := flag.String("src", ".", "candidate source directory holding parts/, style.css, img/ and figures/")
 	flag.Parse()
-	if err := run(*out); err != nil {
+	if err := run(*out, *repo, *src); err != nil {
 		fmt.Fprintln(os.Stderr, "build:", err)
 		os.Exit(1)
 	}
@@ -61,8 +60,8 @@ func readCSV(path string) ([]map[string]string, error) {
 
 // questionTable builds Appendix G from the frozen questions and the sanitized
 // grades in the repository.
-func questionTable() (string, error) {
-	b, err := os.ReadFile("eval/questions.json")
+func questionTable(repo string) (string, error) {
+	b, err := os.ReadFile(filepath.Join(repo, "eval/questions.json"))
 	if err != nil {
 		return "", err
 	}
@@ -73,13 +72,13 @@ func questionTable() (string, error) {
 		return "", err
 	}
 	grades := map[string]string{}
-	for _, src := range []struct{ file, prefix string }{{"eval/results/m3/grades.csv", ""}, {"eval/results/m1/grades-B.csv", "first-"}} {
-		rows, err := readCSV(src.file)
+	for _, g := range []struct{ file, prefix string }{{"eval/results/m3/grades.csv", ""}, {"eval/results/m1/grades-B.csv", "first-"}} {
+		rows, err := readCSV(filepath.Join(repo, g.file))
 		if err != nil {
 			return "", err
 		}
 		for _, r := range rows {
-			grades[src.prefix+r["mode"]+r["id"]] = r["grade"]
+			grades[g.prefix+r["mode"]+r["id"]] = r["grade"]
 		}
 	}
 	if len(set.Questions) != 30 {
@@ -147,33 +146,40 @@ func fontFaces(dir string) (string, error) {
 	return css.String(), nil
 }
 
-// layout numbers the pages, adds running headers and the Part II contents,
-// and reports problems, bookmarks and contents links.
-const layout = `(first => {
+// layout numbers the pages, adds running headers and the two-part contents,
+// and reports problems, bookmarks and contents links. A page's part comes
+// from its data-part attribute (cover: none, "1", "2"). An H1 with data-bm is
+// a contents entry and a top-level bookmark; an H2 with data-bm is a sub
+// bookmark, and also a contents entry when it has data-toc.
+const layout = `(() => {
   const pages = [...document.querySelectorAll('section.page')];
-  const num = i => i === 0 ? 1 : first + i - 1;
+  const num = i => i + 1;
   const bms = [];
+  const toc = {1: document.querySelector('[data-toc-part1]'), 2: document.querySelector('[data-toc-part2]')};
   pages.forEach((p, i) => {
-    p.querySelectorAll('[data-bm]').forEach(h => bms.push({title: h.dataset.bm, index: i, page: num(i), sub: h.tagName === 'H2'}));
+    const part = p.dataset.part || '';
+    p.querySelectorAll('[data-bm]').forEach(h => {
+      const b = {title: h.dataset.bm, index: i, page: num(i), sub: h.tagName === 'H2', part: Number(part) || 0, toc: h.tagName === 'H1' || h.dataset.toc !== undefined};
+      bms.push(b);
+    });
     const head = document.createElement('div');
     head.className = 'run-head';
-    head.textContent = 'Blockchain governance watch - ' + (i === 0 ? '' : 'phase 2 ') + 'technical report - Layla Abboud';
+    head.textContent = 'Blockchain governance watch - ' + (part === '1' ? 'phase 1 ' : part === '2' ? 'phase 2 ' : '') + 'technical report - Layla Abboud';
     const folio = document.createElement('div');
     folio.className = 'folio';
     folio.textContent = num(i);
     p.append(head, folio);
   });
-  const toc = document.querySelector('[data-toc-part2]');
-  bms.filter(b => !b.sub).forEach(b => {
+  bms.filter(b => b.toc && b.part).forEach(b => {
     const d = document.createElement('div');
-    d.className = 'e';
+    d.className = 'e' + (b.sub ? ' s' : '');
     d.dataset.page = b.page;
     const a = document.createElement('span');
     a.textContent = b.title.replace(/^Appendix /, '');
     const n = document.createElement('span');
     n.textContent = b.page;
     d.append(a, document.createElement('i'), n);
-    toc.append(d);
+    toc[b.part].append(d);
   });
   const problems = [];
   pages.forEach((p, i) => {
@@ -189,14 +195,17 @@ const layout = `(first => {
   });
   const faces = [...document.fonts].filter(f => f.family.includes('ReportCarlito'));
   if (faces.some(f => f.status === 'error') || faces.filter(f => f.status === 'loaded').length < 2) problems.push('the local Carlito did not load: ' + faces.map(f => f.weight + ' ' + f.status).join(', '));
+  const broken = [...document.images].filter(im => !im.complete || im.naturalWidth === 0).map(im => im.getAttribute('src'));
+  if (broken.length) problems.push('images not loaded: ' + broken.join(', '));
   const origin = pages[0].getBoundingClientRect();
   const links = [...document.querySelectorAll('.toc .e')].map(e => {
     const r = e.getBoundingClientRect();
     return {page: Number(e.dataset.page), x0: (r.left - origin.left) / origin.width, x1: (r.right - origin.left) / origin.width,
       y0: (r.top - origin.top) / origin.height, y1: (r.bottom - origin.top) / origin.height};
   });
-  return {pages: pages.length, bookmarks: bms, links, problems, fill};
-})`
+  const figs = [...document.querySelectorAll('.caption b')].map(b => b.textContent.trim()).filter(t => /^Figures? \d/.test(t));
+  return {pages: pages.length, bookmarks: bms, links, problems, fill, figures: figs};
+})()`
 
 type layoutResult struct {
 	Pages     int      `json:"pages"`
@@ -204,28 +213,39 @@ type layoutResult struct {
 	Links     []any    `json:"links"`
 	Problems  []string `json:"problems"`
 	Fill      []string `json:"fill"`
+	Figures   []string `json:"figures"`
 }
 
-func run(out string) error {
-	if out == "" {
-		return fmt.Errorf("-out is required")
+func run(out, repo, src string) error {
+	if out == "" || repo == "" {
+		return fmt.Errorf("-out and -repo are required")
 	}
 	if err := os.MkdirAll(out, 0o755); err != nil {
 		return err
 	}
-	src, err := filepath.Abs("reports/src")
+	srcAbs, err := filepath.Abs(src)
 	if err != nil {
 		return err
 	}
-	html, err := os.ReadFile(filepath.Join(src, "report.html"))
+	parts, err := filepath.Glob(filepath.Join(srcAbs, "parts", "*.html"))
+	if err != nil || len(parts) == 0 {
+		return fmt.Errorf("no parts/*.html in %s", srcAbs)
+	}
+	sort.Strings(parts)
+	var doc strings.Builder
+	for _, p := range parts {
+		b, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		doc.Write(b)
+		doc.WriteString("\n")
+	}
+	table, err := questionTable(repo)
 	if err != nil {
 		return err
 	}
-	table, err := questionTable()
-	if err != nil {
-		return err
-	}
-	page := strings.Replace(string(html), "<!-- QUESTION-TABLE -->", table, 1)
+	page := strings.Replace(doc.String(), "<!-- QUESTION-TABLE -->", table, 1)
 	absOut, err := filepath.Abs(out)
 	if err != nil {
 		return err
@@ -234,12 +254,9 @@ func run(out string) error {
 	if err != nil {
 		return err
 	}
-	base := (&url.URL{Scheme: "file", Path: src + "/"}).String()
+	base := (&url.URL{Scheme: "file", Path: srcAbs + "/"}).String()
 	page = strings.Replace(page, "<head>", `<head><base href="`+base+`"><style>`+faces+`</style>`, 1)
-	tmp, err := filepath.Abs(filepath.Join(out, "report.build.html"))
-	if err != nil {
-		return err
-	}
+	tmp := filepath.Join(absOut, "report.build.html")
 	if err := os.WriteFile(tmp, []byte(page), 0o644); err != nil {
 		return err
 	}
@@ -252,7 +269,7 @@ func run(out string) error {
 	defer cancelAlloc()
 	ctx, cancelCtx := chromedp.NewContext(allocCtx)
 	defer cancelCtx()
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
 	defer cancel()
 
 	if err := chromedp.Do(ctx,
@@ -261,12 +278,20 @@ func run(out string) error {
 	); err != nil {
 		return err
 	}
-	time.Sleep(time.Second) // fonts and images
-	res, err := chromedp.Run(ctx, chromedp.Evaluate[layoutResult](fmt.Sprintf("%s(%d)", layout, firstPart2Page)))
+	time.Sleep(2 * time.Second) // fonts and images
+	res, err := chromedp.Run(ctx, chromedp.Evaluate[layoutResult](layout))
 	if err != nil {
 		return err
 	}
 	fmt.Println("pages:", res.Pages, "fill %:", strings.Join(res.Fill, " "))
+	fmt.Println("figures:", strings.Join(res.Figures, " "))
+	meta, err := json.MarshalIndent(res, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(out, "layout.json"), meta, 0o644); err != nil {
+		return err
+	}
 	if len(res.Problems) > 0 {
 		return fmt.Errorf("%s", strings.Join(res.Problems, "; "))
 	}
@@ -275,12 +300,5 @@ func run(out string) error {
 	if err != nil {
 		return err
 	}
-	if err := os.WriteFile(filepath.Join(out, "part2.pdf"), pdf, 0o644); err != nil {
-		return err
-	}
-	meta, err := json.MarshalIndent(res, "", "  ")
-	if err != nil {
-		return err
-	}
-	return os.WriteFile(filepath.Join(out, "layout.json"), meta, 0o644)
+	return os.WriteFile(filepath.Join(out, "report.pdf"), pdf, 0o644)
 }

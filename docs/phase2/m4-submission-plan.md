@@ -326,7 +326,7 @@ Resolved by the senior review (2026-12-08): report tooling (chromedp, pypdf, loc
 Open:
 
 1. **Live crawls for VID-2 (option A):** a separate authorization per site with renewed compliance checks (robots.txt, terms, budgets); option B remains the fallback.
-2. **Hosting** of the private dump, the Phase 1 sample export and the video; graders' access to the private repository.
+2. **Hosting** of the private dump, the Phase 1 sample export and the video; graders' access to the private repository. **Decision (2026-12-16): the repository stays public**; only the dump, the sample export, the video link and run records are shared privately, outside Git.
 3. **Authorization moments:** paid steps E6 and E10 (caps below); the first start of the production `bgw-p2` stack with the guard (needs the Phase 1 containers stopped); removal of the disposable volumes listed in §12; PRs, merges, tag.
 
 ## 10. Costs (caps reconciled across both ledgers)
@@ -385,6 +385,7 @@ Authorized: guarded `bgw-p2` start, rehearsal caps $0.025 (changed page) and $0.
 - **E6a changed page:** first attempt (`bgw-demo-r6`) stopped before extraction because the plan's worst-case bound $0.0262 exceeded the cap ($0.000459 spent); `changed-page.sh` now extracts in `aictl`'s bounded batches with a real provider; rerun (`bgw-demo-r7`, cap $0.0245) completed, $0.006222. One wrong RAG claim after the edit (report §23), not re-asked.
 - **M4 spend:** $0.010635 (journal). Phase 1 restored; mock mode; real-provider workers removed. Volumes of `bgw-demo-r6`/`r7` join the removal list of §12.
 - **E8 report:** `reports/Blockchain_Governance_Watch_Final_Report.pdf`, 33 pages, built by `reports/src/` (checks: Phase 1 pages 2–16 identical, fonts embedded, 56 bookmarks, 33 contents links); every page inspected.
+- **Report revision (2026-12-16):** after an independent acceptance review the report was revised and re-typeset in HTML (34 pages, `reports/src/parts/`, `assemble.py`; the Phase 1 report PDF is kept unchanged as a separate file). The E8 description above (33 pages, Phase 1 pages 2–16 merged unchanged, `merge.py`) is superseded; the approved PDF's SHA-256 is recorded in the submission package `SHA256SUMS`.
 
 ## 14. Execution log (E9 and packaging; 2026-12-08)
 

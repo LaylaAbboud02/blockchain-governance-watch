@@ -66,6 +66,12 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		return err
 	}
 	defer pool.Close()
+	// The changed-page demonstration (D-105): synthetic site only, gated.
+	if on, err := index.EnableDemoSite(ctx, pool, os.Getenv); err != nil {
+		return fmt.Errorf("demonstration site refused: %w", err)
+	} else if on {
+		fmt.Fprintf(os.Stderr, "DEMONSTRATION SITE ENABLED: only the synthetic site %s is indexed and extracted\n", index.DemoSite)
+	}
 	switch args[0] {
 	case "index":
 		return indexCmd(ctx, args[1:], out, pool, cfg, aiCfg)

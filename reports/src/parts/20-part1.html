@@ -1,0 +1,378 @@
+<!-- ===== PART I (re-typeset from the Phase 1 report) ===== -->
+
+<!-- ===== 1, 2 ===== -->
+<section class="page" data-part="1"><div class="body">
+<h1 data-bm="1. Theme">1. Theme</h1>
+<h2>Protocol governance across sources</h2>
+<p>The project connects formal proposals, developer coordination and public technical debate to support cross-source research into protocol evolution.</p>
+<table>
+<tr><th>Source / page type</th><th>Scope and contribution</th><th>Collection result</th></tr>
+<tr><td><b>A · bips.dev</b><br>Mostly static HTML</td><td>Bitcoin Improvement Proposals: structured specifications, metadata and references.</td><td>217 documents; 220 page responses (the home listing page, 217 documents and 2 extraction failures).</td></tr>
+<tr><td><b>B · forkcast.org</b><br>JavaScript-rendered</td><td>Past AllCoreDevs execution, consensus and testing calls: transcripts and labelled editorial summaries.</td><td>118 valid calls: 56 + 3 + 59 across crawls 40–42.</td></tr>
+<tr><td><b>C · bitcointalk.org</b><br>Pagination / 500+ pages</td><td>Development &amp; Technical Discussion board (board 6), listing pages and first page of topics.</td><td>600 URLs: 65 listings, 535 topics; 529 substantive; 528 export-eligible.</td></tr>
+</table>
+<p>The sources cover Bitcoin and Ethereum governance from specification to discussion: formal proposals (BIPs), developer coordination (AllCoreDevs) and community technical debate (BitcoinTalk). They share a governance theme, not a single blockchain or decision.</p>
+<h2>Scope</h2>
+<ul>
+<li>Deterministic Go extraction with selectors and typed blocks; no LLM extraction.</li>
+<li>Forkcast editorial summaries and corrected machine transcripts originate at the source and are labelled accordingly.</li>
+</ul>
+<p><b>Collection total:</b> 870 real documents, of which 863 are eligible for export (six MOVED notices and one encoding anomaly excluded). The private sample contains 100 per site.</p>
+
+</div></section>
+<section class="page" data-part="1"><div class="body">
+<h1 data-bm="2. Technology stack">2. Technology stack</h1>
+<h2>Technology choices and alternatives</h2>
+<p>The stack favors a small set of services, Go-native processing and reproducible local deployment. The alternatives are qualitative design comparisons, not measured benchmarks: the Go, queue, database and browser alternatives were considered during design, React + Vite was explicitly rejected, and the other rows explain trade-offs rather than separate experiments.</p>
+<table class="compact">
+<tr><th>Choice</th><th>Alternative</th><th>Reason / trade-off</th></tr>
+<tr><td>Go</td><td>Python</td><td>Go concurrency, static binaries and one implementation language; Python offers a broad scraping ecosystem.</td></tr>
+<tr><td>Asynq + Redis</td><td>RabbitMQ</td><td>Native Go jobs, recovery, retries and archive inspection; shares Redis with coordination. RabbitMQ offers richer messaging patterns but another broker.</td></tr>
+<tr><td>PostgreSQL</td><td>MongoDB</td><td>Transactions, uniqueness, relational links and full-text search; JSONB supports heterogeneous blocks.</td></tr>
+<tr><td>Redis coordination</td><td>Database-only locks</td><td>Atomic shared rate coordination and queues; introduces a second persistent service.</td></tr>
+<tr><td>chromedp</td><td>Playwright</td><td>Go-native Chrome control and CDP interception; Playwright has richer cross-browser tooling.</td></tr>
+<tr><td>goquery</td><td>Direct DOM traversal</td><td>CSS selectors over a real parser; manual traversal is possible but more verbose. A parser handles nested HTML reliably.</td></tr>
+<tr><td>chi</td><td>Gin</td><td>Small standard-library-compatible router and middleware; Gin offers more framework conventions.</td></tr>
+<tr><td>Go templates + JS</td><td>React + Vite</td><td>Sufficient for four UI views; avoids a separate frontend toolchain.</td></tr>
+<tr><td>Docker Compose</td><td>Kubernetes</td><td>Reproducible local stack and manual scaling without cluster complexity.</td></tr>
+<tr><td>PostgreSQL FTS</td><td>Elasticsearch</td><td>Indexed keyword retrieval and ranking without a separate search cluster.</td></tr>
+<tr><td>GitHub Actions</td><td>Jenkins</td><td>Integrated repository checks without operating another CI service.</td></tr>
+</table>
+
+<h1 data-bm="3. System architecture">3. System architecture</h1>
+<h2>Architecture and service boundaries</h2>
+<ul>
+<li><b>PostgreSQL:</b> durable crawl state, raw fetches, cleaned content and versions.</li>
+<li><b>Dispatcher:</b> converts pending rows into Asynq tasks. Redis stores the queues, the robots.txt cache and the shared rate coordination; queue payloads carry task IDs only.</li>
+<li><b>Independent HTTP workers</b> scale horizontally. The UI accesses data through the API.</li>
+<li><b>Host-side Go autoscaler:</b> reads queue metrics from the API and adjusts HTTP worker replicas via Compose (see §8.1).</li>
+</ul>
+</div></section>
+<section class="page" data-part="1"><div class="body">
+<figure>
+<svg viewBox="0 0 700 612">
+<defs><marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#3d5a76"/></marker></defs>
+<style>.da{stroke:#3d5a76;stroke-width:1.3;fill:none;stroke-dasharray:5 4;marker-end:url(#arr)}.h{paint-order:stroke;stroke:#fff;stroke-width:4px}</style>
+<rect class="box" x="201" y="6" width="200" height="40" rx="6"/><text class="t" x="301" y="31">User / browser</text>
+<rect x="10" y="76" width="680" height="392" rx="10" fill="none" stroke="#9aa7b4" stroke-width="1.2" stroke-dasharray="6 5"/>
+<text class="t" x="24" y="98" style="text-anchor:start;font-size:12px">Compose · default stack</text>
+
+<rect class="box" x="28" y="112" width="150" height="44" rx="6"/><text class="t" x="103" y="139">Migration job</text>
+<rect class="box" x="236" y="112" width="130" height="44" rx="6"/><text class="t" x="301" y="139">Web UI</text>
+<rect class="box" x="416" y="112" width="130" height="44" rx="6"/><text class="t" x="481" y="139">REST API</text>
+<rect class="box" x="570" y="112" width="110" height="44" rx="6"/><text class="t" x="625" y="132">crawlctl</text><text class="s" x="625" y="147">(tools)</text>
+
+<rect class="box" x="28" y="206" width="200" height="62" rx="6"/><text class="t" x="128" y="226">PostgreSQL</text><text class="s" x="128" y="242">Crawl state · raw fetches</text><text class="s" x="128" y="257">Documents · versions · links</text>
+<rect class="box" x="338" y="206" width="150" height="52" rx="6"/><text class="t" x="413" y="228">Dispatcher</text><text class="s" x="413" y="244">Pending / stale work</text>
+
+<rect class="box" x="28" y="336" width="200" height="56" rx="6"/><text class="t" x="128" y="360">HTTP workers × N</text><text class="s" x="128" y="377">Stateless containers</text>
+<rect class="new" x="262" y="336" width="232" height="64" rx="6"/><text class="t" x="378" y="358">Redis / Asynq</text><text class="s" x="378" y="375">HTTP + browser queues</text><text class="s" x="378" y="391">Rate limiter · robots cache</text>
+<rect class="box" x="566" y="336" width="114" height="56" rx="6"/><text class="t" x="623" y="356">Browser worker</text><text class="s" x="623" y="372">Chromium</text><text class="s" x="623" y="385">local fixtures only</text>
+
+<rect class="box" x="28" y="516" width="200" height="52" rx="6"/><text class="t" x="128" y="539">Sites A/C · real HTTP</text><text class="s" x="128" y="555">BIPs / BitcoinTalk</text>
+<rect class="ext" x="262" y="516" width="232" height="64" rx="6"/><text class="t" x="378" y="538">Host browser worker</text><text class="s" x="378" y="555">Authorized live fallback</text><text class="s" x="378" y="571">runs on the host, outside Compose</text>
+<rect class="box" x="566" y="516" width="114" height="52" rx="6"/><text class="t" x="623" y="536">Synthetic Forkcast</text><text class="s" x="623" y="553">Local test server</text>
+
+<path class="a" d="M301 46V112"/>
+<path class="a" d="M366 134H416"/><text class="l h" x="391" y="127" style="text-anchor:middle">API</text>
+<path class="a" d="M481 156V186H150V206"/><text class="l h" x="300" y="181">read / write</text>
+<path class="a" d="M625 156V198H178V206"/><text class="l h" x="540" y="193">submit</text>
+<path class="da" d="M103 156V206"/>
+<path class="a" d="M228 232H338"/><text class="l h" x="283" y="225" style="text-anchor:middle">pending URLs</text>
+<path class="a" d="M413 258V336"/><text class="l h" x="421" y="300">enqueue</text>
+<path class="a" d="M262 364H228"/>
+<path class="a" d="M494 364H566"/><text class="l h" x="530" y="355" style="text-anchor:middle">browser tasks</text>
+<path class="a" d="M78 336V268"/>
+<path class="a" d="M623 336V284H190V268"/>
+<path class="a" d="M128 392V516"/><text class="l h" x="136" y="500">HTTP</text>
+<path class="a" d="M623 392V516"/><text class="l h" x="631" y="500">Go fetch</text>
+<path class="da" d="M378 400V516"/><text class="l h" x="386" y="500">loopback</text>
+<path class="da" d="M262 548H242V246H230"/><text class="l h" x="236" y="500" transform="rotate(-90 236 500)" style="text-anchor:start">loopback to PostgreSQL</text>
+<text class="l" x="378" y="600" style="text-anchor:middle;fill:#a77b22">→ Real Forkcast collection (host only)</text>
+</svg>
+<div class="caption"><b>Figure 1.</b> Default Compose stack and host fallback. Workers commit to PostgreSQL and coordinate through Redis. The host browser worker (yellow, dashed paths) runs outside Compose and reaches PostgreSQL and Redis through loopback ports; it is the only browser path used for live operations.</div>
+</figure>
+<ul>
+<li>A migration job prepares PostgreSQL; Compose starts the services and both worker types.</li>
+<li>The Chromium container renders local fixtures only (<code>BROWSER_REAL_SITES=false</code> is pinned in Compose). Real Forkcast runs used a Chrome worker on the host, with loopback access to PostgreSQL and Redis; stronger container isolation is deferred (§11).</li>
+<li>Go mediates browser requests and applies the same policy gates.</li>
+</ul>
+</div></section>
+
+<!-- ===== 4 ===== -->
+<section class="page" data-part="1"><div class="body">
+<h1 data-bm="4. URL lifecycle">4. URL lifecycle</h1>
+<h2>From URL discovery to durable storage</h2>
+<ul>
+<li>URLs are normalized and checked against site, depth and page limits; a unique (crawl, URL) pair is the shared seen set; policy gates apply before every outbound request.</li>
+<li>Dispatch uses deterministic task identities, and stale queued work is reconciled.</li>
+</ul>
+<figure>
+<img class="plain" src="img/fig2-url-lifecycle.png" style="width: 166mm" alt="URL lifecycle flow chart">
+<div class="caption"><b>Figure 2.</b> URL lifecycle, including retry and stop outcomes. The retry branch is for eligible failures; live Site B and C stages intentionally disable retries. A known page answered with 404 or 410 is marked removed rather than failed (§6).</div>
+</figure>
+<ul>
+<li><b>Rate and budget.</b> Redis coordinates rate releases across workers. Live Site B/C stages atomically enforce a request budget; without a stage, nothing is sent. Release timing is not server-arrival timing.</li>
+<li><b>Stops.</b> Serious responses and challenges stop the site.</li>
+<li><b>Normal retry rule.</b> Retryable failures (timeouts and other transport errors, HTTP 429 and 5xx, an unavailable robots.txt, a busy rate limiter) are retried up to three times (four attempts in total). The delay is exponential backoff with equal jitter from a base delay, capped at 15 minutes; a server's <code>Retry-After</code> (plus a 1 s margin) is a lower bound, and a value above 6 hours fails the URL instead of waiting. Permanent failures are not retried. The delay rule is covered by unit tests; the fault test in §5 observed one 5 s <code>Retry-After</code> followed by a retry 9.25 s later, which is consistent with the rule but does not by itself demonstrate the whole backoff algorithm.</li>
+<li><b>Live-site exceptions.</b> Live Site B and C stages run with retries disabled, and Forkcast stops on the first 429 or 5xx, including resources. The retry rule above applies to the local fault tests and to fixture crawls.</li>
+</ul>
+</div></section>
+
+<!-- ===== 5 ===== -->
+<section class="page" data-part="1"><div class="body">
+<h1 data-bm="5. Fault tolerance">5. Fault tolerance</h1>
+<h2>Recovery and failure handling</h2>
+<p>Asynq provides at-least-once processing: a task that was not acknowledged can be delivered to another worker after a crash. A worker ignores a crawl URL already marked done or failed, and it records a result in one PostgreSQL transaction (fetch row, a new version only if the content hash changed, links, discovered URLs, state done) before the task is acknowledged. Duplicate stored results are therefore prevented by the state check, the transaction and the unique identities (a (crawl, URL) pair per crawl; (page, version) per document).</p>
+<figure>
+<svg viewBox="0 0 700 372">
+<defs><marker id="arr3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#3d5a76"/></marker></defs>
+<style>.q3{stroke:#3d5a76;stroke-width:1.4;fill:none;marker-end:url(#arr3)}.h3{paint-order:stroke;stroke:#fff;stroke-width:4px}</style>
+<rect class="box" x="30" y="6" width="140" height="34" rx="7"/><text class="t" x="100" y="28">Worker 1</text>
+<rect class="box" x="190" y="6" width="150" height="34" rx="7"/><text class="t" x="265" y="28">Redis / Asynq</text>
+<rect class="box" x="360" y="6" width="140" height="34" rx="7"/><text class="t" x="430" y="28">Worker 2</text>
+<rect class="box" x="520" y="6" width="150" height="34" rx="7"/><text class="t" x="595" y="28">PostgreSQL</text>
+<path class="d" d="M100 40V322M265 40V322M430 40V322M595 40V322"/>
+<rect x="97" y="64" width="7" height="86" fill="#152e4a"/>
+<path class="q3" d="M265 78H106"/><text class="l h3" x="184" y="71" style="text-anchor:middle">Deliver job / lease</text>
+<text x="76" y="166" style="font-size:16px;fill:#b3322a;font-weight:bold;text-anchor:middle">✕</text><text class="l" x="116" y="167" style="fill:#b3322a;font-weight:bold">docker kill</text>
+<rect x="130" y="188" width="170" height="22" fill="#fbf0d9"/><text class="l" x="136" y="203" style="fill:#8a6414">Lease expires; recover job</text>
+<path class="q3" d="M265 228H426"/><text class="l h3" x="345" y="221" style="text-anchor:middle">Redeliver task</text>
+<path class="q3" d="M430 256H591"/><text class="l h3" x="510" y="249" style="text-anchor:middle">Idempotent transaction</text>
+<path class="q3" d="M595 282H434"/><text class="l h3" x="514" y="275" style="text-anchor:middle">Commit</text>
+<path class="q3" d="M430 308H269"/><text class="l h3" x="350" y="301" style="text-anchor:middle">Acknowledge</text>
+<rect x="30" y="332" width="640" height="32" fill="#e3f1f1"/><text class="t" x="350" y="353" style="fill:#14585d">Observed recovery: 128 s · one stored fetch · one version · no DLQ entry</text>
+</svg>
+<div class="caption"><b>Figure 3.</b> Container crash recovery in the isolated local test environment, 30 November 2026. The worker was killed before it committed, so the task was redelivered and its network request repeated; the store kept one fetch.</div>
+</figure>
+<table>
+<tr><th>Scenario</th><th>Observed result</th></tr>
+<tr><td>Worker killed with <code>docker kill</code></td><td>Worker 2 recovered in 128 s; one stored fetch/page/version; no lost work or DLQ entry.</td></tr>
+<tr><td>Network timeout</td><td>A delayed response exceeded the configured timeout; retry succeeded.</td></tr>
+<tr><td>HTTP 429</td><td><code>Retry-After: 5</code>; retry observed 9.25 s later, then success.</td></tr>
+<tr><td>Always-timing-out URL</td><td>Four total attempts; failed row and archived task agree on error.</td></tr>
+<tr><td>Administrative retry</td><td>Local permanent 404 archived; authorized admin retried successfully; viewer denied.</td></tr>
+</table>
+<p><b>A crash after the commit.</b> No second crash test was run. By design the replayed task finds the URL already done and writes nothing (logged as a duplicate task); the worker's state check and the completion transaction are covered by unit and integration tests.</p>
+<p>Faults were injected locally, not on public websites. Live operations use stricter site-stop policies for access restrictions and serious responses (§4, §9).</p>
+</div></section>
+
+<!-- ===== 6 ===== -->
+<section class="page" data-part="1"><div class="body">
+<h1 data-bm="6. Data model">6. Data model</h1>
+<h2>Relational storage and versioning</h2>
+<p>A page is the stable document identity. Append-only raw fetches preserve responses; cleaned versions reference successful fetches. JSONB retains typed content and PostgreSQL enforces relational integrity.</p>
+<figure>
+<img class="plain" src="img/fig4-schema.png" style="width: 156mm" alt="Core schema">
+<div class="caption"><b>Figure 4.</b> Core schema (selected columns and relationships). Site stops are associated by site name, not by foreign key.</div>
+</figure>
+<h2>Change and removal semantics</h2>
+<ul>
+<li>HTTP recrawls use ETag / Last-Modified where supported. A 304 records a fetch without creating a version.</li>
+<li>A changed content hash creates the next version; unchanged content creates no duplicate. Browser sites re-render because the initial shell may not reflect artifact changes.</li>
+<li>Direct 404/410 marks a known document removed; successful recheck restores it. Versions remain available. Timeouts, restrictions and skipped pages do not imply removal.</li>
+<li>Local demonstration: v1 → unchanged 304 → edited v2 → removal → restoration.</li>
+</ul>
+<p>Content blocks retain headings, paragraphs, lists, code, quotes and tables (rows and columns). Validation rejects malformed content with a logged reason; site fields retain source metadata.</p>
+<ul>
+<li>Real version history: three source changes (two new-reply topics and one edited post); seven extractor corrections (five forum date corrections, two Forkcast duplicate-block corrections). The sample keeps all ten multi-version documents.</li>
+</ul>
+</div></section>
+
+<!-- ===== 7, 8 ===== -->
+<section class="page" data-part="1"><div class="body">
+<h1 data-bm="7. Scaling benchmark">7. Scaling benchmark</h1>
+<h2>One, two and four worker containers</h2>
+<p>Local benchmark, 30 November 2026: the same 600-document site, a fresh dataset for each run, three interleaved repetitions per configuration, four concurrent slots per worker. Timing: crawl creation to last URL completion.</p>
+<table class="num">
+<tr><th>Containers</th><th>Median (range), s</th><th>Docs/min</th><th>Speedup</th></tr>
+<tr><td>1</td><td>44.2 (44.1–44.8)</td><td>814</td><td>1.00×</td></tr>
+<tr><td>2</td><td>23.7 (23.5–24.2)</td><td>1,521</td><td>1.87×</td></tr>
+<tr><td>4</td><td>14.9 (14.7–16.7)</td><td>2,417</td><td>2.97×</td></tr>
+</table>
+<figure>
+<img class="plain" src="img/fig5-6-benchmark.png" style="width: 150mm" alt="Benchmark charts">
+<div class="caption"><b>Figures 5–6.</b> Median completion time and document throughput of the benchmark.</div>
+</figure>
+<ul>
+<li>All nine runs: 601 completed URLs, 600 documents, no failures, duplicates or DLQ entries.</li>
+<li>602 network releases per run (601 distinct page paths plus robots.txt). Shared 5 ms rate interval remained active.</li>
+<li>Fixed synthetic per-page delays: 150–350 ms. Individual measurements appear in Appendix A.</li>
+</ul>
+<h1 data-bm="8. Scaling analysis">8. Scaling analysis</h1>
+<h2>Why speedup is not linear</h2>
+<p>Four workers reduced median time by 66.3% (2.97× speedup). Parallel efficiency: 93% with two workers, 74% with four. Eight workers gave no further improvement (15.6 s; 2,312 docs/min).</p>
+<table>
+<tr><th>Evidence</th><th>Interpretation</th></tr>
+<tr><td>Dispatcher: 100 rows per 2 s; nominal 50 tasks/s. Four workers: 48.8 pages/s during the parallel phase (about 40.3 documents/s end to end).</td><td>Likely main ceiling; diagnostic workers waited for work. No higher-dispatch-rate experiment was run.</td></tr>
+<tr><td>Serial discovery and first dispatch: about 2.4–2.7 s.</td><td>Fixed startup cost grows as a share of total time.</td></tr>
+<tr><td>PostgreSQL CPU, median of the per-run means: 29% → 66% (1 → 4 containers; Appendix A).</td><td>Shared completion transactions add work. No lock waits were observed in samples.</td></tr>
+<tr><td>Stable fetch times (~252–254 ms); limiter cap 200/s.</td><td>Network simulation, limiter, Redis and worker compute are not supported as primary bottlenecks.</td></tr>
+</table>
+</div></section>
+
+<!-- ===== 8 limitations + 8.1 ===== -->
+<section class="page" data-part="1"><div class="body">
+<h2>Reproducibility and limitations</h2>
+<ul>
+<li>Single Apple-silicon MacBook; Docker VM: four CPUs, approximately 2 GB RAM; Compose 2.2.1.</li>
+<li>All containers share hardware. Results measure local scaling, not internet throughput or multi-host performance.</li>
+<li>Resource samples every ~1–2 s may miss short peaks.</li>
+<li>Public-site limits remain unchanged regardless of worker capacity.</li>
+</ul>
+<h1 data-bm="8.1 Automatic worker scaling" data-toc style="margin-top:4mm">8.1 Automatic worker scaling</h1>
+<div class="flow">
+<div class="b"><b>REST API /health</b><span>HTTP queue metrics</span></div><div class="ar">→</div>
+<div class="b"><b>Host Go autoscaler</b><span>Policy + safeguards</span></div><div class="ar">→</div>
+<div class="b"><b>Docker Compose</b><span>HTTP workers only</span></div>
+</div>
+<p class="sub">Controller extension to Figure 1: a host process; no new infrastructure or container.</p>
+<p>The Go controller polls every 2 s. Desired replicas = ceil(pending HTTP jobs / 25), bounded to 1–4 by default (maximum configurable up to 8). Scale-up commands have a 10 s cooldown; scale-down returns to the minimum after 30 s of observed inactivity across queues and the dispatcher backlog.</p>
+<p>Bad metrics or missing local images prevent scaling. A per-project lock prevents duplicate controllers for the same host user. Compose was chosen over Kubernetes/KEDA to reuse existing metrics and avoid a new cluster on the 2 GB VM. Browser workers are excluded.</p>
+<h2>Measured local demonstration</h2>
+<p>3 December 2026 · 900 synthetic pages (0.8–1.2 s delay); dispatch batch 30 per 2 s. The second crawl reused existing documents. No public site contacted.</p>
+<figure>
+<img class="plain" src="img/fig-autoscaling-chart.png" style="width: 160mm" alt="Autoscaling chart">
+<div class="caption"><b>Autoscaling chart.</b> 63 logged polls; decisions at 26, 101 and 0 pending jobs; shaded idle period.</div>
+</figure>
+<div class="strip"><div><b>901 / 901</b><span>URLs done</span></div><div><b>75.7 s</b><span>crawl completion</span></div><div><b>0</b><span>failures / duplicates / DLQ</span></div></div>
+<p>Observed 1 → 2 → 4 → 1; three removed workers stopped gracefully. All 900 documents had one version each (0 new in crawl 2). Database checks passed.</p>
+<p>Limitations: no fixed-count comparison or speed-up claim. New work can arrive after an idle sample; graceful shutdown, retries and dead-letter handling still apply. The image guard is a preflight check, not an atomic build prohibition. The race window was not tested.</p>
+</div></section>
+
+<!-- ===== 9, 10 ===== -->
+<section class="page" data-part="1"><div class="body">
+<h1 data-bm="9. Compliance">9. Compliance</h1>
+<h2>Responsible collection and operational lessons</h2>
+<table>
+<tr><th>Source</th><th>Recorded review and limits</th></tr>
+<tr><td>bips.dev</td><td>26–27 Nov: robots.txt allowed all; no separate terms found. 1 request/s shared. Per-BIP content licences differ; check individual licences before export.</td></tr>
+<tr><td>forkcast.org</td><td>1–2 Dec: valid text robots.txt allowed the crawler; no separate terms found. Shared 1 request/2 s includes artifacts. Transcript reuse rights unclear; no bulk content in Git.</td></tr>
+<tr><td>bitcointalk.org</td><td>30 Nov–1 Dec: robots.txt contained Sitemap only; forum guidance reviewed, no conflicting guest-crawl restrictions found. 1 request/2 s; board 6 listings and topic first pages only.</td></tr>
+</table>
+<ul>
+<li>The absence of published terms does not grant reuse permission. In the controlled crawls a descriptive User-Agent with contact, robots checks and access boundaries were enforced (the Forkcast feasibility probe below was the exception).</li>
+<li>Challenges and serious responses stop the site. Forkcast stops on the first 429/5xx, including resources. Live Site B runs use atomic request budgets, no retries and no redirects; live Site C stages also ran with retries disabled.</li>
+</ul>
+<h2>Lessons from real runs</h2>
+<ul>
+<li>GovTool was replaced because its robots.txt returned HTML, not a valid policy file; it remains disabled.</li>
+<li>BitcoinTalk pilot incident: same-depth pagination exceeded the intended one-listing scope (141 releases, 140 listing responses). Shutdown and guarded cleanup followed; an atomic stage budget was added. The corrected full run used 601 releases.</li>
+<li>The Forkcast feasibility probe deviated from the intended pacing and omitted the contact address; later runs used stricter gates.</li>
+<li>Two pilots failed during TLS handshakes. A later pilot (pilot four) succeeded (82/124 releases) after a 30 s handshake timeout and session resumption were configured, keeping fresh HTTP connections and strict accounting. The cause of the earlier failures is unproven.</li>
+<li>Crawl 40 stopped after its second TCP timeout (1,810 releases, 56 valid calls). A separately authorized cache-assisted continuation collected the 62 unrequested calls; the two failed calls were excluded. Robots.txt and terms were reviewed again on 2 December.</li>
+</ul>
+<h1 data-bm="10. Forkcast optimization">10. Forkcast optimization</h1>
+<h2>Script caching and collection results</h2>
+<ul>
+<li>Crawl-scoped cache: eligible content-hashed JavaScript only (64 entries, 8 MiB); never HTML or per-call data.</li>
+<li>Freshness uses Date, Age and response timing. Origin, scope, robots.txt and site-stop checks precede reuse.</li>
+<li>Cache hits count toward render limits but release no network request.</li>
+</ul>
+
+</div></section>
+
+<!-- ===== 10 cont., 11 ===== -->
+<section class="page" data-part="1"><div class="body">
+<table class="num">
+<tr><th>Crawl</th><th>Valid calls / target</th><th>Releases / cap</th><th>Outcome</th></tr>
+<tr><td>40</td><td>56 / 120</td><td>1,810 / 4,200</td><td>Safety stop</td></tr>
+<tr><td>41 (A)</td><td>3 / 3</td><td>50 / 124</td><td>Passed</td></tr>
+<tr><td>42 (B)</td><td>59 / 59</td><td>646 / 1,000</td><td>Passed</td></tr>
+</table>
+<p>Step A: 32 releases on the first call (including robots.txt), then 9 each with 22 cache hits. Step B: 24 min, no failures, retries or redirects. Server max-age: 600 s; 51 pages reused 22 scripts, eight refreshed expired scripts. Individual Date/Age headers were not logged.</p>
+<figure>
+<img class="plain" src="img/fig7-releases.png" style="width: 138mm" alt="Network releases, estimate and measured">
+<div class="caption"><b>Figure 7.</b> Step B used 646 network releases, about 65% fewer than the estimated uncached baseline (59 × 31 = 1,829); the baseline is not a second measured run, and connection counts were not recorded.</div>
+</figure>
+<h2>Dataset integrity and sample export</h2>
+<ul>
+<li>Schema 7: 873 documents (870 real, 3 fixtures), 883 versions, 1,203 fetches, 47,485 links. All 42 crawls finished; no queued/pending URLs, 14 archived failed jobs, zero checked integrity violations.</li>
+<li>Eligible real documents: 217 BIPs, 118 calls, 528 topics. Read-only sample export: 100 per site, 300 documents / 310 versions, with schema/hash checks.</li>
+</ul>
+<p>All 62 continuation documents passed transcript, metadata, chat-exclusion, duplicate-block and provenance checks. Earlier data was unchanged. Caching reduced network releases (Step B: 646 against an estimated 1,829); timeout causes remain unproven.</p>
+<p>The export uses a repeatable-read, read-only snapshot and includes a SHA-256 manifest. Scraped content and personal data remain outside Git.</p>
+<h1 data-bm="11. API and web interface">11. API and web interface</h1>
+<h2>Deployment and operational readiness</h2>
+<p>Go REST API with OpenAPI documentation, HTTP Basic authentication (admin/viewer) and public health endpoint. The web UI uses server-side sessions, CSRF protection and API calls.</p>
+<table>
+<tr><th>Function</th><th>Implementation</th></tr>
+<tr><td>Crawl management</td><td><code>POST /crawls</code> (admin; local fixtures only) starts a full or an incremental crawl (<code>mode</code> field; the dashboard form offers both); <code>GET /crawls</code> and crawl progress/errors. Authorized real runs use <code>crawlctl</code> and guarded scripts.</td></tr>
+<tr><td>Raw data and history</td><td><code>GET /pages/:id/raw</code>; <code>GET /documents</code>, <code>/documents/:id</code> and versions; paginated site filtering.</td></tr>
+<tr><td>Search</td><td>PostgreSQL generated tsvector + GIN, ranked matches, plain-text snippet segments. Latest versions by default.</td></tr>
+<tr><td>Failed jobs</td><td>Admin <code>GET /dlq</code> and <code>POST /dlq/:id/retry</code>. Real-site retries refused; no new authorization via API.</td></tr>
+<tr><td>Dashboard and UI</td><td>Login, live polling, queue length, active workers, errors, search, version history and admin actions.</td></tr>
+</table>
+</div></section>
+
+<!-- ===== 11 cont., Appendix A ===== -->
+<section class="page" data-part="1"><div class="body">
+<h2>Environment and governance</h2>
+<ul>
+<li>Compose starts the default stack; <code>--scale worker=N</code> adds HTTP workers. A clean checkout without <code>.env</code> started with prebuilt images: four HTTP workers (16 slots), one browser worker. (The Phase 2 release start in §12 is a separate clean build.)</li>
+<li>GitHub Actions: lint, unit and integration tests, image builds and browser-container validation. Sequential builds are the workaround for the 2 GB VM's cold-build limit.</li>
+</ul>
+<ul>
+<li>Chromium container: 729 MB, one tab by default. Local validation: 39 checks passed, 21 URLs, 20 rendered documents, 144 requests matching the budget and server count. No requests were sent without a stage.</li>
+<li>Chrome sandbox active; non-root, read-only root, no capabilities or privilege gain, tmpfs and 1 GB memory cap. Security limitation: Docker seccomp is unconfined only for this container to retain Chrome's sandbox. <code>BROWSER_REAL_SITES=false</code> is pinned in Compose. Live Forkcast collection uses the authorized host worker; stronger container isolation is deferred.</li>
+</ul>
+<h1 data-bm="Appendix A. Individual benchmark runs">Appendix A. Individual benchmark runs</h1>
+<p>Individual measurements from 30 November 2026. Each run processed 600 documents and one listing; eight-worker runs form a separate diagnostic.</p>
+<table class="num">
+<tr><th>Workers</th><th>Repeat</th><th>Time (s)</th><th>Docs/min</th><th>PG CPU (%)</th></tr>
+<tr><td>1</td><td>1</td><td>44.78</td><td>804.0</td><td>28.2</td></tr>
+<tr><td>1</td><td>2</td><td>44.08</td><td>816.7</td><td>29.0</td></tr>
+<tr><td>1</td><td>3</td><td>44.21</td><td>814.3</td><td>29.1</td></tr>
+<tr><td>2</td><td>1</td><td>24.15</td><td>1490.6</td><td>47.6</td></tr>
+<tr><td>2</td><td>2</td><td>23.67</td><td>1521.0</td><td>44.6</td></tr>
+<tr><td>2</td><td>3</td><td>23.51</td><td>1531.0</td><td>43.5</td></tr>
+<tr><td>4</td><td>1</td><td>14.73</td><td>2443.3</td><td>68.5</td></tr>
+<tr><td>4</td><td>2</td><td>14.89</td><td>2417.3</td><td>66.1</td></tr>
+<tr><td>4</td><td>3</td><td>16.66</td><td>2160.4</td><td>58.1</td></tr>
+<tr><td>8</td><td>1</td><td>15.35</td><td>2344.7</td><td>97.3</td></tr>
+<tr><td>8</td><td>2</td><td>15.57</td><td>2311.9</td><td>100.4</td></tr>
+<tr><td>8</td><td>3</td><td>15.70</td><td>2293.6</td><td>110.9</td></tr>
+</table>
+<p>All 12 runs: 601 completed URLs, 600 documents, no missing documents, duplicate fetches or DLQ entries. Eight-worker median: 15.57 s (2,311.9 docs/min). PG CPU is the sampled mean of each run (100% = one CPU). The 29% and 66% in §8 are the medians of the three run means (28.8% and 64.2% as arithmetic means).</p>
+</div></section>
+
+<!-- ===== Appendix B ===== -->
+<section class="page" data-part="1"><div class="body">
+<h1 data-bm="Appendix B. Dashboard and crawl progress">Appendix B. Dashboard and crawl progress</h1>
+<p>Actual UI screenshots using synthetic data. Local fixtures make failure and versioning tests reproducible without repeated requests to real websites.</p>
+<img class="img" src="img/fig8a-dashboard-status.png" style="width: 150mm" alt="Administrator dashboard: system health, queues and workers">
+<img class="img" src="img/fig8b-start-crawl.png" style="width: 150mm; margin-top: 1.5mm" alt="Administrator dashboard: start a crawl">
+<div class="caption"><b>Figure 8.</b> Administrator dashboard (synthetic test), enlarged from the original screenshot: system status, queues and workers (top); crawl controls with full and incremental modes (bottom).</div>
+<img class="img" src="img/fig9-crawl-progress.png" style="width: 150mm" alt="Crawl progress with one recorded 404">
+<div class="caption"><b>Figure 9.</b> Completed fixture crawl with one recorded 404 (synthetic test).</div>
+</div></section>
+
+<!-- ===== Appendix C ===== -->
+<section class="page" data-part="1"><div class="body">
+<h1 data-bm="Appendix C. Search and failed jobs">Appendix C. Search and failed jobs</h1>
+<p>Local UI tests: highlighted search terms, site filtering, failed jobs and administrative retry.</p>
+<img class="img" src="img/fig10-search.png" style="width: 150mm" alt="Search with highlighted terms and site filter">
+<div class="caption"><b>Figure 10.</b> Indexed search with highlighted snippet and site filter.</div>
+<img class="img" src="img/fig11-dlq.png" style="width: 150mm" alt="Failed jobs">
+<div class="caption"><b>Figure 11.</b> Permanent 404 archived without further automatic retry (attempts 1/2, "skip retry for the task"); admin retry is available. This is separate from the four-attempt timeout test in §5.</div>
+</div></section>
+
+<!-- ===== Appendix D ===== -->
+<section class="page" data-part="1"><div class="body">
+<h1 data-bm="Appendix D. Document version history">Appendix D. Document version history</h1>
+<p>Local UI test: latest and historical versions of the same synthetic document.</p>
+<img class="img" src="img/fig12-doc-v2.png" style="width: 132mm" alt="Latest document version">
+<div class="caption"><b>Figure 12.</b> Latest document version (v2), with historical versions listed; its abstract ends "and a vote".</div>
+<img class="img" src="img/fig13-doc-v1.png" style="width: 132mm" alt="Earlier document version">
+<div class="caption"><b>Figure 13.</b> Earlier version (v1) selected from the same document history; its abstract ends at "community deliberation".</div>
+</div></section>
+
+<!-- ===== Appendix E ===== -->
+<section class="page" data-part="1"><div class="body">
+<h1 data-bm="Appendix E. Removal and restoration">Appendix E. Removal and restoration</h1>
+<p>Controlled local experiment on a different fixture from Appendix D: a missing page was marked removed and then restored, with history retained. Screenshots are cropped for readability.</p>
+<img class="img" src="img/fig14-removed.png" style="width: 150mm" alt="Removed page">
+<div class="caption"><b>Figure 14.</b> Removed-page status (HTTP 404 or 410 on a known document); previously collected content remains available.</div>
+<img class="img" src="img/fig15-restored.png" style="width: 150mm" alt="Restored page">
+<div class="caption"><b>Figure 15.</b> Restored-page status after a successful recheck.</div>
+</div></section>

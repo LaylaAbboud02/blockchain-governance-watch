@@ -1,0 +1,11 @@
+# Private originals (SHA-256), never in Git
+bcdfec3416b0297189b1ea7f915e182e3cc3e451bf2c86affaad25ac62f45b29  M1/results-A.jsonl
+5e74340765fe576d394f61d61e7fc2a67bb96d4d23b7886a98efd084cd639c72  M1/results-B.jsonl
+2f47862dce1897c07385349d01357aed39da2919f68430328a2cb19e34906ec2  M1/grades-A.approved.csv
+ac29e313cecbb7b6d863b0570bc31a8d6a88ebb3b928c73e65d6e131d75d6dfa  M1/grades-B.approved.csv
+ff72cc4b25fc414857a171cf1ae828dfba2fd5f6a18f641f2a5223d5999f27da  M3/results-R.jsonl
+46d35f09f631f142add9914ed4f1cc9fd7259217f6b28c6183eab05ee0d24b16  M3/results-G.jsonl
+8a52412a94cbd7cb015dbd8c6fddef39719163ea03fc071f4bdf1d2038be6d2d  M3/graded/grades-M3.approved.csv
+4e0734466b5644026c6222e762b0dc1b6d0cc855f0ceceb31dd7183b52554e6c  M3/grading-key/key.csv
+a630d7976ea58eb68ca1b0b073e8301889806baee4813d50a7e2ba8c489cc73b  M3/grading/ai-proposed-grades.csv
+cf9aad5ee5f4f8c851f1e97d7ca877a3c31763f3ed61e9fd2ce711b5bdf0a371  M3/grading/owner-handcheck.completed.csv

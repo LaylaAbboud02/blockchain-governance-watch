@@ -68,7 +68,10 @@ func BuildPlan(ctx context.Context, pool *pgxpool.Pool, cfg ai.Config, opt PlanO
 	avgOut, limit := opt.AvgOut, opt.Limit
 	sites := opt.Sites
 	if len(sites) == 0 {
-		sites = index.Sites
+		var err error
+		if sites, err = index.DefaultSites(ctx, pool); err != nil {
+			return p, err
+		}
 	}
 	var ids []int64
 	for _, s := range sites {

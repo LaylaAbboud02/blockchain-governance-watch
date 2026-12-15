@@ -47,6 +47,7 @@ write_env && setval POSTGRES_USER bgw && expect "Phase 1 user" "own POSTGRES_USE
 write_env && setval POSTGRES_PASSWORD bgw_local_dev && expect "Phase 1 password" "own POSTGRES_PASSWORD"
 write_env && setval API_PORT 8080 && expect "Phase 1 API port" "API_PORT=8080 is a Phase 1 port"
 write_env && setval COMPOSE_PROJECT_NAME blockchain-governance-watch && expect "other project name" "COMPOSE_PROJECT_NAME"
+write_env && setval AI_DEMO_SITE bench-fixtures && expect "demonstration site on bgw_p2" "sets AI_DEMO_SITE"
 
 # Overrides that would break isolation.
 write_env
@@ -90,6 +91,39 @@ services:
     image: postgres:17-alpine
 EOF
 EXTRA="$TMP/image.yml" expect "Phase 1 image" "postgres image postgres:17-alpine"
+
+# The data-guard scripts (D-104) are the only bind mounts accepted, and only
+# read-only, at their own targets, in postgres and redis.
+cat >"$TMP/guard-rw.yml" <<EOF2
+services:
+  postgres:
+    volumes:
+      - type: bind
+        source: $REPO/scripts/compose/data-guard.sh
+        target: /bgw/data-guard.sh
+        read_only: false
+EOF2
+EXTRA="$TMP/guard-rw.yml" expect "writable guard mount" "postgres: bind mount"
+cat >"$TMP/guard-elsewhere.yml" <<EOF2
+services:
+  worker:
+    volumes:
+      - type: bind
+        source: $REPO/scripts/compose/data-guard.sh
+        target: /bgw/data-guard.sh
+        read_only: true
+EOF2
+EXTRA="$TMP/guard-elsewhere.yml" expect "guard mount in another service" "worker: bind mount"
+cat >"$TMP/guard-other-source.yml" <<EOF2
+services:
+  redis:
+    volumes:
+      - type: bind
+        source: /tmp
+        target: /bgw/data-guard.sh
+        read_only: true
+EOF2
+EXTRA="$TMP/guard-other-source.yml" expect "other file at the guard target" "redis: bind mount"
 
 # Exported shell variables must not override .env.phase2.
 write_env

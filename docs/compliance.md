@@ -425,6 +425,8 @@ All 300 documents pass the schema, match their recomputed content hashes and are
 
 **Submission (2026-12-03):** the instructor requires only the GitHub repository link, with the report in the repository. The export is therefore not handed in: it stays private outside Git and is available on request. The report quotes no scraped content beyond summary numbers, and its screenshots show synthetic test data only. Anyone who later asks for the export must be given the reuse and personal-data notes above.
 
+**M4 (2026-12-08, senior review):** the export is now **packaged explicitly** for the final submission instead of "on request": a private package `bgw-m4-submission/phase1-sample-export.zip` (outside the repository, mode 600) holds a byte-identical copy of the four files, a README with the notes above and SHA256SUMS; `crawlctl export-verify` passed on the copy (300 documents, 310 versions). It is handed in beside the database dump through a private link (hosting decided later), for the graders only, never published and never committed.
+
 ## Sites B and C — feasibility assessment (M5 Checkpoint A, 2026-11-29)
 
 **Desk review only. No request was sent to gov.tools, bitcointalk.org or any other site for this assessment**, and nothing here authorizes a probe or a crawl. "Verified" below means recorded in this repository from the user's earlier manual checks (2026-11-25) or established by our own code and tests; everything else is an **unverified assumption** that the user must check by hand (in a browser, not with the crawler) before the site's adapter is built. Both candidates stay **provisional**.
@@ -741,3 +743,9 @@ Volumes stay as they are: `docker volume ls --filter name=blockchain-governance-
 **Update 2026-12-01:** Site C (bitcointalk.org board 6) is **complete**: pilot 2 (15 requests) and the full crawl (601 requests, 535 topics) passed and were accepted; the site is stopped again. **Update 2026-11-30 (D-75):** bitcointalk.org was enabled in the production registry. Site B stays unregistered and blocked (D-60). The paragraph below is the 29 November state.
 
 No site was enabled, probed or crawled. Site B has no adapter (gov.tools unresolved, D-60). Site C has an adapter (`internal/sites/bitcointalk`, M5 Checkpoint B, D-61), tested on local fixtures only and registered with fetching disabled; both sites stay provisional (senior review 2026-11-29). The browser fetcher refuses every non-local site (D-60). Each site's section must be completed, and live crawling explicitly authorized, before any request (see "Before any live crawling" above).
+
+## Video demonstration crawls (authorized 2026-12-08, not yet run)
+
+The owner authorized small live crawls of all three real sites for the combined video, in the Phase 1 environment only (`phase1-final` code, schema 7), never in `bgw_p2`, each run once by the owner while recording. Limits: **Site A** BIP 157 only (seed, incremental, depth 0: robots.txt and one page, no retries); **Site C** 3 requests (pilot stage and watchdog: robots.txt, board 6 page 1, one topic); **Site B** the existing pilot mode (cap 124, about 83 expected with scripts and data files; listing and 2 calls). Existing rate limits, request accounting and stop rules are unchanged. A stopped or refused site is not resumed or retried; the stored crawl is shown instead, labelled.
+
+Policy check on 2026-12-08 20:17 UTC (one request each): the three robots.txt files allow the crawler (forkcast.org disallows three bulk files for Googlebot and Bingbot only); no terms link on the bips.dev or forkcast.org home page; the BitcoinTalk administrator guidance still limits bots to one request per second on average (ours: one per two seconds). The owner re-reads them on the recording day.

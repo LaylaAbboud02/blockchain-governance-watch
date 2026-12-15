@@ -16,6 +16,7 @@ import (
 
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/ai"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/chunk"
+	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/index"
 )
 
 // Defaults (approved; configurable per request).
@@ -125,7 +126,10 @@ func Retrieve(ctx context.Context, pool *pgxpool.Pool, q Query) (Result, error) 
 	q.defaults()
 	sites := q.Sites
 	if len(sites) == 0 {
-		sites = []string{"bips", "bitcointalk", "forkcast"}
+		var err error
+		if sites, err = index.DefaultSites(ctx, pool); err != nil {
+			return Result{}, err
+		}
 	}
 	byID := map[int64]*Hit{}
 	var res Result

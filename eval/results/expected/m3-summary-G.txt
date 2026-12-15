@@ -1,0 +1,32 @@
+Mode graph, chunk configuration B
+
+| Category | n | Recall@5 | Expected URLs retrieved | Refusal accuracy | False refusals | Graded | Strict correct | Partial credit | Errors | p50 latency (s) | Cost (USD) |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| listing | 2 | 0% (2) | 37% (2) | n/a | 0 | 2 | 0% (2) | 50% (2) | 0 | 4.1 | 0.0022 |
+| multi_hop | 8 | 75% (8) | 66% (8) | n/a | 3 | 8 | 0% (8) | 19% (8) | 0 | 6.4 | 0.0091 |
+| multi_source | 6 | 83% (6) | 83% (6) | n/a | 0 | 6 | 0% (6) | 42% (6) | 0 | 8.5 | 0.0075 |
+| single_fact | 10 | 80% (10) | 100% (10) | n/a | 1 | 10 | 60% (10) | 75% (10) | 0 | 4.1 | 0.0105 |
+| unanswerable | 4 | n/a | n/a | 75% (4) | 0 | 4 | 100% (4) | 100% (4) | 0 | 3.4 | 0.0044 |
+| all | 30 | 73% (26) | 81% (26) | 75% (4) | 4 | 30 | 33% (30) | 55% (30) | 0 | 4.1 | 0.0338 |
+
+Detail
+
+| Category | n | Expected URLs in chunk context | Partial answers | p90 latency (s) | Retrieval p50 (ms) | Generation p50 (ms) | Query embedding cached |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| listing | 2 | 17% (2) | 1 | 4.1 | 649 | 2625 | 2/2 |
+| multi_hop | 8 | 42% (8) | 4 | 8.4 | 1113 | 2294 | 8/8 |
+| multi_source | 6 | 67% (6) | 4 | 10.5 | 1199 | 4571 | 6/6 |
+| single_fact | 10 | 90% (10) | 0 | 4.4 | 1026 | 2137 | 10/10 |
+| unanswerable | 4 | n/a | 1 | 4.1 | 574 | 1702 | 4/4 |
+| all | 30 | 64% (26) | 10 | 8.4 | 1031 | 2294 | 30/30 |
+
+Graph-assisted evidence retrieval (not Recall@5: graph facts are not a relevance ranking). Neighbourhood = edges returned by the bounded traversal (at most 200), not all reachable edges.
+
+| Category | n | Consistent graph context | With matched entity | Mean facts given | Mean neighbourhood edges | Truncated | Cited edges | Graph evidence hit | Graph evidence URL share | Combined context coverage | Graph-only coverage |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| listing | 2 | 2 | 2 | 20.0 | 200.0 | 2 | 15 | 100% (2) | 63% (2) | 80% (2) | 63% (2) |
+| multi_hop | 8 | 8 | 8 | 20.0 | 158.5 | 5 | 2 | 88% (8) | 55% (8) | 67% (8) | 26% (8) |
+| multi_source | 6 | 6 | 6 | 20.0 | 200.0 | 6 | 1 | 100% (6) | 92% (6) | 92% (6) | 25% (6) |
+| single_fact | 10 | 10 | 10 | 20.0 | 200.0 | 10 | 0 | 80% (10) | 80% (10) | 100% (10) | 10% (10) |
+| unanswerable | 4 | 4 | 4 | 20.0 | 200.0 | 4 | 0 | n/a | n/a | n/a | n/a |
+| all | 30 | 30 | 30 | 20.0 | 188.9 | 27 | 18 | 88% (26) | 74% (26) | 86% (26) | 22% (26) |

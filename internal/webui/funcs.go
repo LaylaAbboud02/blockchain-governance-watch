@@ -14,9 +14,16 @@ import (
 // templateFuncs are the helpers available to every template. None of them
 // marks scraped text as trusted HTML: html/template escapes all of it.
 var templateFuncs = template.FuncMap{
-	"fmtTime":   fmtTime,
-	"fmtTimeP":  func(t *time.Time) string { return fmtTimePtr(t) },
-	"safeURL":   safeURL,
+	"fmtTime":  fmtTime,
+	"fmtTimeP": func(t *time.Time) string { return fmtTimePtr(t) },
+	"safeURL":  safeURL,
+	"seq": func(from, to int) []int {
+		var out []int
+		for i := from; i <= to; i++ {
+			out = append(out, i)
+		}
+		return out
+	},
 	"shortHash": func(s string) string { return truncate(s, 12) },
 	"truncate":  truncate,
 	"intOrNA":   intOrNA,
@@ -26,6 +33,13 @@ var templateFuncs = template.FuncMap{
 	"siteLabel": siteLabel,
 	"kb":        func(n int) string { return fmt.Sprintf("%.1f KB", float64(n)/1024) },
 	"stopOf":    func(site string, st *siteStop) siteInfo { return siteInfo{Name: site, SiteStop: st} },
+	"provenance": func(p string) string {
+		if l, ok := provenanceLabels[p]; ok {
+			return l
+		}
+		return p
+	},
+	"joinPath": func(p []string) string { return strings.Join(p, " › ") },
 }
 
 func fmtTime(t time.Time) string {

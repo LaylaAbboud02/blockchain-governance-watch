@@ -1,0 +1,53 @@
+{
+  "questions": 30,
+  "distribution": {
+    "single_fact": 10,
+    "multi_source": 6,
+    "multi_hop": 8,
+    "listing": 2,
+    "unanswerable": 4
+  },
+  "accepted": 16,
+  "revised": 14,
+  "mandatory_facts": 76,
+  "optional_facts": 7,
+  "answer_evidence_records": 143,
+  "refusal_context_records": 13,
+  "referenced_versions": 69,
+  "evidence_location_checks_passed": 156,
+  "corpus_documents": 870,
+  "original_draft_sha256": "26da43d9545bda6e5bdd6701a97fb24bf6a66e1c3741c8cfa2d93c20fcb12ef2",
+  "verified_dataset_sha256": "b6c18ae7b4cb72571acdb5109efe780398fcc934aa2693c816478f37a3546152",
+  "Q22_counts": {
+    "347": [
+      5558966,
+      5568016,
+      5568335
+    ],
+    "360": [
+      5546090,
+      5546745,
+      5550298,
+      5551129,
+      5575787,
+      5578537,
+      5581303,
+      5583555,
+      5584912,
+      5588326
+    ]
+  },
+  "Q24_shared_speakers": [
+    "Andrew Ashikhmin",
+    "Barnabas",
+    "Ben Adams",
+    "Maria Silva",
+    "Mario Vega",
+    "Marius van der Wijden",
+    "Potuz",
+    "Stefan Starflinger",
+    "Toni Wahrstätter",
+    "jochem-brouwer",
+    "Łukasz Rozmej"
+  ]
+}

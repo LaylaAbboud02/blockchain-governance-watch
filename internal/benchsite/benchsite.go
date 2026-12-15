@@ -16,6 +16,14 @@
 // Two controlled edits support the demonstrations: Edited pages are served
 // in revision 2 (changed text, new ETag and Last-Modified), and Removed
 // pages answer 404 and disappear from the home page.
+//
+// Demo mode (BENCH_DEMO=1, D-105) serves instead the five pages of the
+// Phase 2 changed-page demonstration, numbered 9001 to 9005 (outside the
+// range of real BIP numbers) and labelled "SYNTHETIC DEMONSTRATION CONTENT"
+// in their title and body. Page 9003 in revision 1 is a Draft that requires
+// proposal 9001 and an activation threshold of 90 % of blocks; revision 2
+// (BENCH_EDITED=9003) is Final, requires nothing and needs 75 %. Without
+// BENCH_DEMO the site is byte-identical to the benchmark site.
 package benchsite
 
 import (
@@ -44,11 +52,15 @@ const (
 	MaxPages = 5000
 	// maxDelay bounds DelayMax: well below every fetch timeout.
 	maxDelay = 5 * time.Second
+	// DemoFirst and DemoPages: the demo mode's page numbers (D-105).
+	DemoFirst = 9001
+	DemoPages = 5
 )
 
 // Config is the benchmark site's content and timing.
 type Config struct {
-	Pages              int // documents /1/ .. /Pages/
+	Demo               bool // the changed-page demonstration's pages /9001/ .. /9005/
+	Pages              int  // documents /1/ .. /Pages/ (Demo: DemoPages)
 	DelayMin, DelayMax time.Duration
 	Edited             map[int]bool // served in revision 2
 	Removed            map[int]bool // 404, not on the home page
@@ -60,12 +72,19 @@ func Defaults() Config {
 		Edited: map[int]bool{}, Removed: map[int]bool{}}
 }
 
-// ConfigFromEnv reads BENCH_PAGES, BENCH_DELAY_MIN, BENCH_DELAY_MAX,
-// BENCH_EDITED and BENCH_REMOVED (comma-separated page numbers); unset
-// values keep their defaults.
+// ConfigFromEnv reads BENCH_DEMO ("1" for demo mode), BENCH_PAGES,
+// BENCH_DELAY_MIN, BENCH_DELAY_MAX, BENCH_EDITED and BENCH_REMOVED
+// (comma-separated page numbers); unset values keep their defaults.
 func ConfigFromEnv(getenv func(string) string) (Config, error) {
 	c := Defaults()
 	var err error
+	switch getenv("BENCH_DEMO") {
+	case "":
+	case "1":
+		c.Demo, c.Pages = true, DemoPages
+	default:
+		return Config{}, fmt.Errorf("BENCH_DEMO must be empty or 1, not %q", getenv("BENCH_DEMO"))
+	}
 	if v := getenv("BENCH_PAGES"); v != "" {
 		if c.Pages, err = strconv.Atoi(v); err != nil {
 			return Config{}, fmt.Errorf("BENCH_PAGES: %w", err)
@@ -110,17 +129,29 @@ func (c Config) Validate() error {
 	if c.Pages < 1 || c.Pages > MaxPages {
 		return fmt.Errorf("pages %d must be from 1 to %d", c.Pages, MaxPages)
 	}
+	if c.Demo && c.Pages != DemoPages {
+		return fmt.Errorf("demo mode serves exactly %d pages, not %d", DemoPages, c.Pages)
+	}
 	if c.DelayMin < 0 || c.DelayMax < c.DelayMin || c.DelayMax > maxDelay {
 		return fmt.Errorf("delays %s-%s must satisfy 0 <= min <= max <= %s", c.DelayMin, c.DelayMax, maxDelay)
 	}
+	first := c.first()
 	for _, set := range []map[int]bool{c.Edited, c.Removed} {
 		for n := range set {
-			if n < 1 || n > c.Pages {
-				return fmt.Errorf("page %d is not one of the %d pages", n, c.Pages)
+			if n < first || n >= first+c.Pages {
+				return fmt.Errorf("page %d is not one of the %d pages %d-%d", n, c.Pages, first, first+c.Pages-1)
 			}
 		}
 	}
 	return nil
+}
+
+// first is the number of the first page.
+func (c Config) first() int {
+	if c.Demo {
+		return DemoFirst
+	}
+	return 1
 }
 
 // Delay is the fixed response delay of path: DelayMin plus a share of the
@@ -159,7 +190,7 @@ func New(cfg Config) (*Site, error) {
 	}
 	s := &Site{cfg: cfg, pages: map[string]page{}}
 	listed := make([]int, 0, cfg.Pages)
-	for n := 1; n <= cfg.Pages; n++ {
+	for n := cfg.first(); n < cfg.first()+cfg.Pages; n++ {
 		if cfg.Removed[n] {
 			continue
 		}
@@ -168,17 +199,27 @@ func New(cfg Config) (*Site, error) {
 		if cfg.Edited[n] {
 			rev = 2
 		}
-		body, err := Page(n, cfg.Pages, rev)
+		var body []byte
+		var err error
+		if cfg.Demo {
+			body, err = DemoPage(n, rev)
+		} else {
+			body, err = Page(n, cfg.Pages, rev)
+		}
 		if err != nil {
 			return nil, err
 		}
 		s.pages["/"+strconv.Itoa(n)+"/"] = newPage(body, baseModified.AddDate(0, 0, rev-1))
 	}
-	var home bytes.Buffer
-	if err := homeTemplate.Execute(&home, listed); err != nil {
+	home := homeTemplate
+	if cfg.Demo {
+		home = demoHomeTemplate
+	}
+	var b bytes.Buffer
+	if err := home.Execute(&b, listed); err != nil {
 		return nil, err
 	}
-	s.pages["/"] = newPage(home.Bytes(), baseModified)
+	s.pages["/"] = newPage(b.Bytes(), baseModified)
 	return s, nil
 }
 
@@ -266,6 +307,99 @@ func Page(n, total, rev int) ([]byte, error) {
 	}
 	return b.Bytes(), nil
 }
+
+// demoTopics give each demo page one fact of its own; page 9003's is the
+// one the demonstration changes.
+var demoTopics = map[int]struct{ status, topic string }{
+	9001: {"Final", "Proposal 9001 defines version bit 7 as the signalling bit of synthetic demonstration upgrades."},
+	9002: {"Draft", "Proposal 9002 describes a synthetic fee estimation interface with three confidence levels."},
+	9003: {"", "Proposal 9003 defines the activation rule of the synthetic demonstration upgrade."},
+	9004: {"Withdrawn", "Proposal 9004 described a synthetic block size change and was withdrawn by its author."},
+	9005: {"Draft", "Proposal 9005 describes synthetic test vectors for the demonstration upgrade."},
+}
+
+type demoData struct {
+	N, Rev, Related                int
+	Status, Requires, Topic, Share string
+	Rules                          []int
+}
+
+// demoRules is the number of specification rules per demo page: enough text
+// for several chunks, so an edit of one section leaves the others' chunks
+// (and their cached embeddings and extractions) unchanged.
+const demoRules = 36
+
+// DemoPage returns demo page n (9001-9005) in revision 1 or 2 (D-105). Only
+// page 9003 differs between revisions: its status, its Requires line and
+// its activation threshold.
+func DemoPage(n, rev int) ([]byte, error) {
+	t, ok := demoTopics[n]
+	if !ok || rev < 1 || rev > 2 {
+		return nil, ErrNoPage
+	}
+	d := demoData{N: n, Rev: rev, Status: t.status, Topic: t.topic, Related: DemoFirst + (n-DemoFirst+1)%DemoPages}
+	for i := 1; i <= demoRules; i++ {
+		d.Rules = append(d.Rules, i)
+	}
+	if n == 9003 {
+		d.Status, d.Requires, d.Share = "Draft", "9001", "90"
+		if rev == 2 {
+			d.Status, d.Requires, d.Share = "Final", "", "75"
+		}
+	}
+	var b bytes.Buffer
+	if err := demoPageTemplate.Execute(&b, d); err != nil {
+		return nil, err
+	}
+	return b.Bytes(), nil
+}
+
+var demoHomeTemplate = template.Must(template.New("demo-home").Parse(`<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>SYNTHETIC DEMONSTRATION CONTENT - demonstration proposals</title></head>
+<body><header><nav><a href="/">Proposals</a></nav></header>
+<main><h1>Synthetic demonstration proposals</h1>
+<p>SYNTHETIC DEMONSTRATION CONTENT - not a real site and not real proposals. Generated locally for the Blockchain Governance Watch changed-page demonstration.</p>
+<ul>{{range .}}<li><a href="/{{.}}/">Proposal {{.}}</a></li>{{end}}</ul>
+</main></body></html>
+`))
+
+var demoPageTemplate = template.Must(template.New("demo-page").Parse(`<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>BIP {{.N}}: Synthetic demonstration proposal {{.N}} (SYNTHETIC DEMONSTRATION CONTENT)</title></head>
+<body>
+<header><nav><a href="/">Proposals</a></nav></header>
+<main><article>
+<pre><code>  BIP: {{.N}}
+  Layer: Consensus (soft fork)
+  Title: Synthetic demonstration proposal {{.N}}
+  Authors: Demonstration Author {{.N}} &lt;author{{.N}}@example.org&gt;
+  Status: {{.Status}}
+  Type: Specification
+  Created: 2026-12-01
+{{- if .Requires}}
+  Requires: {{.Requires}}
+{{- end}}
+</code></pre>
+<p>SYNTHETIC DEMONSTRATION CONTENT - not a real proposal. Generated locally for the Blockchain Governance Watch changed-page demonstration.</p>
+<h2>Abstract</h2>
+<p>{{.Topic}}</p>
+<h2>Specification</h2>
+<ul>
+<li>The proposal number {{.N}} is outside the range of real BIP numbers.</li>
+<li>The content is invented and served only on the local Docker network.</li>
+</ul>
+{{- range .Rules}}
+<p>Rule {{.}} of proposal {{$.N}}: a demonstration node that receives message type {{.}} checks its length, its version field and its checksum before relaying it; a message that fails any check is dropped, counted in the node's statistics and never relayed to other peers.</p>
+{{- end}}
+{{- if .Share}}
+<h2>Activation</h2>
+<p>Activation of proposal {{.N}} requires {{.Share}} % of blocks in a 2016-block retarget period to signal readiness.</p>
+{{- end}}
+<h2>References</h2>
+<p>Related: <a href="/{{.Related}}/">proposal {{.Related}}</a>.</p>
+</article></main>
+<footer><p>Synthetic demonstration content.</p></footer>
+</body></html>
+`))
 
 var homeTemplate = template.Must(template.New("home").Parse(`<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><title>Synthetic benchmark proposals</title></head>

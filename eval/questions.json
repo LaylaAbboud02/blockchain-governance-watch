@@ -1,0 +1,3936 @@
+{
+  "dataset": "blockchain-governance-watch-phase2-eval",
+  "status": "OWNER VERIFIED — approved revisions applied; frozen for comparative evaluation, pending repository integration checks",
+  "corpus_snapshot": {
+    "selection": "latest non-removed document_versions of sites bips, forkcast, bitcointalk",
+    "sites": {
+      "bips": {
+        "documents": 217,
+        "max_version_id": 220,
+        "latest_crawled_at": "2026-11-27T20:54:11.932458+00:00"
+      },
+      "bitcointalk": {
+        "documents": 535,
+        "max_version_id": 763,
+        "latest_crawled_at": "2026-12-01T10:29:55.811878+00:00"
+      },
+      "forkcast": {
+        "documents": 118,
+        "max_version_id": 883,
+        "latest_crawled_at": "2026-12-02T12:04:41.137724+00:00"
+      }
+    },
+    "referenced_version_ids": [
+      4,
+      5,
+      7,
+      8,
+      43,
+      74,
+      86,
+      105,
+      114,
+      167,
+      168,
+      173,
+      176,
+      178,
+      180,
+      186,
+      187,
+      188,
+      189,
+      190,
+      191,
+      193,
+      194,
+      195,
+      196,
+      197,
+      199,
+      200,
+      202,
+      203,
+      204,
+      217,
+      218,
+      219,
+      241,
+      260,
+      261,
+      301,
+      312,
+      333,
+      365,
+      376,
+      377,
+      395,
+      406,
+      409,
+      418,
+      428,
+      434,
+      440,
+      513,
+      519,
+      529,
+      614,
+      631,
+      767,
+      769,
+      771,
+      774,
+      778,
+      780,
+      782,
+      786,
+      792,
+      796,
+      820,
+      835,
+      844,
+      851
+    ],
+    "snapshot_sha256": "fa1fe1df2a83a4ef2152795fe6a00889e456120f9f632e16e6ab019ee35bbf23"
+  },
+  "questions": [
+    {
+      "id": "Q01",
+      "category": "single_fact",
+      "question": "According to the Deployment section of BIP 110, what miner signalling threshold does activation require, and for how long do the new rules stay active after activation?",
+      "expected_answer": "BIP 110 requires 1109 of 2016 blocks (55%) to signal, and its rules stay active for 52416 blocks (about one year) after activation.",
+      "expected_facts": [
+        {
+          "id": "F1",
+          "fact": "Signalling threshold is 1109/2016 blocks (55%)."
+        },
+        {
+          "id": "F2",
+          "fact": "active_duration is 52416 blocks (~1 year after activation)."
+        }
+      ],
+      "answerable": true,
+      "expected_sources": [
+        "https://bips.dev/110/"
+      ],
+      "supporting_evidence": [
+        {
+          "source_url": "https://bips.dev/110/",
+          "document_version_id": 86,
+          "version": 1,
+          "content_hash": "110c76d5c78ca6d990cf1d5987808d0163c2fc4f57ea54990f48d806c212eb84",
+          "location": {
+            "heading_path": [
+              "Deployment"
+            ],
+            "block_index": 122,
+            "block_type": "list"
+          },
+          "passage": "…2025) | timeout: NO_TIMEOUT | min_activation_height: 0 | max_activation_height: 965664 (~September 1, 2026) | active_duration: 52416 blocks (~1 year after activation) | threshold: 1109/2016 (55%)",
+          "provenance": "spec_text",
+          "supports": [
+            "F1",
+            "F2"
+          ]
+        }
+      ],
+      "difficulty": "medium",
+      "sites": [
+        "bips"
+      ],
+      "ontology_relations": [],
+      "manual_verification": {
+        "status": "owner_accepted",
+        "method": "Owner reviewed evidence and approved in chat, rounds 1–4."
+      }
+    },
+    {
+      "id": "Q02",
+      "category": "single_fact",
+      "question": "In BIP 350 (Bech32m), what constant replaces the constant 1 that Bech32 XORs into its checksum?",
+      "expected_answer": "0x2bc830a3.",
+      "expected_facts": [
+        {
+          "id": "F1",
+          "fact": "Bech32m replaces the constant 1 with 0x2bc830a3."
+        }
+      ],
+      "answerable": true,
+      "expected_sources": [
+        "https://bips.dev/350/"
+      ],
+      "supporting_evidence": [
+        {
+          "source_url": "https://bips.dev/350/",
+          "document_version_id": 176,
+          "version": 1,
+          "content_hash": "afcd1d1e2f834af7c3deaf96c9757eebb61c4771608e0f1425c65f34502ed6f6",
+          "location": {
+            "heading_path": [
+              "Specification",
+              "Bech32m"
+            ],
+            "block_index": 12,
+            "block_type": "paragraph"
+          },
+          "passage": "Bech32m modifies the checksum of the Bech32 specification, replacing the constant 1 that is xored into the checksum at the end with 0x2bc830a3. The resulting checksum verification and creation algorithm (in Python, cf. the code in Bech32 section):",
+          "provenance": "spec_text",
+          "supports": [
+            "F1"
+          ]
+        }
+      ],
+      "difficulty": "easy",
+      "sites": [
+        "bips"
+      ],
+      "ontology_relations": [],
+      "manual_verification": {
+        "status": "owner_accepted",
+        "method": "Owner reviewed evidence and approved in chat, rounds 1–4."
+      }
+    },
+    {
+      "id": "Q03",
+      "category": "single_fact",
+      "question": "What Status, Type and Layer does the bips.dev preamble give for BIP 54 (Consensus Cleanup)?",
+      "expected_answer": "Status Complete, Type Specification, Layer Consensus (soft fork).",
+      "expected_facts": [
+        {
+          "id": "F1",
+          "fact": "Status: Complete."
+        },
+        {
+          "id": "F2",
+          "fact": "Type: Specification."
+        },
+        {
+          "id": "F3",
+          "fact": "Layer: Consensus (soft fork)."
+        }
+      ],
+      "answerable": true,
+      "expected_sources": [
+        "https://bips.dev/54/"
+      ],
+      "supporting_evidence": [
+        {
+          "source_url": "https://bips.dev/54/",
+          "document_version_id": 43,
+          "version": 1,
+          "content_hash": "a6780105072972e7d09c8b11833e82635a07965fbc0dddc5981aa1c580227d99",
+          "location": {
+            "field": "fields.status"
+          },
+          "passage": "Complete",
+          "provenance": "structured_metadata",
+          "supports": [
+            "F1"
+          ]
+        },
+        {
+          "source_url": "https://bips.dev/54/",
+          "document_version_id": 43,
+          "version": 1,
+          "content_hash": "a6780105072972e7d09c8b11833e82635a07965fbc0dddc5981aa1c580227d99",
+          "location": {
+            "field": "fields.type"
+          },
+          "passage": "Specification",
+          "provenance": "structured_metadata",
+          "supports": [
+            "F2"
+          ]
+        },
+        {
+          "source_url": "https://bips.dev/54/",
+          "document_version_id": 43,
+          "version": 1,
+          "content_hash": "a6780105072972e7d09c8b11833e82635a07965fbc0dddc5981aa1c580227d99",
+          "location": {
+            "field": "fields.layer"
+          },
+          "passage": "Consensus (soft fork)",
+          "provenance": "structured_metadata",
+          "supports": [
+            "F3"
+          ]
+        }
+      ],
+      "difficulty": "easy",
+      "sites": [
+        "bips"
+      ],
+      "ontology_relations": [],
+      "manual_verification": {
+        "status": "owner_accepted",
+        "method": "Owner reviewed evidence and approved in chat, rounds 1–4."
+      }
+    },
+    {
+      "id": "Q04",
+      "category": "single_fact",
+      "question": "According to BIP 95, what proof-of-work limit does Testnet 5 use, and what approximate minimum difficulty does it correspond to?",
+      "expected_answer": "The proof-of-work limit (maximum target) is 0x1a0fffff in compact nBits encoding, corresponding to a minimum difficulty of approximately 1,000,000.",
+      "expected_facts": [
+        {
+          "id": "F1",
+          "fact": "Proof-of-work limit is 0x1a0fffff (compact encoding, nBits)."
+        },
+        {
+          "id": "F2",
+          "fact": "Minimum difficulty is approximately 1,000,000."
+        }
+      ],
+      "answerable": true,
+      "expected_sources": [
+        "https://bips.dev/95/"
+      ],
+      "supporting_evidence": [
+        {
+          "source_url": "https://bips.dev/95/",
+          "document_version_id": 74,
+          "version": 1,
+          "content_hash": "26cd7d152bf748bedc265f25382e0239e9589d1f03229930b8c7e3dd2f382786",
+          "location": {
+            "heading_path": [
+              "Specification",
+              "Minimum Difficulty"
+            ],
+            "block_index": 15,
+            "block_type": "paragraph"
+          },
+          "passage": "The proof-of-work limit (the maximum target) is 0x1a0fffff in compact encoding (nBits), corresponding to a minimum difficulty of approximately 1,000,000.",
+          "provenance": "spec_text",
+          "supports": [
+            "F1",
+            "F2"
+          ]
+        }
+      ],
+      "difficulty": "medium",
+      "sites": [
+        "bips"
+      ],
+      "ontology_relations": [],
+      "manual_verification": {
+        "status": "owner_accepted",
+        "method": "Owner reviewed evidence and approved in chat, rounds 1–4."
+      }
+    },
+    {
+      "id": "Q05",
+      "category": "single_fact",
+      "question": "Which EIP was selected as the Hegota consensus-layer headliner during ACDC #175, and what inclusion stage did Forkcast’s AI-generated Decisions summary report?",
+      "expected_answer": "EIP-7805 (FOCIL) was selected as the headliner. Forkcast’s Decisions summary reports SFI. The transcript expresses uncertainty about that stage, and the Action Items section mentions creating a CFI pull request. The precise inclusion stage is not independently confirmed.",
+      "expected_facts": [
+        {
+          "id": "F2",
+          "fact": "EIP-7805 (FOCIL) was selected as Hegota headliner."
+        },
+        {
+          "id": "F3",
+          "fact": "AI-generated Decisions summary reports SFI; transcript is tentative and the Action Items section mentions a CFI PR. Do not claim independently confirmed SFI."
+        }
+      ],
+      "answerable": true,
+      "expected_sources": [
+        "https://forkcast.org/calls/acdc/175/"
+      ],
+      "supporting_evidence": [
+        {
+          "source_url": "https://forkcast.org/calls/acdc/175/",
+          "document_version_id": 835,
+          "version": 1,
+          "content_hash": "581bcf32d1ddbf59fabdfdfa19902ef730b999256d488a4f03a34b37165b72fa",
+          "location": {
+            "field": "fields.call_date"
+          },
+          "passage": "2026-02-19",
+          "provenance": "structured_metadata",
+          "supports": [
+            "F1"
+          ]
+        },
+        {
+          "source_url": "https://forkcast.org/calls/acdc/175/",
+          "document_version_id": 835,
+          "version": 1,
+          "content_hash": "581bcf32d1ddbf59fabdfdfa19902ef730b999256d488a4f03a34b37165b72fa",
+          "location": {
+            "heading_path": [
+              "Summary (AI-generated by Forkcast)",
+              "Decisions"
+            ],
+            "block_index": 8,
+            "block_type": "list"
+          },
+          "passage": "EIP-7805 selected as Headliner; moved to SFI for Hegotá00:13:24 | 2D PeerDAS partial reconstruction proposal DFI'd for Hegotá00:14:04",
+          "provenance": "editorial_ai",
+          "supports": [
+            "F2",
+            "F3"
+          ]
+        },
+        {
+          "source_url": "https://forkcast.org/calls/acdc/175/",
+          "document_version_id": 835,
+          "version": 1,
+          "content_hash": "581bcf32d1ddbf59fabdfdfa19902ef730b999256d488a4f03a34b37165b72fa",
+          "location": {
+            "heading_path": [
+              "Transcript"
+            ],
+            "block_index": 29,
+            "block_type": "paragraph"
+          },
+          "passage": "FOCIL will be the headliner on the CL side for Hegota. I will triple check the process, just to make sure I don't do anything, incorrect here, but I believe that means we SFI FOCIL for Hegota. And then we would DFI, this 2D PeerDAS proposal for now. Yeah",
+          "provenance": "transcript",
+          "supports": [
+            "F2",
+            "F3"
+          ]
+        },
+        {
+          "source_url": "https://forkcast.org/calls/acdc/175/",
+          "document_version_id": 835,
+          "version": 1,
+          "content_hash": "581bcf32d1ddbf59fabdfdfa19902ef730b999256d488a4f03a34b37165b72fa",
+          "location": {
+            "heading_path": [
+              "Summary (AI-generated by Forkcast)",
+              "Action Items"
+            ],
+            "block_index": 10,
+            "block_type": "list"
+          },
+          "passage": "Justin Traglia: Rename EIP-7805 to Heze after consensus-specs PR merge00:14:13 | stokes: Create CFI PR for FOCIL as Hegotá headliner00:15:28",
+          "provenance": "editorial_ai",
+          "supports": [
+            "F3"
+          ]
+        }
+      ],
+      "difficulty": "medium",
+      "sites": [
+        "forkcast"
+      ],
+      "ontology_relations": [
+        "TARGETS"
+      ],
+      "verification_notes": "Approved: attribute SFI to summary; acknowledge uncertainty and CFI action item.",
+      "optional_facts": [
+        {
+          "id": "F1",
+          "fact": "The 2026-02-19 ACDC call is ACDC #175."
+        }
+      ],
+      "manual_verification": {
+        "status": "owner_approved_revision",
+        "method": "Owner reviewed evidence and approved in chat, rounds 1–4.",
+        "revision": "Qualify the reported SFI stage; retain uncertainty and conflicting CFI action item."
+      }
+    },
+    {
+      "id": "Q06",
+      "category": "single_fact",
+      "question": "According to the Decisions summary of ACDC #192, at what epoch and time is the Hoodi Glamsterdam upgrade set?",
+      "expected_answer": "Epoch 143616, December 15, 2026 at 19:12 UTC (AI-generated Forkcast summary of ACDC #192, held 2026-11-26).",
+      "expected_facts": [
+        {
+          "id": "F1",
+          "fact": "Hoodi Glamsterdam upgrade epoch 143616."
+        },
+        {
+          "id": "F2",
+          "fact": "December 15, 2026 at 19:12 UTC."
+        }
+      ],
+      "answerable": true,
+      "expected_sources": [
+        "https://forkcast.org/calls/acdc/192/"
+      ],
+      "supporting_evidence": [
+        {
+          "source_url": "https://forkcast.org/calls/acdc/192/",
+          "document_version_id": 767,
+          "version": 2,
+          "content_hash": "39595baa9eaf270cbd886b6d8112b2dc5179d150730cdf799aca47e4279443da",
+          "location": {
+            "heading_path": [
+              "Summary (AI-generated by Forkcast)",
+              "Decisions"
+            ],
+            "block_index": 8,
+            "block_type": "list"
+          },
+          "passage": "…yload block-hash verification) for Glamsterdam over PR 5820; a cleaner fix may be revisited in Heze00:38:36 | Hoodi Glamsterdam upgrade set for Epoch 143616, December 15, 2026 at 19:12 UTC00:43:13 | No decision on FOCIL today; status quo (SFI headliner) holds until…",
+          "provenance": "editorial_ai",
+          "supports": [
+            "F1",
+            "F2"
+          ]
+        }
+      ],
+      "difficulty": "easy",
+      "sites": [
+        "forkcast"
+      ],
+      "ontology_relations": [],
+      "verification_notes": "Earlier calls planned Hoodi for Oct 26, 2026 (epoch 132352; ACDC 185, ACDT 101). The question pins ACDC #192 to avoid ambiguity.",
+      "manual_verification": {
+        "status": "owner_accepted",
+        "method": "Owner reviewed evidence and approved in chat, rounds 1–4."
+      }
+    },
+    {
+      "id": "Q07",
+      "category": "single_fact",
+      "question": "In the ACDC #192 transcript, which hash function did Kevaundray Wedderburn say had been proposed for Ethereum's hash-based cryptography, and which signature schemes did he name for the consensus layer and the execution layer?",
+      "expected_answer": "Keccak256. He named leanXMSS as the CL signature scheme and leanSPHINCS as the EL signature scheme (leanVM is also covered).",
+      "expected_facts": [
+        {
+          "id": "F1",
+          "fact": "Proposed hash function: Keccak256."
+        },
+        {
+          "id": "F2",
+          "fact": "CL signature scheme: leanXMSS."
+        },
+        {
+          "id": "F3",
+          "fact": "EL signature scheme: leanSPHINCS."
+        }
+      ],
+      "answerable": true,
+      "expected_sources": [
+        "https://forkcast.org/calls/acdc/192/"
+      ],
+      "supporting_evidence": [
+        {
+          "source_url": "https://forkcast.org/calls/acdc/192/",
+          "document_version_id": 767,
+          "version": 2,
+          "content_hash": "39595baa9eaf270cbd886b6d8112b2dc5179d150730cdf799aca47e4279443da",
+          "location": {
+            "heading_path": [
+              "Transcript"
+            ],
+            "block_index": 134,
+            "block_type": "paragraph"
+          },
+          "passage": "[01:37:41] Kevaundray Wedderburn: Okay, so we put out a post recently that is proposing to use Keccak256 as the hash function for our hash-based cryptography. So this will include leanVM, but also leanXMSS, which is the signature scheme on the CL, and leanSPHINCS, which is the signature scheme on the EL.",
+          "provenance": "transcript",
+          "supports": [
+            "F1",
+            "F2",
+            "F3"
+          ]
+        }
+      ],
+      "difficulty": "medium",
+      "sites": [
+        "forkcast"
+      ],
+      "ontology_relations": [],
+      "manual_verification": {
+        "status": "owner_approved_revision",
+        "method": "Owner reviewed evidence and approved in chat, rounds 1–4.",
+        "revision": "Extend transcript evidence to include both signature schemes."
+      }
+    },
+    {
+      "id": "Q08",
+      "category": "single_fact",
+      "question": "Who started the BitcoinTalk topic 'BIP 110: Reduced Data Temporary Softfork', when, and how much of the topic does the corpus contain?",
+      "expected_answer": "ABCbits started it on October 28, 2025, 08:29:11 AM. The topic has 3 pages, and the corpus holds only the first page (20 posts), so the stored thread is incomplete.",
+      "expected_facts": [
+        {
+          "id": "F1",
+          "fact": "Topic starter: ABCbits."
+        },
+        {
+          "id": "F2",
+          "fact": "First post: October 28, 2025, 08:29:11 AM."
+        },
+        {
+          "id": "F3",
+          "fact": "Topic has 3 pages; only page 1 (20 posts) is stored; thread_complete = false."
+        }
+      ],
+      "answerable": true,
+      "expected_sources": [
+        "https://bitcointalk.org/index.php?topic=5563694.0"
+      ],
+      "supporting_evidence": [
+        {
+          "source_url": "https://bitcointalk.org/index.php?topic=5563694.0",
+          "document_version_id": 434,
+          "version": 1,
+          "content_hash": "422d48a5d24d2e80a3db20c2353ec4bee93d2859dcd5174911030b898dc966ab",
+          "location": {
+            "field": "fields.author"
+          },
+          "passage": "ABCbits",
+          "provenance": "structured_metadata",
+          "supports": [
+            "F1"
+          ]
+        },
+        {
+          "source_url": "https://bitcointalk.org/index.php?topic=5563694.0",
+          "document_version_id": 434,
+          "version": 1,
+          "content_hash": "422d48a5d24d2e80a3db20c2353ec4bee93d2859dcd5174911030b898dc966ab",
+          "location": {
+            "field": "fields.posted"
+          },
+          "passage": "October 28, 2025, 08:29:11 AM",
+          "provenance": "structured_metadata",
+          "supports": [
+            "F2"
+          ]
+        },
+        {
+          "source_url": "https://bitcointalk.org/index.php?topic=5563694.0",
+          "document_version_id": 434,
+          "version": 1,
+          "content_hash": "422d48a5d24d2e80a3db20c2353ec4bee93d2859dcd5174911030b898dc966ab",
+          "location": {
+            "field": "fields.topic_pages"
+          },
+          "passage": "3",
+          "provenance": "structured_metadata",
+          "supports": [
+            "F3"
+          ]
+        },
+        {
+          "source_url": "https://bitcointalk.org/index.php?topic=5563694.0",
+          "document_version_id": 434,
+          "version": 1,
+          "content_hash": "422d48a5d24d2e80a3db20c2353ec4bee93d2859dcd5174911030b898dc966ab",
+          "location": {
+            "field": "fields.posts"
+          },
+          "passage": "20",
+          "provenance": "structured_metadata",
+          "supports": [
+            "F3"
+          ]
+        },
+        {
+          "source_url": "https://bitcointalk.org/index.php?topic=5563694.0",
+          "document_version_id": 434,
+          "version": 1,
+          "content_hash": "422d48a5d24d2e80a3db20c2353ec4bee93d2859dcd5174911030b898dc966ab",
+          "location": {
+            "field": "fields.thread_complete"
+          },
+          "passage": "false",
+          "provenance": "structured_metadata",
+          "supports": [
+            "F3"
+          ]
+        }
+      ],
+      "difficulty": "easy",
+      "sites": [
+        "bitcointalk"
+      ],
+      "ontology_relations": [],
+      "manual_verification": {
+        "status": "owner_accepted",
+        "method": "Owner reviewed evidence and approved in chat, rounds 1–4."
+      }
+    },
+    {
+      "id": "Q09",
+      "category": "single_fact",
+      "question": "In the BitcoinTalk topic 'Where can I see nodes that signal for BIP 110', which user first posted links for BIP 110 signalling statistics and possible outcomes, and what were the two links?",
+      "expected_answer": "ertil (Post 2) posted https://wickedsmartbitcoin.com/bip110_signaling for statistics and https://forkalicious.supertestnet.org/ for possible outcomes. Karl_3000 and ABCbits later quoted these links, but they are ertil's.",
+      "expected_facts": [
+        {
+          "id": "F1",
+          "fact": "The links were first posted by ertil (Post 2)."
+        },
+        {
+          "id": "F2",
+          "fact": "Statistics: wickedsmartbitcoin.com/bip110_signaling."
+        },
+        {
+          "id": "F3",
+          "fact": "Possible outcomes: forkalicious.supertestnet.org."
+        }
+      ],
+      "answerable": true,
+      "expected_sources": [
+        "https://bitcointalk.org/index.php?topic=5583901.0"
+      ],
+      "supporting_evidence": [
+        {
+          "source_url": "https://bitcointalk.org/index.php?topic=5583901.0",
+          "document_version_id": 312,
+          "version": 1,
+          "content_hash": "5975e410fa1bddf80065237b7402adf76bb68317c176b8051d84cb78a376d433",
+          "location": {
+            "heading_path": [
+              "Post 2 by ertil, May 24, 2026, 04:52:23 PM"
+            ],
+            "block_index": 3,
+            "block_type": "paragraph"
+          },
+          "passage": "Some statistics: https://wickedsmartbitcoin.com/bip110_signaling Possible outcomes: https://forkalicious.supertestnet.org/",
+          "provenance": "forum_post",
+          "supports": [
+            "F1",
+            "F2",
+            "F3"
+          ]
+        }
+      ],
+      "difficulty": "medium",
+      "sites": [
+        "bitcointalk"
+      ],
+      "ontology_relations": [],
+      "verification_notes": "Tests quote attribution: the same links appear inside quote blocks in posts by Karl_3000 and ABCbits.",
+      "manual_verification": {
+        "status": "owner_accepted",
+        "method": "Owner reviewed evidence and approved in chat, rounds 1–4."
+      }
+    },
+    {
+      "id": "Q10",
+      "category": "single_fact",
+      "question": "In the BitcoinTalk topic 'BIP352 (Silent Payments) scaling bottleneck for automated nodes', what problem did the opening post report, and where did BattleDog suggest running the scanner?",
+      "expected_answer": "CryptoVoyager24 reported that Silent Payments scanning maxed the server CPU at 100% on curve calculations and froze the node when 3 or 4 blocks arrived at once, so regular zero-conf payments were missed. BattleDog suggested running the scanner as a separate process, preferably in Rust or C++ with libsecp256k1, consuming transaction and block data as a stream instead of repeatedly polling RPC. These are forum statements, not established facts.",
+      "expected_facts": [
+        {
+          "id": "F1",
+          "fact": "Opening post: CPU stuck at 100% on curve calculations; node freezes when 3-4 blocks arrive; zero-conf payments missed."
+        },
+        {
+          "id": "F2",
+          "fact": "BattleDog: separate scanner process, preferably Rust or C++ with libsecp256k1, consuming data as a stream rather than polling RPC."
+        }
+      ],
+      "answerable": true,
+      "expected_sources": [
+        "https://bitcointalk.org/index.php?topic=5577991.0"
+      ],
+      "supporting_evidence": [
+        {
+          "source_url": "https://bitcointalk.org/index.php?topic=5577991.0",
+          "document_version_id": 428,
+          "version": 1,
+          "content_hash": "de2be3bd47a25e4a1b4a725d126a201118e5c9a62166a1a03a7433996918e3da",
+          "location": {
+            "heading_path": [
+              "Post 1 by CryptoVoyager24, March 21, 2026, 04:31:19 AM"
+            ],
+            "block_index": 1,
+            "block_type": "paragraph"
+          },
+          "passage": "…e tweak. the math just nukes the python script. When 3 or 4 blocks drop at once the node straight up freezes. cpu is stuck at 100 percent doing curve calculations so we miss regular zero-conf payments. Is there a better way to scale the view key s…",
+          "provenance": "forum_post",
+          "supports": [
+            "F1"
+          ]
+        },
+        {
+          "source_url": "https://bitcointalk.org/index.php?topic=5577991.0",
+          "document_version_id": 428,
+          "version": 1,
+          "content_hash": "de2be3bd47a25e4a1b4a725d126a201118e5c9a62166a1a03a7433996918e3da",
+          "location": {
+            "heading_path": [
+              "Post 2 by BattleDog, March 28, 2026, 09:26:22 PM"
+            ],
+            "block_index": 3,
+            "block_type": "paragraph"
+          },
+          "passage": "…eceiver logic goes to die. If you are handling real traffic, the scanner wants to live in a separate process, preferably Rust or C++ with libsecp256k1 doing the ugly lifting, and it should consume tx/block data as a stream, not by repeatedly poking RPC. What u…",
+          "provenance": "forum_post",
+          "supports": [
+            "F2"
+          ]
+        }
+      ],
+      "difficulty": "medium",
+      "sites": [
+        "bitcointalk"
+      ],
+      "ontology_relations": [],
+      "manual_verification": {
+        "status": "owner_accepted",
+        "method": "Owner reviewed evidence and approved in chat, rounds 1–4."
+      }
+    },
+    {
+      "id": "Q11",
+      "category": "multi_source",
+      "question": "BIP 360 is titled “Pay-to-Merkle-Root (P2MR)” in the corpus. What output-type name did the original June 2025 text of the opening post of the BitcoinTalk topic “Is the proposed BIP 360 the correct way to achieve quantum attack resistance?” use, and what does the stored BIP 360 say P2MR removes compared with P2TR?",
+      "expected_answer": "The original June 2025 forum text described Pay to Quantum Resistant Hash (P2QRH); a later edit acknowledges the change to P2MR. The stored BIP 360 proposes P2MR via a soft fork and removes the P2TR key path spend by omitting the internal key and tap tweak step.",
+      "expected_facts": [
+        {
+          "id": "F1",
+          "fact": "Original text of the forum opening post names Pay to Quantum Resistant Hash (P2QRH), distinct from its later edit."
+        },
+        {
+          "id": "F2",
+          "fact": "BIP 360 (current title P2MR) proposes a new output type via soft fork."
+        },
+        {
+          "id": "F3",
+          "fact": "P2MR removes the P2TR key path spend (no internal key, no tap tweak) for quantum resistance."
+        }
+      ],
+      "answerable": true,
+      "expected_sources": [
+        "https://bips.dev/360/",
+        "https://bitcointalk.org/index.php?topic=5546090.0"
+      ],
+      "supporting_evidence": [
+        {
+          "source_url": "https://bitcointalk.org/index.php?topic=5546090.0",
+          "document_version_id": 261,
+          "version": 1,
+          "content_hash": "181597f2f6adc1ade01195b6620e85fde35184f32dda871cdfe75edb67b87681",
+          "location": {
+            "heading_path": [
+              "Post 1 by d5000, June 07, 2025, 05:23:59 PM"
+            ],
+            "block_index": 1,
+            "block_type": "paragraph"
+          },
+          "passage": "…project called QuBit, which will propose more related BIPs in the future. The BIP proposes a new output type, Pay to Quantum Resistant Hash (P2QRH). Basically, you could create a new set of quantum resistant addresses starting with bc1r. Initially…",
+          "provenance": "forum_post",
+          "supports": [
+            "F1"
+          ]
+        },
+        {
+          "source_url": "https://bips.dev/360/",
+          "document_version_id": 180,
+          "version": 1,
+          "content_hash": "c22ec33a18444fded5de030528ea1fe2ce7f55483266a54e5ac7b658a5939cfa",
+          "location": {
+            "heading_path": [
+              "Introduction",
+              "Abstract"
+            ],
+            "block_index": 2,
+            "block_type": "paragraph"
+          },
+          "passage": "This document proposes a new output type: Pay-to-Merkle-Root (P2MR), via a soft fork. P2MR outputs operate with nearly the same functionality as P2TR (Pay-to-Taproot) out…",
+          "provenance": "spec_text",
+          "supports": [
+            "F2",
+            "F3"
+          ]
+        },
+        {
+          "source_url": "https://bips.dev/360/",
+          "document_version_id": 180,
+          "version": 1,
+          "content_hash": "c22ec33a18444fded5de030528ea1fe2ce7f55483266a54e5ac7b658a5939cfa",
+          "location": {
+            "heading_path": [
+              "Specification"
+            ],
+            "block_index": 60,
+            "block_type": "paragraph"
+          },
+          "passage": "A P2MR output is similar to a P2TR output (as defined in BIP 341); however, unlike P2TR outputs, we disable the key path spend for the benefit of quantum resistance by omitting the internal key and the tap tweak step. A P2MR output is then a SegWit version 2 byte followed b…",
+          "provenance": "spec_text",
+          "supports": [
+            "F3"
+          ]
+        },
+        {
+          "source_url": "https://bitcointalk.org/index.php?topic=5546090.0",
+          "document_version_id": 261,
+          "version": 1,
+          "content_hash": "181597f2f6adc1ade01195b6620e85fde35184f32dda871cdfe75edb67b87681",
+          "location": {
+            "heading_path": [
+              "Post 1 by d5000, June 07, 2025, 05:23:59 PM"
+            ],
+            "block_index": 1,
+            "block_type": "paragraph"
+          },
+          "passage": "BIP-360 has now been accepted as a draft but it has been changed substantially. It now does not provide complete quantum attack resistance, but instead a mechanism called P2MR to create Taproot scripts easily without exposing the key path, which is quantum vulnerable.",
+          "provenance": "forum_post",
+          "supports": [
+            "F1"
+          ],
+          "note": "Later edit; original name is supported by the other evidence from the same block."
+        }
+      ],
+      "difficulty": "medium",
+      "sites": [
+        "bips",
+        "bitcointalk"
+      ],
+      "ontology_relations": [
+        "DISCUSSES"
+      ],
+      "verification_notes": "Checks the proposal rename (P2QRH → P2MR). Confirm the exact abbreviation in the forum post.",
+      "manual_verification": {
+        "status": "owner_approved_revision",
+        "method": "Owner reviewed evidence and approved in chat, rounds 1–4.",
+        "revision": "Clarify original forum text versus later edit."
+      }
+    },
+    {
+      "id": "Q12",
+      "category": "multi_source",
+      "question": "According to its changelog, when and why was BIP 110 marked Closed? And according to athanred in the BitcoinTalk topic 'A question on the BIP110 chain and lack of replay protection', how can a user keep transactions from being replayed on the BIP 110 chain?",
+      "expected_answer": "BIP 110 v1.0.1 marked it Closed on August 9, 2026, following a chain split with stalled mining. In response to a quoted question, athanred said that a transaction valid on Bitcoin but invalid on BIP 110 would not be replayed there. The participant also said one correctly split coin as an input makes all outputs split, subject to their caveat that a miner might create identical coinbase transactions on both chains and reunite them. These are attributed forum claims, not independently verified advice.",
+      "expected_facts": [
+        {
+          "id": "F1",
+          "fact": "BIP 110 v1.0.1 (2026-08-09): marked Closed following a chain split with stalled mining."
+        },
+        {
+          "id": "F2",
+          "fact": "athanred: a transaction valid on Bitcoin but invalid on BIP 110 would not be replayed there."
+        },
+        {
+          "id": "F3",
+          "fact": "athanred: one correctly split coin as input splits outputs, with the caveat about identical coinbase transactions reuniting them."
+        }
+      ],
+      "answerable": true,
+      "expected_sources": [
+        "https://bips.dev/110/",
+        "https://bitcointalk.org/index.php?topic=5592864.0"
+      ],
+      "supporting_evidence": [
+        {
+          "source_url": "https://bips.dev/110/",
+          "document_version_id": 86,
+          "version": 1,
+          "content_hash": "110c76d5c78ca6d990cf1d5987808d0163c2fc4f57ea54990f48d806c212eb84",
+          "location": {
+            "heading_path": [
+              "Changelog"
+            ],
+            "block_index": 135,
+            "block_type": "list"
+          },
+          "passage": "1.0.1 (2026-08-09): Mark as Closed, following a chain split with stalled mining | 1.0.0 (2026-06-25): Advance to Complete | 0.0.4 (2026-02-04):…",
+          "provenance": "spec_text",
+          "supports": [
+            "F1"
+          ]
+        },
+        {
+          "source_url": "https://bitcointalk.org/index.php?topic=5592864.0",
+          "document_version_id": 301,
+          "version": 1,
+          "content_hash": "c974ca59998903afa9f6f698ecd45d682715f0a80e78236fcc4a45dbf092651a",
+          "location": {
+            "heading_path": [
+              "Post 4 by athanred, September 01, 2026, 06:29:59 AM"
+            ],
+            "block_index": 13,
+            "block_type": "paragraph"
+          },
+          "passage": "Then, your transaction won't be replayed. It is as simple as that, and I already splitted my coins on August 8th, to demonstrate publicly, that it can…",
+          "provenance": "forum_post",
+          "supports": [
+            "F2"
+          ]
+        },
+        {
+          "source_url": "https://bitcointalk.org/index.php?topic=5592864.0",
+          "document_version_id": 301,
+          "version": 1,
+          "content_hash": "c974ca59998903afa9f6f698ecd45d682715f0a80e78236fcc4a45dbf092651a",
+          "location": {
+            "heading_path": [
+              "Post 4 by athanred, September 01, 2026, 06:29:59 AM"
+            ],
+            "block_index": 12,
+            "block_type": "quote"
+          },
+          "passage": "what happens if I create a valid transaction on the Bitcoin chain but invalid on BIP110",
+          "provenance": "forum_quote",
+          "supports": [
+            "F2"
+          ]
+        },
+        {
+          "source_url": "https://bitcointalk.org/index.php?topic=5592864.0",
+          "document_version_id": 301,
+          "version": 1,
+          "content_hash": "c974ca59998903afa9f6f698ecd45d682715f0a80e78236fcc4a45dbf092651a",
+          "location": {
+            "heading_path": [
+              "Post 4 by athanred, September 01, 2026, 06:29:59 AM"
+            ],
+            "block_index": 16,
+            "block_type": "paragraph"
+          },
+          "passage": "If you have correctly splitted coins, then they will remain splitted. Unless some miner will take an effort, to make identical coinbase transaction on both chains, and re-unite them, which is hard to do, and probably nobody would try it. Which means, that once your splitted coin touches any other unsplitted ones, everything within a given transaction will be splitted correctly. If you have a transaction, making 100 new outputs, and you include just a single splitted coin as your input, then all 100 outputs are splitted correctly, and won't be replayed on their chain.",
+          "provenance": "forum_post",
+          "supports": [
+            "F3"
+          ]
+        }
+      ],
+      "difficulty": "medium",
+      "sites": [
+        "bips",
+        "bitcointalk"
+      ],
+      "ontology_relations": [
+        "DISCUSSES"
+      ],
+      "verification_notes": "The opening post of this topic contains unverified allegations about named people. The question avoids them; do not use that post as evidence.",
+      "manual_verification": {
+        "status": "owner_approved_revision",
+        "method": "Owner reviewed evidence and approved in chat, rounds 1–4.",
+        "revision": "Add quoted question, preserve caveat and explicit attribution."
+      }
+    },
+    {
+      "id": "Q13",
+      "category": "multi_source",
+      "question": "What problem did NotATether report in the BitcoinTalk topic 'Testnet4 is unreliable', and what does BIP 95 change in Testnet 5 to address exploitation of Testnet 4's rules?",
+      "expected_answer": "NotATether reported unconfirmed faucet transactions and apparent empty-block mining. BIP 95 removes the Testnet 4 difficulty exception, raises the minimum difficulty and enforces BIP 54 consensus rules from block 1.",
+      "expected_facts": [
+        {
+          "id": "F1",
+          "fact": "Forum: faucet transactions unconfirmed; miners mining empty blocks (NotATether)."
+        },
+        {
+          "id": "F3",
+          "fact": "BIP 95: Testnet 5 removes the Testnet 4 difficulty exception."
+        },
+        {
+          "id": "F4",
+          "fact": "BIP 95 raises minimum difficulty and enforces BIP 54 consensus rules from block 1."
+        }
+      ],
+      "answerable": true,
+      "expected_sources": [
+        "https://bips.dev/95/",
+        "https://bitcointalk.org/index.php?topic=5589384.0"
+      ],
+      "supporting_evidence": [
+        {
+          "source_url": "https://bitcointalk.org/index.php?topic=5589384.0",
+          "document_version_id": 365,
+          "version": 1,
+          "content_hash": "a252373f598f9a6675d286442e0a906828c6f5ebaf67705fde5ff3f0236bbb52",
+          "location": {
+            "heading_path": [
+              "Post 1 by NotATether, July 25, 2026, 03:32:22 PM"
+            ],
+            "block_index": 1,
+            "block_type": "paragraph"
+          },
+          "passage": "…for something serious. Faucets and acquiring bitcoins are not the issue. The issue is, strangely enough, that my faucet transactions never get confirmed, because nobody is mining them. Everybody just seems to be mining empty blocks and there's a small chance tha…",
+          "provenance": "forum_post",
+          "supports": [
+            "F1"
+          ]
+        },
+        {
+          "source_url": "https://bitcointalk.org/index.php?topic=5589384.0",
+          "document_version_id": 365,
+          "version": 1,
+          "content_hash": "a252373f598f9a6675d286442e0a906828c6f5ebaf67705fde5ff3f0236bbb52",
+          "location": {
+            "heading_path": [
+              "Post 2 by Antidote47k, July 25, 2026, 04:05:35 PM"
+            ],
+            "block_index": 3,
+            "block_type": "paragraph"
+          },
+          "passage": "That sounds frustrating, from what I’ve been reading I think aside from the lack of miners, the 20mins minimum difficulty rule on testnet4 may have unintentionally created an incentive for miners to race for difficulty 1 blocks. Since a…",
+          "provenance": "forum_post",
+          "supports": [
+            "F2"
+          ]
+        },
+        {
+          "source_url": "https://bips.dev/95/",
+          "document_version_id": 74,
+          "version": 1,
+          "content_hash": "26cd7d152bf748bedc265f25382e0239e9589d1f03229930b8c7e3dd2f382786",
+          "location": {
+            "field": "fields.requires"
+          },
+          "passage": "[\"54\"]",
+          "provenance": "structured_metadata",
+          "supports": [
+            "F4"
+          ]
+        },
+        {
+          "source_url": "https://bips.dev/95/",
+          "document_version_id": 74,
+          "version": 1,
+          "content_hash": "26cd7d152bf748bedc265f25382e0239e9589d1f03229930b8c7e3dd2f382786",
+          "location": {
+            "heading_path": [
+              "Abstract"
+            ],
+            "block_index": 1,
+            "block_type": "paragraph"
+          },
+          "passage": "Testnet 5 is a new test network intended to replace Testnet 4. Testnet 5 removes the difficulty exception defined in Testnet 4. Sustained exploitation of this exception has made the network difficult to use for testing. Additionally, Testnet 5 raises the minimum difficulty and enforces the consensus rules specified in BIP 54 from block 1.",
+          "provenance": "spec_text",
+          "supports": [
+            "F3",
+            "F4"
+          ]
+        }
+      ],
+      "difficulty": "medium",
+      "sites": [
+        "bips",
+        "bitcointalk"
+      ],
+      "ontology_relations": [
+        "DISCUSSES",
+        "DEPENDS_ON"
+      ],
+      "optional_facts": [
+        {
+          "id": "F2",
+          "fact": "Forum opinion: the 20-minute minimum-difficulty rule incentivises empty difficulty-1 blocks (Antidote47k)."
+        }
+      ],
+      "manual_verification": {
+        "status": "owner_approved_revision",
+        "method": "Owner reviewed evidence and approved in chat, rounds 1–4.",
+        "revision": "Make additional participant opinion optional; include complete BIP changes."
+      }
+    },
+    {
+      "id": "Q14",
+      "category": "multi_source",
+      "question": "Compare the post-quantum proposals in the corpus: what does Bitcoin’s BIP 360 propose and what is its status, and which EIPs does the AI-generated Decisions summary of ACDE #247 report were moved to CFI for Hegota as a post-quantum EOA migration path?",
+      "expected_answer": "BIP 360 is Draft and proposes P2MR via a soft fork, removing the key path spend for quantum resistance. The AI-generated Forkcast Decisions summary reports EIP-8151 and EIP-8298 (SETCODEFROM) moved to CFI for Hegota as a paired post-quantum EOA migration path.",
+      "expected_facts": [
+        {
+          "id": "F1",
+          "fact": "BIP 360 status Draft; proposes P2MR via soft fork, removing the key path spend."
+        },
+        {
+          "id": "F2",
+          "fact": "Forkcast AI-generated Decisions summary reports EIP-8151 and EIP-8298 moved to CFI for Hegota as a paired PQ EOA migration path."
+        }
+      ],
+      "answerable": true,
+      "expected_sources": [
+        "https://bips.dev/360/",
+        "https://forkcast.org/calls/acde/247/"
+      ],
+      "supporting_evidence": [
+        {
+          "source_url": "https://bips.dev/360/",
+          "document_version_id": 180,
+          "version": 1,
+          "content_hash": "c22ec33a18444fded5de030528ea1fe2ce7f55483266a54e5ac7b658a5939cfa",
+          "location": {
+            "field": "fields.status"
+          },
+          "passage": "Draft",
+          "provenance": "structured_metadata",
+          "supports": [
+            "F1"
+          ]
+        },
+        {
+          "source_url": "https://forkcast.org/calls/acde/247/",
+          "document_version_id": 778,
+          "version": 1,
+          "content_hash": "fb6d739614586a47d619cee8fc4f9f8ab4660ad37f343c83c2fdcee1ebe68c93",
+          "location": {
+            "heading_path": [
+              "Summary (AI-generated by Forkcast)",
+              "Decisions"
+            ],
+            "block_index": 8,
+            "block_type": "list"
+          },
+          "passage": "…d to Proposed for Hegota; decision deferred to next call00:44:51 | EIP-5920 moved to CFI for Hegota00:48:24 | EIP-8151, EIP-8298 moved to CFI for Hegota; paired as PQ EOA migration path00:48:24 | EIP-8360, EIP-4758 moved to CFI for Hegota; paired; fix for issue…",
+          "provenance": "editorial_ai",
+          "supports": [
+            "F2"
+          ]
+        },
+        {
+          "source_url": "https://forkcast.org/calls/acde/247/",
+          "document_version_id": 778,
+          "version": 1,
+          "content_hash": "fb6d739614586a47d619cee8fc4f9f8ab4660ad37f343c83c2fdcee1ebe68c93",
+          "location": {
+            "heading_path": [
+              "Transcript"
+            ],
+            "block_index": 87,
+            "block_type": "paragraph"
+          },
+          "passage": "…is should be paired directly with SETCODEFROM both together, as the combination of both is what allows you to transition into post-quantum, without no longer relying on your ECDSA and taking all the funds and positions and whatever you have with yo…",
+          "provenance": "transcript",
+          "supports": [
+            "F3"
+          ]
+        },
+        {
+          "source_url": "https://bips.dev/360/",
+          "document_version_id": 180,
+          "version": 1,
+          "content_hash": "c22ec33a18444fded5de030528ea1fe2ce7f55483266a54e5ac7b658a5939cfa",
+          "location": {
+            "heading_path": [
+              "Introduction",
+              "Abstract"
+            ],
+            "block_index": 2,
+            "block_type": "paragraph"
+          },
+          "passage": "This document proposes a new output type: Pay-to-Merkle-Root (P2MR), via a soft fork. P2MR outputs operate with nearly the same functionality as P2TR (Pay-to-Taproot) outputs, but with the key path spend removed.",
+          "provenance": "spec_text",
+          "supports": [
+            "F1"
+          ]
+        }
+      ],
+      "difficulty": "hard",
+      "sites": [
+        "bips",
+        "forkcast"
+      ],
+      "ontology_relations": [
+        "TARGETS",
+        "SPECIFIES"
+      ],
+      "verification_notes": "Do not infer a formal relationship or dependency between Bitcoin and Ethereum proposals.",
+      "optional_facts": [
+        {
+          "id": "F3",
+          "fact": "Transcript: the pairing allows transition to post-quantum without relying on ECDSA (CPerezz)."
+        }
+      ],
+      "manual_verification": {
+        "status": "owner_approved_revision",
+        "method": "Owner reviewed evidence and approved in chat, rounds 1–4.",
+        "revision": "Attribute CFI to AI summary; extend BIP evidence; make transcript rationale optional."
+      }
+    },
+    {
+      "id": "Q15",
+      "category": "multi_source",
+      "question": "Which values does BIP 3 allow in a BIP's Status header? And according to the ACDC #171 transcript, what does CFI mean for an EIP and when does it become SFI?",
+      "expected_answer": "BIP 3 allows Draft, Complete, Deployed or Closed. In the ACDC #171 transcript (2025-12-11), CFI means the EIP is 'considered for inclusion'. Once it is ready to put on devnets and into the R&D process, it becomes SFI.",
+      "expected_facts": [
+        {
+          "id": "F1",
+          "fact": "BIP 3 Status values: Draft, Complete, Deployed, Closed."
+        },
+        {
+          "id": "F2",
+          "fact": "ACDC #171: CFI = considered for inclusion."
+        },
+        {
+          "id": "F3",
+          "fact": "ACDC #171: becomes SFI once ready for devnets / the R&D process."
+        }
+      ],
+      "answerable": true,
+      "expected_sources": [
+        "https://bips.dev/3/",
+        "https://forkcast.org/calls/acdc/171/"
+      ],
+      "supporting_evidence": [
+        {
+          "source_url": "https://bips.dev/3/",
+          "document_version_id": 4,
+          "version": 1,
+          "content_hash": "aae7ea3fecaf90b56d76af7fe2c1cc68a83846467e1c0850ff0afd69a043a0d2",
+          "location": {
+            "heading_path": [
+              "BIP Format and Structure",
+              "Specification",
+              "BIP Header Preamble",
+              "Overview"
+            ],
+            "block_index": 27,
+            "block_type": "code"
+          },
+          "passage": "…racters)>\n  Authors: <Authors’ names and email addresses>\n* Deputies: <Deputies’ names and email addresses>\n  Status: <Draft | Complete | Deployed | Closed>\n  Type: <Specification | Informational | Process>\n  Assigned: <Date of number assignment (yyyy-mm-dd), or \"?\"…",
+          "provenance": "spec_text",
+          "supports": [
+            "F1"
+          ]
+        },
+        {
+          "source_url": "https://forkcast.org/calls/acdc/171/",
+          "document_version_id": 851,
+          "version": 1,
+          "content_hash": "b237aad65810f22f24d49f1ad6ec14a9193b07c1b00675763c13e7421a74f7e0",
+          "location": {
+            "heading_path": [
+              "Transcript"
+            ],
+            "block_index": 68,
+            "block_type": "paragraph"
+          },
+          "passage": "…heduled. And then we move forward to the usual process where, okay, you know, we CFI something to say, again, it's being considered for inclusion. As soon as we are ready to put it onto DevNets and the R&D process, it becomes SFI. And, you know, I think sort of the only shortcut there with the headline…",
+          "provenance": "transcript",
+          "supports": [
+            "F2",
+            "F3"
+          ]
+        }
+      ],
+      "difficulty": "medium",
+      "sites": [
+        "bips",
+        "forkcast"
+      ],
+      "ontology_relations": [],
+      "verification_notes": "Governance-process comparison. The PFI/DFI expansions are not defined as clearly in the corpus, so the question asks only about CFI and SFI.",
+      "manual_verification": {
+        "status": "owner_accepted",
+        "method": "Owner reviewed evidence and approved in chat, rounds 1–4."
+      }
+    },
+    {
+      "id": "Q16",
+      "category": "multi_source",
+      "question": "The BitcoinTalk topic 'Silent Payments: current states.' lists the authors of BIP 375. Who does that post name, and who does the BIP 375 preamble in the corpus list?",
+      "expected_answer": "The forum post (satscraper, June 14, 2026) names Andrew Toth, Ruben Somsen and Sebastian Falbesoner. The bips.dev preamble lists Andrew Toth, Ava Chow and josibake. The two disagree, and the BIP preamble is the authoritative source for authorship.",
+      "expected_facts": [
+        {
+          "id": "F1",
+          "fact": "Forum post attributes BIP 375 to Andrew Toth, Ruben Somsen, Sebastian Falbesoner."
+        },
+        {
+          "id": "F2",
+          "fact": "BIP 375 preamble authors: Andrew Toth, Ava Chow, josibake."
+        },
+        {
+          "id": "F3",
+          "fact": "The sources conflict; authorship comes from the preamble."
+        }
+      ],
+      "answerable": true,
+      "expected_sources": [
+        "https://bips.dev/375/",
+        "https://bitcointalk.org/index.php?topic=5585725.0"
+      ],
+      "supporting_evidence": [
+        {
+          "source_url": "https://bitcointalk.org/index.php?topic=5585725.0",
+          "document_version_id": 333,
+          "version": 1,
+          "content_hash": "9e31db59d4d8908e08d38d171f7136737d095cff9840790bc3039a2c86bcf5fc",
+          "location": {
+            "heading_path": [
+              "Post 1 by satscraper, June 14, 2026, 09:04:02 AM"
+            ],
+            "block_index": 5,
+            "block_type": "paragraph"
+          },
+          "passage": "3) BIP375, sending Silent Payments with PSBTs, Authors: Andrew Toth, Ruben Somsen, Sebastian Falbesoner, BIP's status: Draft, last commits: Apr 28, 2026 Some major…",
+          "provenance": "forum_post",
+          "supports": [
+            "F1"
+          ]
+        },
+        {
+          "source_url": "https://bips.dev/375/",
+          "document_version_id": 187,
+          "version": 1,
+          "content_hash": "87a0ee86290acbdf048aca76f956f6891508e7d442c1a1433d466db2430de5c2",
+          "location": {
+            "field": "fields.authors"
+          },
+          "passage": "[\"Andrew Toth\", \"Ava Chow\", \"josibake\"]",
+          "provenance": "structured_metadata",
+          "supports": [
+            "F2",
+            "F3"
+          ]
+        }
+      ],
+      "difficulty": "medium",
+      "sites": [
+        "bips",
+        "bitcointalk"
+      ],
+      "ontology_relations": [
+        "AUTHORED",
+        "DISCUSSES"
+      ],
+      "verification_notes": "Conflict test: a forum claim must not override metadata. The same post's BIP 374 attribution does match bips.dev.",
+      "manual_verification": {
+        "status": "owner_accepted",
+        "method": "Owner reviewed evidence and approved in chat, rounds 1–4."
+      }
+    },
+    {
+      "id": "Q17",
+      "category": "multi_hop",
+      "question": "BIP 1 names a proposed replacement, and that replacement names its own proposed replacement. Which BIP is at the end of this chain, what is its status, and who wrote it?",
+      "expected_answer": "BIP 1 (Closed) → BIP 2 (Closed) → BIP 3 'Updated BIP Process', status Deployed, authored by Murch.",
+      "expected_facts": [
+        {
+          "id": "F1",
+          "fact": "BIP 1 Proposed-Replacement: BIP 2."
+        },
+        {
+          "id": "F2",
+          "fact": "BIP 2 replaces BIP 1 and has Proposed-Replacement: BIP 3."
+        },
+        {
+          "id": "F3",
+          "fact": "BIP 3 replaces BIP 2; status Deployed."
+        },
+        {
+          "id": "F4",
+          "fact": "BIP 3 author: Murch."
+        }
+      ],
+      "answerable": true,
+      "expected_sources": [
+        "https://bips.dev/1/",
+        "https://bips.dev/2/",
+        "https://bips.dev/3/"
+      ],
+      "supporting_evidence": [
+        {
+          "source_url": "https://bips.dev/1/",
+          "document_version_id": 5,
+          "version": 1,
+          "content_hash": "73ecf369508eab3245d912fe96043f12ec584fa66520d8a34e75035ae996c348",
+          "location": {
+            "field": "fields.proposed_replacement"
+          },
+          "passage": "[\"2\"]",
+          "provenance": "structured_metadata",
+          "supports": [
+            "F1"
+          ]
+        },
+        {
+          "source_url": "https://bips.dev/2/",
+          "document_version_id": 7,
+          "version": 1,
+          "content_hash": "160d6d58458cfd992acdcf5391c570282f38028077e46c8c13e9c657d0c84222",
+          "location": {
+            "field": "fields.replaces"
+          },
+          "passage": "[\"1\"]",
+          "provenance": "structured_metadata",
+          "supports": [
+            "F2"
+          ]
+        },
+        {
+          "source_url": "https://bips.dev/2/",
+          "document_version_id": 7,
+          "version": 1,
+          "content_hash": "160d6d58458cfd992acdcf5391c570282f38028077e46c8c13e9c657d0c84222",
+          "location": {
+            "field": "fields.proposed_replacement"
+          },
+          "passage": "[\"3\"]",
+          "provenance": "structured_metadata",
+          "supports": [
+            "F2"
+          ]
+        },
+        {
+          "source_url": "https://bips.dev/3/",
+          "document_version_id": 4,
+          "version": 1,
+          "content_hash": "aae7ea3fecaf90b56d76af7fe2c1cc68a83846467e1c0850ff0afd69a043a0d2",
+          "location": {
+            "field": "fields.replaces"
+          },
+          "passage": "[\"2\"]",
+          "provenance": "structured_metadata",
+          "supports": [
+            "F3"
+          ]
+        },
+        {
+          "source_url": "https://bips.dev/3/",
+          "document_version_id": 4,
+          "version": 1,
+          "content_hash": "aae7ea3fecaf90b56d76af7fe2c1cc68a83846467e1c0850ff0afd69a043a0d2",
+          "location": {
+            "field": "fields.status"
+          },
+          "passage": "Deployed",
+          "provenance": "structured_metadata",
+          "supports": [
+            "F3"
+          ]
+        },
+        {
+          "source_url": "https://bips.dev/3/",
+          "document_version_id": 4,
+          "version": 1,
+          "content_hash": "aae7ea3fecaf90b56d76af7fe2c1cc68a83846467e1c0850ff0afd69a043a0d2",
+          "location": {
+            "field": "fields.authors"
+          },
+          "passage": "[\"Murch\"]",
+          "provenance": "structured_metadata",
+          "supports": [
+            "F4"
+          ]
+        }
+      ],
+      "graph_path": "Proposal(BIP-1) <-SUPERSEDES- Proposal(BIP-2) <-SUPERSEDES- Proposal(BIP-3) <-AUTHORED- Contributor(bip-author:Murch)",
+      "difficulty": "medium",
+      "sites": [
+        "bips"
+      ],
+      "ontology_relations": [
+        "SUPERSEDES",
+        "AUTHORED"
+      ],
+      "manual_verification": {
+        "status": "owner_accepted",
+        "method": "Owner reviewed evidence and approved in chat, rounds 1–4."
+      }
+    },
+    {
+      "id": "Q18",
+      "category": "multi_hop",
+      "question": "BIP 460 requires several other BIPs. Which author of those required BIPs also wrote BIP 460, and which BIP does BIP 460 require directly that each of its other required BIPs also requires?",
+      "expected_answer": "Fabian Jahr authored BIP 460, co-authored BIP 458 and authored BIP 459. The shared dependency is BIP 340: BIP 460 directly requires 340, 341, 458 and 459, and each of 341, 458 and 459 also requires 340.",
+      "expected_facts": [
+        {
+          "id": "F1",
+          "fact": "BIP 460 requires 340, 341, 458, 459; author Fabian Jahr."
+        },
+        {
+          "id": "F2",
+          "fact": "BIP 458 authors include Fabian Jahr; requires 340."
+        },
+        {
+          "id": "F3",
+          "fact": "BIP 459 author Fabian Jahr; requires 340."
+        },
+        {
+          "id": "F4",
+          "fact": "BIP 341 requires 340."
+        }
+      ],
+      "answerable": true,
+      "expected_sources": [
+        "https://bips.dev/341/",
+        "https://bips.dev/458/",
+        "https://bips.dev/459/",
+        "https://bips.dev/460/"
+      ],
+      "supporting_evidence": [
+        {
+          "source_url": "https://bips.dev/460/",
+          "document_version_id": 219,
+          "version": 1,
+          "content_hash": "1c87a40b057c002730035d6a730780f35372bab776233d323c8178e243df1d4b",
+          "location": {
+            "field": "fields.requires"
+          },
+          "passage": "[\"340\", \"341\", \"458\", \"459\"]",
+          "provenance": "structured_metadata",
+          "supports": [
+            "F1"
+          ]
+        },
+        {
+          "source_url": "https://bips.dev/460/",
+          "document_version_id": 219,
+          "version": 1,
+          "content_hash": "1c87a40b057c002730035d6a730780f35372bab776233d323c8178e243df1d4b",
+          "location": {
+            "field": "fields.authors"
+          },
+          "passage": "[\"Fabian Jahr\"]",
+          "provenance": "structured_metadata",
+          "supports": [
+            "F1"
+          ]
+        },
+        {
+          "source_url": "https://bips.dev/458/",
+          "document_version_id": 217,
+          "version": 1,
+          "content_hash": "22daa51f92faf03cca6bc7ad7d13066e64891a1a137e8080926ca1e27f3bd203",
+          "location": {
+            "field": "fields.authors"
+          },
+          "passage": "[\"Tim Ruffing\", \"Jonas Nick\", \"Fabian Jahr\"]",
+          "provenance": "structured_metadata",
+          "supports": [
+            "F2"
+          ]
+        },
+        {
+          "source_url": "https://bips.dev/458/",
+          "document_version_id": 217,
+          "version": 1,
+          "content_hash": "22daa51f92faf03cca6bc7ad7d13066e64891a1a137e8080926ca1e27f3bd203",
+          "location": {
+            "field": "fields.requires"
+          },
+          "passage": "[\"340\"]",
+          "provenance": "structured_metadata",
+          "supports": [
+            "F2"
+          ]
+        },
+        {
+          "source_url": "https://bips.dev/459/",
+          "document_version_id": 218,
+          "version": 1,
+          "content_hash": "d959e26ba7d8ed30fe5cecc25ab5be53f5d8d1a7ffdf6a6d3cb5eb05a238c2f8",
+          "location": {
+            "field": "fields.authors"
+          },
+          "passage": "[\"Fabian Jahr\"]",
+          "provenance": "structured_metadata",
+          "supports": [
+            "F3"
+          ]
+        },
+        {
+          "source_url": "https://bips.dev/459/",
+          "document_version_id": 218,
+          "version": 1,
+          "content_hash": "d959e26ba7d8ed30fe5cecc25ab5be53f5d8d1a7ffdf6a6d3cb5eb05a238c2f8",
+          "location": {
+            "field": "fields.requires"
+          },
+          "passage": "[\"340\"]",
+          "provenance": "structured_metadata",
+          "supports": [
+            "F3"
+          ]
+        },
+        {
+          "source_url": "https://bips.dev/341/",
+          "document_version_id": 168,
+          "version": 1,
+          "content_hash": "8a441e6eaf900175a28f99bd4f35522228581cef1d5de67785776b3b5d1a9423",
+          "location": {
+            "field": "fields.requires"
+          },
+          "passage": "[\"340\"]",
+          "provenance": "structured_metadata",
+          "supports": [
+            "F4"
+          ]
+        },
+        {
+          "source_url": "https://bips.dev/340/",
+          "document_version_id": 167,
+          "version": 1,
+          "content_hash": "c71f596e08c70cdb1e28742fb44f21eadaf0519e73d331085a62c4c394a5ad2b",
+          "location": {
+            "field": "title"
+          },
+          "passage": "BIP 340: Schnorr Signatures for secp256k1",
+          "provenance": "structured_metadata",
+          "supports": [
+            "F5"
+          ]
+        },
+        {
+          "source_url": "https://bips.dev/340/",
+          "document_version_id": 167,
+          "version": 1,
+          "content_hash": "c71f596e08c70cdb1e28742fb44f21eadaf0519e73d331085a62c4c394a5ad2b",
+          "location": {
+            "field": "fields.authors"
+          },
+          "passage": "[\"Pieter Wuille\", \"Jonas Nick\", \"Tim Ruffing\"]",
+          "provenance": "structured_metadata",
+          "supports": [
+            "F6"
+          ]
+        },
+        {
+          "source_url": "https://bips.dev/341/",
+          "document_version_id": 168,
+          "version": 1,
+          "content_hash": "8a441e6eaf900175a28f99bd4f35522228581cef1d5de67785776b3b5d1a9423",
+          "location": {
+            "field": "fields.authors"
+          },
+          "passage": "[\"Pieter Wuille\", \"Jonas Nick\", \"Anthony Towns\"]",
+          "provenance": "structured_metadata",
+          "supports": [
+            "F4"
+          ]
+        }
+      ],
+      "graph_path": "Proposal(BIP-460) -DEPENDS_ON-> {BIP-341, BIP-458, BIP-459} -DEPENDS_ON-> Proposal(BIP-340); BIP-460/458/459 <-AUTHORED- Contributor(bip-author:Fabian Jahr)",
+      "difficulty": "hard",
+      "sites": [
+        "bips"
+      ],
+      "ontology_relations": [
+        "DEPENDS_ON",
+        "AUTHORED"
+      ],
+      "verification_notes": "BIP 340 title and authors are optional context; BIP 340 and 341 authorship metadata also checks uniqueness of the shared author.",
+      "optional_facts": [
+        {
+          "id": "F5",
+          "fact": "BIP 340 is Schnorr Signatures for secp256k1."
+        },
+        {
+          "id": "F6",
+          "fact": "BIP 340 authors: Pieter Wuille, Jonas Nick and Tim Ruffing."
+        }
+      ],
+      "manual_verification": {
+        "status": "owner_approved_revision",
+        "method": "Owner reviewed evidence and approved in chat, rounds 1–4.",
+        "revision": "Make BIP 340 title/authors optional; add complete authorship evidence."
+      }
+    },
+    {
+      "id": "Q19",
+      "category": "multi_hop",
+      "question": "Testnet 5's BIP lists a required BIP. What is that required BIP's title and status, and who wrote it?",
+      "expected_answer": "BIP 95 (Testnet 5) requires BIP 54 'Consensus Cleanup', status Complete, by Antoine Poinsot and Matt Corallo.",
+      "expected_facts": [
+        {
+          "id": "F1",
+          "fact": "BIP 95 requires BIP 54."
+        },
+        {
+          "id": "F2",
+          "fact": "BIP 54 title: Consensus Cleanup; status Complete."
+        },
+        {
+          "id": "F3",
+          "fact": "BIP 54 authors: Antoine Poinsot, Matt Corallo."
+        }
+      ],
+      "answerable": true,
+      "expected_sources": [
+        "https://bips.dev/54/",
+        "https://bips.dev/95/"
+      ],
+      "supporting_evidence": [
+        {
+          "source_url": "https://bips.dev/95/",
+          "document_version_id": 74,
+          "version": 1,
+          "content_hash": "26cd7d152bf748bedc265f25382e0239e9589d1f03229930b8c7e3dd2f382786",
+          "location": {
+            "field": "fields.requires"
+          },
+          "passage": "[\"54\"]",
+          "provenance": "structured_metadata",
+          "supports": [
+            "F1"
+          ]
+        },
+        {
+          "source_url": "https://bips.dev/54/",
+          "document_version_id": 43,
+          "version": 1,
+          "content_hash": "a6780105072972e7d09c8b11833e82635a07965fbc0dddc5981aa1c580227d99",
+          "location": {
+            "field": "title"
+          },
+          "passage": "BIP 54: Consensus Cleanup",
+          "provenance": "structured_metadata",
+          "supports": [
+            "F2"
+          ]
+        },
+        {
+          "source_url": "https://bips.dev/54/",
+          "document_version_id": 43,
+          "version": 1,
+          "content_hash": "a6780105072972e7d09c8b11833e82635a07965fbc0dddc5981aa1c580227d99",
+          "location": {
+            "field": "fields.status"
+          },
+          "passage": "Complete",
+          "provenance": "structured_metadata",
+          "supports": [
+            "F2"
+          ]
+        },
+        {
+          "source_url": "https://bips.dev/54/",
+          "document_version_id": 43,
+          "version": 1,
+          "content_hash": "a6780105072972e7d09c8b11833e82635a07965fbc0dddc5981aa1c580227d99",
+          "location": {
+            "field": "fields.authors"
+          },
+          "passage": "[\"Antoine Poinsot\", \"Matt Corallo\"]",
+          "provenance": "structured_metadata",
+          "supports": [
+            "F3"
+          ]
+        }
+      ],
+      "graph_path": "Proposal(BIP-95) -DEPENDS_ON-> Proposal(BIP-54) <-AUTHORED- Contributor(bip-author:*)",
+      "difficulty": "easy",
+      "sites": [
+        "bips"
+      ],
+      "ontology_relations": [
+        "DEPENDS_ON",
+        "AUTHORED"
+      ],
+      "manual_verification": {
+        "status": "owner_accepted",
+        "method": "Owner reviewed evidence and approved in chat, rounds 1–4."
+      }
+    },
+    {
+      "id": "Q20",
+      "category": "multi_hop",
+      "question": "The opening post of the BitcoinTalk topic 'How do developers decide whether a Bitcoin upgrade will be a soft or hard fork?' calls BIP 110 a hard fork. What layer does BIP 110's own preamble give, which earlier BIP's deployment mechanism does BIP 110 say it uses a modified version of, and who wrote that earlier BIP?",
+      "expected_answer": "BIP 110's preamble gives Layer 'Consensus (soft fork)', which contradicts the forum claim. BIP 110 says it 'uses a modified version of BIP9'. BIP 9 (Version bits with timeout and delay) was written by Pieter Wuille, Peter Todd, Greg Maxwell and Rusty Russell.",
+      "expected_facts": [
+        {
+          "id": "F1",
+          "fact": "Forum opening post (standardnepo) claims BIP110 is a hard fork."
+        },
+        {
+          "id": "F2",
+          "fact": "BIP 110 layer: Consensus (soft fork)."
+        },
+        {
+          "id": "F3",
+          "fact": "BIP 110 deployment uses a modified version of BIP9."
+        },
+        {
+          "id": "F4",
+          "fact": "BIP 9 authors: Pieter Wuille, Peter Todd, Greg Maxwell, Rusty Russell."
+        }
+      ],
+      "answerable": true,
+      "expected_sources": [
+        "https://bips.dev/110/",
+        "https://bips.dev/9/",
+        "https://bitcointalk.org/index.php?topic=5596302.0"
+      ],
+      "supporting_evidence": [
+        {
+          "source_url": "https://bitcointalk.org/index.php?topic=5596302.0",
+          "document_version_id": 260,
+          "version": 1,
+          "content_hash": "abe56a4a8b40b521024a2a88f933d2df6adf6a3d5ba7f2bc47297c2b392a6672",
+          "location": {
+            "heading_path": [
+              "Post 1 by standardnepo, October 08, 2026, 09:08:25 PM"
+            ],
+            "block_index": 1,
+            "block_type": "paragraph"
+          },
+          "passage": "…ing about Bitcoin vaults today, and I saw that they would be introduced through a soft fork. I also know that BIP110 is a hard fork because I’ve read quite a bit about it on the forum. This might be a silly question for developers, but I’m n…",
+          "provenance": "forum_post",
+          "supports": [
+            "F1"
+          ]
+        },
+        {
+          "source_url": "https://bips.dev/110/",
+          "document_version_id": 86,
+          "version": 1,
+          "content_hash": "110c76d5c78ca6d990cf1d5987808d0163c2fc4f57ea54990f48d806c212eb84",
+          "location": {
+            "field": "fields.layer"
+          },
+          "passage": "Consensus (soft fork)",
+          "provenance": "structured_metadata",
+          "supports": [
+            "F2"
+          ]
+        },
+        {
+          "source_url": "https://bips.dev/110/",
+          "document_version_id": 86,
+          "version": 1,
+          "content_hash": "110c76d5c78ca6d990cf1d5987808d0163c2fc4f57ea54990f48d806c212eb84",
+          "location": {
+            "heading_path": [
+              "Deployment"
+            ],
+            "block_index": 121,
+            "block_type": "paragraph"
+          },
+          "passage": "This deployment uses a modified version of BIP9 with the following parameters:",
+          "provenance": "spec_text",
+          "supports": [
+            "F3"
+          ]
+        },
+        {
+          "source_url": "https://bips.dev/9/",
+          "document_version_id": 8,
+          "version": 1,
+          "content_hash": "6b04f673f191a92e9bd1f9ddaedc85df6c09bb74748b92880537849d841dfaac",
+          "location": {
+            "field": "fields.authors"
+          },
+          "passage": "[\"Pieter Wuille\", \"Peter Todd\", \"Greg Maxwell\", \"Rusty Russell\"]",
+          "provenance": "structured_metadata",
+          "supports": [
+            "F4"
+          ]
+        }
+      ],
+      "graph_path": "ForumThread(bitcointalk:5596302) -DISCUSSES-> Proposal(BIP-110) -REFERENCES-> Proposal(BIP-9) <-AUTHORED- Contributor(bip-author:*)",
+      "difficulty": "hard",
+      "sites": [
+        "bitcointalk",
+        "bips"
+      ],
+      "ontology_relations": [
+        "DISCUSSES",
+        "REFERENCES",
+        "AUTHORED"
+      ],
+      "verification_notes": "BIP 110 has no Requires field, so the BIP 9 link is a REFERENCES edge, or an LLM-extracted DEPENDS_ON from prose.",
+      "manual_verification": {
+        "status": "owner_accepted",
+        "method": "Owner reviewed evidence and approved in chat, rounds 1–4."
+      }
+    },
+    {
+      "id": "Q21",
+      "category": "multi_hop",
+      "question": "Of the five BIPs enumerated in the opening post of the BitcoinTalk topic “Silent Payments: current states.”, which explicitly list BIP 341 (Taproot) in their Requires field?",
+      "expected_answer": "BIP 352 and BIP 392. BIP 374 has no Requires field; BIPs 375 and 376 do not directly list BIP 341. Indirect dependencies are not counted.",
+      "expected_facts": [
+        {
+          "id": "F1",
+          "fact": "The five numbered entries in the opening post are BIPs 352, 374, 375, 376 and 392."
+        },
+        {
+          "id": "F2",
+          "fact": "BIP 352 requires 341."
+        },
+        {
+          "id": "F3",
+          "fact": "BIP 392 requires 341."
+        },
+        {
+          "id": "F4",
+          "fact": "BIP 374 has no Requires field; BIP 375 requires 352, 370, 374; BIP 376 requires 352, 370, 371. No indirect dependencies counted."
+        }
+      ],
+      "answerable": true,
+      "expected_sources": [
+        "https://bips.dev/352/",
+        "https://bips.dev/374/",
+        "https://bips.dev/375/",
+        "https://bips.dev/376/",
+        "https://bips.dev/392/",
+        "https://bitcointalk.org/index.php?topic=5585725.0"
+      ],
+      "supporting_evidence": [
+        {
+          "source_url": "https://bitcointalk.org/index.php?topic=5585725.0",
+          "document_version_id": 333,
+          "version": 1,
+          "content_hash": "9e31db59d4d8908e08d38d171f7136737d095cff9840790bc3039a2c86bcf5fc",
+          "location": {
+            "heading_path": [
+              "Post 1 by satscraper, June 14, 2026, 09:04:02 AM"
+            ],
+            "block_index": 1,
+            "block_type": "paragraph"
+          },
+          "passage": "…ellman algorithm. The aim of this post is to ennumarate the full stack of silent payments as it stands today. 1) BIP352, the core protocol (ECDH, addresses, scanning, etc..) Authors: Josiah Baker, Ruben Somsen, Sebastian Falbesoner. BIP's status: v…",
+          "provenance": "forum_post",
+          "supports": [
+            "F1"
+          ]
+        },
+        {
+          "source_url": "https://bitcointalk.org/index.php?topic=5585725.0",
+          "document_version_id": 333,
+          "version": 1,
+          "content_hash": "9e31db59d4d8908e08d38d171f7136737d095cff9840790bc3039a2c86bcf5fc",
+          "location": {
+            "heading_path": [
+              "Post 1 by satscraper, June 14, 2026, 09:04:02 AM"
+            ],
+            "block_index": 9,
+            "block_type": "paragraph"
+          },
+          "passage": "5) BIP392, Silent Payment Output Script Descriptors. Authors:Craig Raw , BIP's status: Draft, last commits: Mar 5, 2026 Some major points BIP392 specifies:",
+          "provenance": "forum_post",
+          "supports": [
+            "F1"
+          ]
+        },
+        {
+          "source_url": "https://bips.dev/352/",
+          "document_version_id": 178,
+          "version": 1,
+          "content_hash": "18deef6107ab4384bbc0edee464563b20f0278391ad875df0e4b0f58c694c069",
+          "location": {
+            "field": "fields.requires"
+          },
+          "passage": "[\"340\", \"341\", \"350\"]",
+          "provenance": "structured_metadata",
+          "supports": [
+            "F2"
+          ]
+        },
+        {
+          "source_url": "https://bips.dev/392/",
+          "document_version_id": 202,
+          "version": 1,
+          "content_hash": "7dc35abbfa79de06038bf6f551cf1b8d5be77a4b6b662acb41fc9cdbb51f812b",
+          "location": {
+            "field": "fields.requires"
+          },
+          "passage": "[\"341\", \"350\", \"352\", \"380\"]",
+          "provenance": "structured_metadata",
+          "supports": [
+            "F3"
+          ]
+        },
+        {
+          "source_url": "https://bips.dev/375/",
+          "document_version_id": 187,
+          "version": 1,
+          "content_hash": "87a0ee86290acbdf048aca76f956f6891508e7d442c1a1433d466db2430de5c2",
+          "location": {
+            "field": "fields.requires"
+          },
+          "passage": "[\"352\", \"370\", \"374\"]",
+          "provenance": "structured_metadata",
+          "supports": [
+            "F4"
+          ]
+        },
+        {
+          "source_url": "https://bips.dev/376/",
+          "document_version_id": 188,
+          "version": 1,
+          "content_hash": "0e71a3f1e88169586e90b2e93549d43e92c9ac055586a8038feadb572dde2de6",
+          "location": {
+            "field": "fields.requires"
+          },
+          "passage": "[\"352\", \"370\", \"371\"]",
+          "provenance": "structured_metadata",
+          "supports": [
+            "F4"
+          ]
+        },
+        {
+          "source_url": "https://bitcointalk.org/index.php?topic=5585725.0",
+          "document_version_id": 333,
+          "version": 1,
+          "content_hash": "9e31db59d4d8908e08d38d171f7136737d095cff9840790bc3039a2c86bcf5fc",
+          "location": {
+            "heading_path": [
+              "Post 1 by satscraper, June 14, 2026, 09:04:02 AM"
+            ],
+            "block_index": 3,
+            "block_type": "paragraph"
+          },
+          "passage": "2) BIP374, Discrete Log Equality Proofs (DLEQ). Authors: Andrew Toth, Ruben Somsen, Sebastian Falbesoner, BIP's status: Draft, last commits: Apr 28, 2026 Some major points BIP352 specifies:",
+          "provenance": "forum_post",
+          "supports": [
+            "F1"
+          ]
+        },
+        {
+          "source_url": "https://bitcointalk.org/index.php?topic=5585725.0",
+          "document_version_id": 333,
+          "version": 1,
+          "content_hash": "9e31db59d4d8908e08d38d171f7136737d095cff9840790bc3039a2c86bcf5fc",
+          "location": {
+            "heading_path": [
+              "Post 1 by satscraper, June 14, 2026, 09:04:02 AM"
+            ],
+            "block_index": 5,
+            "block_type": "paragraph"
+          },
+          "passage": "3) BIP375, sending Silent Payments with PSBTs, Authors: Andrew Toth, Ruben Somsen, Sebastian Falbesoner, BIP's status: Draft, last commits: Apr 28, 2026 Some major points BIP375 specifies:",
+          "provenance": "forum_post",
+          "supports": [
+            "F1"
+          ]
+        },
+        {
+          "source_url": "https://bitcointalk.org/index.php?topic=5585725.0",
+          "document_version_id": 333,
+          "version": 1,
+          "content_hash": "9e31db59d4d8908e08d38d171f7136737d095cff9840790bc3039a2c86bcf5fc",
+          "location": {
+            "heading_path": [
+              "Post 1 by satscraper, June 14, 2026, 09:04:02 AM"
+            ],
+            "block_index": 7,
+            "block_type": "paragraph"
+          },
+          "passage": "4) BIP376 , spending Silent Payment Outputs with PSBTs. Authors: nymius (BDK contributor, pseudonymous), BIP's status: Draft, last commits: Apr 11, 2026 Some major points BIP376 specifies:",
+          "provenance": "forum_post",
+          "supports": [
+            "F1"
+          ]
+        },
+        {
+          "source_url": "https://bips.dev/374/",
+          "document_version_id": 186,
+          "version": 1,
+          "content_hash": "1cddaddced4c5cc095569676acc554b4a7645b9056ca25050522f43d477589f0",
+          "location": {
+            "field": "fields.bip"
+          },
+          "passage": "374",
+          "provenance": "structured_metadata",
+          "supports": [
+            "F4"
+          ]
+        }
+      ],
+      "graph_path": "ForumThread(bitcointalk:5585725) -DISCUSSES-> Proposal(BIP-352|BIP-392) -DEPENDS_ON-> Proposal(BIP-341)",
+      "difficulty": "hard",
+      "sites": [
+        "bitcointalk",
+        "bips"
+      ],
+      "ontology_relations": [
+        "DISCUSSES",
+        "DEPENDS_ON"
+      ],
+      "verification_notes": "BIP 374's empty Requires field is an absence; check it with the bips.dev/374 preamble (document version 186).",
+      "metadata_absence_checks": [
+        {
+          "source_url": "https://bips.dev/374/",
+          "document_version_id": 186,
+          "content_hash": "1cddaddced4c5cc095569676acc554b4a7645b9056ca25050522f43d477589f0",
+          "field": "fields.requires",
+          "present": false,
+          "supports": [
+            "F4"
+          ]
+        }
+      ],
+      "manual_verification": {
+        "status": "owner_approved_revision",
+        "method": "Owner reviewed evidence and approved in chat, rounds 1–4.",
+        "revision": "Limit scope to five numbered opening-post entries; check explicit direct Requires fields."
+      }
+    },
+    {
+      "id": "Q22",
+      "category": "multi_hop",
+      "question": "Ethan Heilman co-authored two BIPs in the stored corpus. For each one, give its status and the number of distinct stored BitcoinTalk topics containing its BIP number, including quoted mentions and numbered BIP links but excluding alias-only mentions.",
+      "expected_answer": "BIP 347 (OP_CAT in Tapscript), Complete: 3 distinct topics. BIP 360 (Pay-to-Merkle-Root), Draft: 10 distinct topics.",
+      "expected_facts": [
+        {
+          "id": "F1",
+          "fact": "Ethan Heilman authored BIP 347 and BIP 360."
+        },
+        {
+          "id": "F2",
+          "fact": "BIP 347 status Complete; mentioned in 3 topics (5558966, 5568016, 5568335)."
+        },
+        {
+          "id": "F3",
+          "fact": "BIP 360 status Draft; mentioned in 10 topics (5546090, 5546745, 5550298, 5551129, 5575787, 5578537, 5581303, 5583555, 5584912, 5588326)."
+        }
+      ],
+      "answerable": true,
+      "expected_sources": [
+        "https://bips.dev/347/",
+        "https://bips.dev/360/",
+        "https://bitcointalk.org/index.php?topic=5546090.0",
+        "https://bitcointalk.org/index.php?topic=5546745.0",
+        "https://bitcointalk.org/index.php?topic=5550298.0",
+        "https://bitcointalk.org/index.php?topic=5551129.0",
+        "https://bitcointalk.org/index.php?topic=5558966.0",
+        "https://bitcointalk.org/index.php?topic=5568016.0",
+        "https://bitcointalk.org/index.php?topic=5568335.0",
+        "https://bitcointalk.org/index.php?topic=5575787.0",
+        "https://bitcointalk.org/index.php?topic=5578537.0",
+        "https://bitcointalk.org/index.php?topic=5581303.0",
+        "https://bitcointalk.org/index.php?topic=5583555.0",
+        "https://bitcointalk.org/index.php?topic=5584912.0",
+        "https://bitcointalk.org/index.php?topic=5588326.0"
+      ],
+      "supporting_evidence": [
+        {
+          "source_url": "https://bips.dev/347/",
+          "document_version_id": 173,
+          "version": 1,
+          "content_hash": "52ed8fae4c980cfc1f4a18bc5f95b14fefd71a8185df0d123f7fdeba14dd0fc2",
+          "location": {
+            "field": "fields.authors"
+          },
+          "passage": "[\"Ethan Heilman\", \"Armin Sabouri\"]",
+          "provenance": "structured_metadata",
+          "supports": [
+            "F1"
+          ]
+        },
+        {
+          "source_url": "https://bips.dev/360/",
+          "document_version_id": 180,
+          "version": 1,
+          "content_hash": "c22ec33a18444fded5de030528ea1fe2ce7f55483266a54e5ac7b658a5939cfa",
+          "location": {
+            "field": "fields.authors"
+          },
+          "passage": "[\"Hunter Beast\", \"Ethan Heilman\", \"Isabel Foxen Duke\"]",
+          "provenance": "structured_metadata",
+          "supports": [
+            "F1"
+          ]
+        },
+        {
+          "source_url": "https://bips.dev/347/",
+          "document_version_id": 173,
+          "version": 1,
+          "content_hash": "52ed8fae4c980cfc1f4a18bc5f95b14fefd71a8185df0d123f7fdeba14dd0fc2",
+          "location": {
+            "field": "fields.status"
+          },
+          "passage": "Complete",
+          "provenance": "structured_metadata",
+          "supports": [
+            "F2"
+          ]
+        },
+        {
+          "source_url": "https://bips.dev/360/",
+          "document_version_id": 180,
+          "version": 1,
+          "content_hash": "c22ec33a18444fded5de030528ea1fe2ce7f55483266a54e5ac7b658a5939cfa",
+          "location": {
+            "field": "fields.status"
+          },
+          "passage": "Draft",
+          "provenance": "structured_metadata",
+          "supports": [
+            "F3"
+          ]
+        },
+        {
+          "source_url": "https://bitcointalk.org/index.php?topic=5568016.0",
+          "document_version_id": 519,
+          "version": 1,
+          "content_hash": "49ea3a17ce2ce5250639b2c6f16f4e260905bfba4f77272f662633cf9c427374",
+          "location": {
+            "heading_path": [
+              "Post 2 by stwenhao, December 11, 2025, 07:39:56 AM"
+            ],
+            "block_index": 5,
+            "block_type": "paragraph"
+          },
+          "passage": "…because it can be easily confused with existing OP_CAT proposal: https://github.com/bitcoin/bips/blob/master/bip-0347.mediawiki",
+          "provenance": "forum_post",
+          "supports": [
+            "F2"
+          ]
+        },
+        {
+          "source_url": "https://bitcointalk.org/index.php?topic=5558966.0",
+          "document_version_id": 529,
+          "version": 1,
+          "content_hash": "2a856157b78fee79a114e369bbe90a82a2bf350ad1a859ae67506afd491fdd7b",
+          "location": {
+            "heading_path": [
+              "Post 2 by Ambatman, September 13, 2025, 09:25:49 AM"
+            ],
+            "block_index": 5,
+            "block_type": "quote"
+          },
+          "passage": "…tions set by you Including the wait period which you can measure in block time. There's a current BIP in 2025 BIP 347 OP_CAT that would make such vault action easier",
+          "provenance": "forum_quote",
+          "supports": [
+            "F2"
+          ]
+        },
+        {
+          "source_url": "https://bitcointalk.org/index.php?topic=5568335.0",
+          "document_version_id": 513,
+          "version": 1,
+          "content_hash": "cc87daa0792b39e72580b728507d5af77398f426eee3e6938c1a2e1cdf8a6c85",
+          "location": {
+            "heading_path": [
+              "Post 4 by vapourminer, December 14, 2025, 12:30:00 PM"
+            ],
+            "block_index": 34,
+            "block_type": "quote"
+          },
+          "passage": "…because it can be easily confused with existing OP_CAT proposal: https://github.com/bitcoin/bips/blob/master/bip-0347.mediawiki",
+          "provenance": "forum_quote",
+          "supports": [
+            "F2"
+          ]
+        },
+        {
+          "source_url": "https://bitcointalk.org/index.php?topic=5546090.0",
+          "document_version_id": 261,
+          "version": 1,
+          "content_hash": "181597f2f6adc1ade01195b6620e85fde35184f32dda871cdfe75edb67b87681",
+          "location": {
+            "heading_path": [
+              "Post 1 by d5000, June 07, 2025, 05:23:59 PM"
+            ],
+            "block_index": 1,
+            "block_type": "paragraph"
+          },
+          "passage": "Just today I stumbled upon the proposed BIP 360. It is still not an \"official\" BIP and was published as a draft by a developer Hunter Beast in December 2024.…",
+          "provenance": "forum_post",
+          "supports": [
+            "F3"
+          ]
+        },
+        {
+          "source_url": "https://bitcointalk.org/index.php?topic=5551129.0",
+          "document_version_id": 631,
+          "version": 1,
+          "content_hash": "f65ef27d476dbd19a6474f926cbc267d0715a68191a874e197b72216e8ed5a40",
+          "location": {
+            "heading_path": [
+              "Post 1 by _act_, July 21, 2025, 09:07:05 AM"
+            ],
+            "block_index": 1,
+            "block_type": "paragraph"
+          },
+          "passage": "If BIP360 is accepted, will people with no seed phrase wallet be able to recover their assets after the deadline? I was…",
+          "provenance": "forum_post",
+          "supports": [
+            "F3"
+          ]
+        },
+        {
+          "source_url": "https://bitcointalk.org/index.php?topic=5546745.0",
+          "document_version_id": 614,
+          "version": 1,
+          "content_hash": "e9322c22d16fb359f14be49801839be3a4c429d9e866d0ea1869c145100b7f5c",
+          "location": {
+            "heading_path": [
+              "Post 12 by d5000, June 17, 2025, 02:36:28 AM"
+            ],
+            "block_index": 39,
+            "block_type": "paragraph"
+          },
+          "passage": "ch post-quantum algorithm is really secure and future-proof enough. The guy who proposed \"BIP 360\" suggested to integrate more than one possible algorithm, so people can choose freely. But there's ",
+          "provenance": "forum_post",
+          "supports": [
+            "F3"
+          ]
+        },
+        {
+          "source_url": "https://bitcointalk.org/index.php?topic=5550298.0",
+          "document_version_id": 409,
+          "version": 1,
+          "content_hash": "ac145ecc600dd93bc6d4d3ad5e689e5d8edaca42d8294c65a26c4443f0e5915d",
+          "location": {
+            "heading_path": [
+              "Post 1 by Pmalek, July 16, 2025, 07:55:57 AM"
+            ],
+            "block_index": 1,
+            "block_type": "paragraph"
+          },
+          "passage": "ver their coins. The BIP requires a change to Bitcoin's consensus and prior activation of BIP-360, introducing P2QRH (quantum-resistant) outputs. The authors encourage an earlier adoption of quantu",
+          "provenance": "forum_post",
+          "supports": [
+            "F3"
+          ]
+        },
+        {
+          "source_url": "https://bitcointalk.org/index.php?topic=5575787.0",
+          "document_version_id": 440,
+          "version": 1,
+          "content_hash": "0546deac008c2076a65fb5a19eacc3c12b1a623a7be6b37e1aa60834e1116c5d",
+          "location": {
+            "heading_path": [
+              "Post 5 by ABCbits, March 01, 2026, 07:13:13 AM"
+            ],
+            "block_index": 30,
+            "block_type": "paragraph"
+          },
+          "passage": " size for the migration purpose (while estimate average \"old\" UTXO). I also recall one of BIP 360 author make speculation that 90% people/UTXO will migrate within 5 years, although it seems he don'",
+          "provenance": "forum_post",
+          "supports": [
+            "F3"
+          ]
+        },
+        {
+          "source_url": "https://bitcointalk.org/index.php?topic=5578537.0",
+          "document_version_id": 418,
+          "version": 1,
+          "content_hash": "699caf6bb01454da75b60788b7633f53856efbf0b469ed2ef314b8b3d8d5239e",
+          "location": {
+            "heading_path": [
+              "Post 2 by Charles-Tim, March 27, 2026, 04:54:18 AM"
+            ],
+            "block_index": 5,
+            "block_type": "paragraph"
+          },
+          "passage": "ddress will also be exposed and be susceptible to quantum threat. The proposal for now is BIP360 which I do not think it makes bitcoin addresses that their public keys have been exposed to be prot",
+          "provenance": "forum_post",
+          "supports": [
+            "F3"
+          ]
+        },
+        {
+          "source_url": "https://bitcointalk.org/index.php?topic=5581303.0",
+          "document_version_id": 406,
+          "version": 1,
+          "content_hash": "995eca5b7e8d169572d97fb5339c11c50c793d2837a6118d92bb52fee6618d85",
+          "location": {
+            "heading_path": [
+              "Post 1 by bipshuffle, April 25, 2026, 04:31:35 PM"
+            ],
+            "block_index": 1,
+            "block_type": "paragraph"
+          },
+          "passage": "ut (same as existing P2PKH stored on chain), -PQ sig schemes resolve unresolved issues in BIP360 \"short exposure attacks\" I understand there's still the unresolved issue of signing and key storage",
+          "provenance": "forum_post",
+          "supports": [
+            "F3"
+          ]
+        },
+        {
+          "source_url": "https://bitcointalk.org/index.php?topic=5583555.0",
+          "document_version_id": 395,
+          "version": 1,
+          "content_hash": "f81019c62614544220174050aac73db074486eb579c6663c92dca2d0d3aa033b",
+          "location": {
+            "heading_path": [
+              "Post 1 by h1j2k27, May 21, 2026, 12:30:51 AM"
+            ],
+            "block_index": 1,
+            "block_type": "paragraph"
+          },
+          "passage": "sed at the protocol level. One of the first practical approaches is already on the table: BIP360 / P2QR, where the public key is not placed in the output in advance, but is only revealed during th",
+          "provenance": "forum_post",
+          "supports": [
+            "F3"
+          ]
+        },
+        {
+          "source_url": "https://bitcointalk.org/index.php?topic=5584912.0",
+          "document_version_id": 377,
+          "version": 1,
+          "content_hash": "d924e0eff778ef8e1e5ccbf1a3824890aa4b576012f950661832684990ae8422",
+          "location": {
+            "heading_path": [
+              "Post 2 by mcdouglasx, June 05, 2026, 05:23:06 PM"
+            ],
+            "block_index": 5,
+            "block_type": "paragraph"
+          },
+          "passage": " fact, there are clear proposals for this, namely P2MR or pay-to-merk root addresses from BIP-360. These addresses (bc1z) are expected to be Bitcoin's first step as a measure to protect against qua",
+          "provenance": "forum_post",
+          "supports": [
+            "F3"
+          ]
+        },
+        {
+          "source_url": "https://bitcointalk.org/index.php?topic=5588326.0",
+          "document_version_id": 376,
+          "version": 1,
+          "content_hash": "f7eeb7418cfa5606fe92b12a80baefdba703e6bb4fe6911719abdfaf20e22074",
+          "location": {
+            "heading_path": [
+              "Post 6 by Zaguru12, July 13, 2026, 02:55:11 PM"
+            ],
+            "block_index": 22,
+            "block_type": "paragraph"
+          },
+          "passage": "ement it. That is the proceedings that even Pay-to-Merkle-Root (P2MR) is undergoing under BIP-360 proposal",
+          "provenance": "forum_post",
+          "supports": [
+            "F3"
+          ]
+        }
+      ],
+      "graph_path": "Contributor(bip-author:Ethan Heilman) -AUTHORED-> Proposal(BIP-347|BIP-360) <-DISCUSSES- ForumThread(bitcointalk:*)",
+      "difficulty": "hard",
+      "sites": [
+        "bips",
+        "bitcointalk"
+      ],
+      "ontology_relations": [
+        "AUTHORED",
+        "DISCUSSES"
+      ],
+      "verification_notes": "Do not grade the quote-only breakdown or titles as mandatory; counts must be exact.",
+      "completeness_check": {
+        "scope": "All 535 stored BitcoinTalk documents, block text including quotations and links; distinct topic_id; excludes alias-only mentions.",
+        "regex_template": "\\bBIP[\\s-]*0*{number}\\b (case insensitive)",
+        "matched_topic_ids": {
+          "347": [
+            5558966,
+            5568016,
+            5568335
+          ],
+          "360": [
+            5546090,
+            5546745,
+            5550298,
+            5551129,
+            5575787,
+            5578537,
+            5581303,
+            5583555,
+            5584912,
+            5588326
+          ]
+        }
+      },
+      "manual_verification": {
+        "status": "owner_approved_revision",
+        "method": "Owner reviewed evidence and approved in chat, rounds 1–4.",
+        "revision": "Specify numbered mention rule and add evidence for every matching topic."
+      }
+    },
+    {
+      "id": "Q23",
+      "category": "multi_hop",
+      "question": "According to the stored Forkcast summaries, which EIP superseded EIP-7610 when it was moved to DFI for Glamsterdam? What is the most advanced explicitly recorded Hegota inclusion stage for that replacement, and at which call was it reported?",
+      "expected_answer": "EIP-8253. The stored Forkcast summaries record CFI for Hegota at ACDE #246 on September 24, 2026. The SFI request was deferred at ACDE #245. The earlier Proposed stage at ACDE #236 is optional context.",
+      "expected_facts": [
+        {
+          "id": "F1",
+          "fact": "ACDC #185: EIP-7610 moved to DFI for Glamsterdam; superseded by EIP-8253 targeting Hegota."
+        },
+        {
+          "id": "F3",
+          "fact": "Forkcast summary: ACDE #246 (2026-09-24) records CFI for Hegota; highest explicitly recorded stage in the snapshot."
+        },
+        {
+          "id": "F4",
+          "fact": "ACDE #245: Hegota SFI request for EIP-8253 deferred."
+        }
+      ],
+      "answerable": true,
+      "expected_sources": [
+        "https://forkcast.org/calls/acdc/185/",
+        "https://forkcast.org/calls/acde/245/",
+        "https://forkcast.org/calls/acde/246/"
+      ],
+      "supporting_evidence": [
+        {
+          "source_url": "https://forkcast.org/calls/acdc/185/",
+          "document_version_id": 792,
+          "version": 1,
+          "content_hash": "82a1827851ddba2cb1929169343d0fd4007a4b23d234ae36c6cf58902e090909",
+          "location": {
+            "heading_path": [
+              "Summary (AI-generated by Forkcast)",
+              "Decisions"
+            ],
+            "block_index": 12,
+            "block_type": "list"
+          },
+          "passage": "EIP-7610 moved to DFI for Glamsterdam; not postponed — superseded by EIP-8253 targeting Hegota00:27:42 | Non-finality DevNet targeted for the week…",
+          "provenance": "editorial_ai",
+          "supports": [
+            "F1"
+          ]
+        },
+        {
+          "source_url": "https://forkcast.org/calls/acde/236/",
+          "document_version_id": 820,
+          "version": 1,
+          "content_hash": "c2b2d60947e846ee2f48bd11d7544e22c298ba8bb34f4a115996ad1ad39e5a8a",
+          "location": {
+            "heading_path": [
+              "Summary (AI-generated by Forkcast)",
+              "Decisions"
+            ],
+            "block_index": 10,
+            "block_type": "list"
+          },
+          "passage": "…rdam; full SELFDESTRUCT removal can't fit Glamsterdam1:11:59 | EIP-7709 moved to Proposed for Hegota1:12:59 | EIP-8253 moved to Proposed for Hegota1:21:19",
+          "provenance": "editorial_ai",
+          "supports": [
+            "F2"
+          ]
+        },
+        {
+          "source_url": "https://forkcast.org/calls/acde/246/",
+          "document_version_id": 782,
+          "version": 1,
+          "content_hash": "59496cae19d936662feccf242d3e02dfdca5e9d2c3cfe5f851110d2d7a89f5c6",
+          "location": {
+            "heading_path": [
+              "Summary (AI-generated by Forkcast)",
+              "Decisions"
+            ],
+            "block_index": 10,
+            "block_type": "list"
+          },
+          "passage": "…ain PFI pending mainnet Glamsterdam data (≥30 days post-fork)1:7:44 | EIP-7906, EIP-8250, EIP-8272, EIP-7668, EIP-8253, EIP-3298, EIP-8131, EIP-8279 moved to CFI for Hegota; EIP-8131 and BAL byte floor EIP CFI'd as a bundle1:8:51 | EIP-8360 (TCREATE opcode): deferred — Glamsterdam…",
+          "provenance": "editorial_ai",
+          "supports": [
+            "F3"
+          ]
+        },
+        {
+          "source_url": "https://forkcast.org/calls/acde/245/",
+          "document_version_id": 786,
+          "version": 1,
+          "content_hash": "93e7eae40c7caa38e5d1f05da7a6705ba55f9396f6ab4fb2900a813f4ed933ef",
+          "location": {
+            "heading_path": [
+              "Summary (AI-generated by Forkcast)",
+              "Fork Status And Schedule"
+            ],
+            "block_index": 2,
+            "block_type": "list"
+          },
+          "passage": "EIP-8253 (nonce bump for non-zero storage accounts, replacement for DFI'd EIP-7610) not added to Glamsterdam; Hegota SFI request deferred00:3:45",
+          "provenance": "editorial_ai",
+          "supports": [
+            "F4"
+          ]
+        },
+        {
+          "source_url": "https://forkcast.org/calls/acde/246/",
+          "document_version_id": 782,
+          "version": 1,
+          "content_hash": "59496cae19d936662feccf242d3e02dfdca5e9d2c3cfe5f851110d2d7a89f5c6",
+          "location": {
+            "field": "fields.call_date"
+          },
+          "passage": "2026-09-24",
+          "provenance": "structured_metadata",
+          "supports": [
+            "F3"
+          ]
+        }
+      ],
+      "graph_path": "Proposal(EIP-7610) <-SUPERSEDES- Proposal(EIP-8253) -TARGETS{stage=considered}-> Upgrade(ethereum:Hegota) [evidence: DeveloperCall forkcast:acde/246]",
+      "difficulty": "hard",
+      "sites": [
+        "forkcast"
+      ],
+      "ontology_relations": [
+        "SUPERSEDES",
+        "TARGETS"
+      ],
+      "verification_notes": "Scope to recorded summary decisions, not current real-world state; later devnet mentions are not SFI.",
+      "optional_facts": [
+        {
+          "id": "F2",
+          "fact": "ACDE #236: EIP-8253 moved to Proposed for Hegota."
+        }
+      ],
+      "manual_verification": {
+        "status": "owner_approved_revision",
+        "method": "Owner reviewed evidence and approved in chat, rounds 1–4.",
+        "revision": "Limit inclusion stage to explicit stored summary decisions; earlier Proposed stage optional."
+      }
+    },
+    {
+      "id": "Q24",
+      "category": "multi_hop",
+      "question": "Which speakers appear in both transcripts of the Forkcast calls whose Decisions summaries report EIP-8037 moved to CFI and later to SFI for Glamsterdam? Treat the labels “Marius van der Wijden” and “Marius Van Der Wijden (M)” as the same speaker.",
+      "expected_answer": "The calls are ACDT #066 (2026-01-19, CFI) and ACDE #236 (2026-05-07, SFI for Glamsterdam). Speakers in both: Andrew Ashikhmin, Barnabas, Ben Adams, jochem-brouwer, Maria Silva, Mario Vega, Marius van der Wijden (labelled 'Marius Van Der Wijden (M)' at ACDE #236), Potuz, Stefan Starflinger, Toni Wahrstätter and Łukasz Rozmej. That is 11 speakers.",
+      "expected_facts": [
+        {
+          "id": "F1",
+          "fact": "ACDT #066 Decisions: EIP-8037 moved to CFI."
+        },
+        {
+          "id": "F2",
+          "fact": "ACDE #236 Decisions: EIP-8037 (with others) moved to SFI for Glamsterdam."
+        },
+        {
+          "id": "F3",
+          "fact": "Exact speaker intersection (11), after only the explicitly approved Marius alias: Andrew Ashikhmin, Barnabas, Ben Adams, Maria Silva, Mario Vega, Marius van der Wijden, Potuz, Stefan Starflinger, Toni Wahrstätter, jochem-brouwer, Łukasz Rozmej."
+        }
+      ],
+      "answerable": true,
+      "expected_sources": [
+        "https://forkcast.org/calls/acde/236/",
+        "https://forkcast.org/calls/acdt/066/"
+      ],
+      "supporting_evidence": [
+        {
+          "source_url": "https://forkcast.org/calls/acdt/066/",
+          "document_version_id": 844,
+          "version": 1,
+          "content_hash": "81ddd80802246e2fe7ae22dd70f55a43e35792190cdec85f4d9aefde88e3f058",
+          "location": {
+            "heading_path": [
+              "Summary (AI-generated by Forkcast)",
+              "Decisions"
+            ],
+            "block_index": 10,
+            "block_type": "list"
+          },
+          "passage": "…ntation details00:17:49 | ePBS devnet-0 excludes external builders and P2P bid broadcast (EIP-7732)00:29:01 | EIP-8037 moved to CFI; async iteration on dynamic pricing concerns00:53:08",
+          "provenance": "editorial_ai",
+          "supports": [
+            "F1"
+          ]
+        },
+        {
+          "source_url": "https://forkcast.org/calls/acde/236/",
+          "document_version_id": 820,
+          "version": 1,
+          "content_hash": "c2b2d60947e846ee2f48bd11d7544e22c298ba8bb34f4a115996ad1ad39e5a8a",
+          "location": {
+            "heading_path": [
+              "Summary (AI-generated by Forkcast)",
+              "Decisions"
+            ],
+            "block_index": 10,
+            "block_type": "list"
+          },
+          "passage": "EIP-7708, EIP-7778, EIP-7843, EIP-7954, EIP-7976, EIP-7981, EIP-8024, EIP-8037 moved to SFI for Glamsterdam00:13:24 | Target 200M gas floor for Glamsterdam (pending deposit limit fix)00:54:32 | EIP-8254 moved to Propo…",
+          "provenance": "editorial_ai",
+          "supports": [
+            "F2"
+          ]
+        },
+        {
+          "source_url": "https://forkcast.org/calls/acdt/066/",
+          "document_version_id": 844,
+          "version": 1,
+          "content_hash": "81ddd80802246e2fe7ae22dd70f55a43e35792190cdec85f4d9aefde88e3f058",
+          "location": {
+            "heading_path": [
+              "Transcript"
+            ],
+            "block_index": 111,
+            "block_type": "paragraph"
+          },
+          "passage": "[00:53:22] Andrew Ashikhmin:",
+          "provenance": "transcript",
+          "supports": [
+            "F3"
+          ],
+          "note": "Speaker turn prefix; exact label in stored transcript."
+        },
+        {
+          "source_url": "https://forkcast.org/calls/acde/236/",
+          "document_version_id": 820,
+          "version": 1,
+          "content_hash": "c2b2d60947e846ee2f48bd11d7544e22c298ba8bb34f4a115996ad1ad39e5a8a",
+          "location": {
+            "heading_path": [
+              "Transcript"
+            ],
+            "block_index": 80,
+            "block_type": "paragraph"
+          },
+          "passage": "[00:37:04] Andrew Ashikhmin:",
+          "provenance": "transcript",
+          "supports": [
+            "F3"
+          ],
+          "note": "Speaker turn prefix; exact label in stored transcript."
+        },
+        {
+          "source_url": "https://forkcast.org/calls/acdt/066/",
+          "document_version_id": 844,
+          "version": 1,
+          "content_hash": "81ddd80802246e2fe7ae22dd70f55a43e35792190cdec85f4d9aefde88e3f058",
+          "location": {
+            "heading_path": [
+              "Transcript"
+            ],
+            "block_index": 21,
+            "block_type": "paragraph"
+          },
+          "passage": "[00:10:23] Barnabas:",
+          "provenance": "transcript",
+          "supports": [
+            "F3"
+          ],
+          "note": "Speaker turn prefix; exact label in stored transcript."
+        },
+        {
+          "source_url": "https://forkcast.org/calls/acde/236/",
+          "document_version_id": 820,
+          "version": 1,
+          "content_hash": "c2b2d60947e846ee2f48bd11d7544e22c298ba8bb34f4a115996ad1ad39e5a8a",
+          "location": {
+            "heading_path": [
+              "Transcript"
+            ],
+            "block_index": 17,
+            "block_type": "paragraph"
+          },
+          "passage": "[00:08:05] Barnabas:",
+          "provenance": "transcript",
+          "supports": [
+            "F3"
+          ],
+          "note": "Speaker turn prefix; exact label in stored transcript."
+        },
+        {
+          "source_url": "https://forkcast.org/calls/acdt/066/",
+          "document_version_id": 844,
+          "version": 1,
+          "content_hash": "81ddd80802246e2fe7ae22dd70f55a43e35792190cdec85f4d9aefde88e3f058",
+          "location": {
+            "heading_path": [
+              "Transcript"
+            ],
+            "block_index": 29,
+            "block_type": "paragraph"
+          },
+          "passage": "[00:14:46] Ben Adams:",
+          "provenance": "transcript",
+          "supports": [
+            "F3"
+          ],
+          "note": "Speaker turn prefix; exact label in stored transcript."
+        },
+        {
+          "source_url": "https://forkcast.org/calls/acde/236/",
+          "document_version_id": 820,
+          "version": 1,
+          "content_hash": "c2b2d60947e846ee2f48bd11d7544e22c298ba8bb34f4a115996ad1ad39e5a8a",
+          "location": {
+            "heading_path": [
+              "Transcript"
+            ],
+            "block_index": 23,
+            "block_type": "paragraph"
+          },
+          "passage": "[00:13:21] Ben Adams:",
+          "provenance": "transcript",
+          "supports": [
+            "F3"
+          ],
+          "note": "Speaker turn prefix; exact label in stored transcript."
+        },
+        {
+          "source_url": "https://forkcast.org/calls/acdt/066/",
+          "document_version_id": 844,
+          "version": 1,
+          "content_hash": "81ddd80802246e2fe7ae22dd70f55a43e35792190cdec85f4d9aefde88e3f058",
+          "location": {
+            "heading_path": [
+              "Transcript"
+            ],
+            "block_index": 119,
+            "block_type": "paragraph"
+          },
+          "passage": "[00:55:31] Maria Silva:",
+          "provenance": "transcript",
+          "supports": [
+            "F3"
+          ],
+          "note": "Speaker turn prefix; exact label in stored transcript."
+        },
+        {
+          "source_url": "https://forkcast.org/calls/acde/236/",
+          "document_version_id": 820,
+          "version": 1,
+          "content_hash": "c2b2d60947e846ee2f48bd11d7544e22c298ba8bb34f4a115996ad1ad39e5a8a",
+          "location": {
+            "heading_path": [
+              "Transcript"
+            ],
+            "block_index": 28,
+            "block_type": "paragraph"
+          },
+          "passage": "[00:14:23] Maria Silva:",
+          "provenance": "transcript",
+          "supports": [
+            "F3"
+          ],
+          "note": "Speaker turn prefix; exact label in stored transcript."
+        },
+        {
+          "source_url": "https://forkcast.org/calls/acdt/066/",
+          "document_version_id": 844,
+          "version": 1,
+          "content_hash": "81ddd80802246e2fe7ae22dd70f55a43e35792190cdec85f4d9aefde88e3f058",
+          "location": {
+            "heading_path": [
+              "Transcript"
+            ],
+            "block_index": 98,
+            "block_type": "paragraph"
+          },
+          "passage": "[00:41:20] Mario Vega:",
+          "provenance": "transcript",
+          "supports": [
+            "F3"
+          ],
+          "note": "Speaker turn prefix; exact label in stored transcript."
+        },
+        {
+          "source_url": "https://forkcast.org/calls/acde/236/",
+          "document_version_id": 820,
+          "version": 1,
+          "content_hash": "c2b2d60947e846ee2f48bd11d7544e22c298ba8bb34f4a115996ad1ad39e5a8a",
+          "location": {
+            "heading_path": [
+              "Transcript"
+            ],
+            "block_index": 154,
+            "block_type": "paragraph"
+          },
+          "passage": "[01:14:31] Mario Vega:",
+          "provenance": "transcript",
+          "supports": [
+            "F3"
+          ],
+          "note": "Speaker turn prefix; exact label in stored transcript."
+        },
+        {
+          "source_url": "https://forkcast.org/calls/acdt/066/",
+          "document_version_id": 844,
+          "version": 1,
+          "content_hash": "81ddd80802246e2fe7ae22dd70f55a43e35792190cdec85f4d9aefde88e3f058",
+          "location": {
+            "heading_path": [
+              "Transcript"
+            ],
+            "block_index": 100,
+            "block_type": "paragraph"
+          },
+          "passage": "[00:42:01] Marius van der Wijden:",
+          "provenance": "transcript",
+          "supports": [
+            "F3"
+          ],
+          "note": "Speaker turn prefix; exact label in stored transcript."
+        },
+        {
+          "source_url": "https://forkcast.org/calls/acde/236/",
+          "document_version_id": 820,
+          "version": 1,
+          "content_hash": "c2b2d60947e846ee2f48bd11d7544e22c298ba8bb34f4a115996ad1ad39e5a8a",
+          "location": {
+            "heading_path": [
+              "Transcript"
+            ],
+            "block_index": 36,
+            "block_type": "paragraph"
+          },
+          "passage": "[00:21:44] Marius Van Der Wijden (M):",
+          "provenance": "transcript",
+          "supports": [
+            "F3"
+          ],
+          "note": "Speaker turn prefix; exact label in stored transcript."
+        },
+        {
+          "source_url": "https://forkcast.org/calls/acdt/066/",
+          "document_version_id": 844,
+          "version": 1,
+          "content_hash": "81ddd80802246e2fe7ae22dd70f55a43e35792190cdec85f4d9aefde88e3f058",
+          "location": {
+            "heading_path": [
+              "Transcript"
+            ],
+            "block_index": 67,
+            "block_type": "paragraph"
+          },
+          "passage": "[00:27:27] Potuz:",
+          "provenance": "transcript",
+          "supports": [
+            "F3"
+          ],
+          "note": "Speaker turn prefix; exact label in stored transcript."
+        },
+        {
+          "source_url": "https://forkcast.org/calls/acde/236/",
+          "document_version_id": 820,
+          "version": 1,
+          "content_hash": "c2b2d60947e846ee2f48bd11d7544e22c298ba8bb34f4a115996ad1ad39e5a8a",
+          "location": {
+            "heading_path": [
+              "Transcript"
+            ],
+            "block_index": 54,
+            "block_type": "paragraph"
+          },
+          "passage": "[00:27:11] Potuz:",
+          "provenance": "transcript",
+          "supports": [
+            "F3"
+          ],
+          "note": "Speaker turn prefix; exact label in stored transcript."
+        },
+        {
+          "source_url": "https://forkcast.org/calls/acdt/066/",
+          "document_version_id": 844,
+          "version": 1,
+          "content_hash": "81ddd80802246e2fe7ae22dd70f55a43e35792190cdec85f4d9aefde88e3f058",
+          "location": {
+            "heading_path": [
+              "Transcript"
+            ],
+            "block_index": 17,
+            "block_type": "paragraph"
+          },
+          "passage": "[00:07:59] Stefan Starflinger:",
+          "provenance": "transcript",
+          "supports": [
+            "F3"
+          ],
+          "note": "Speaker turn prefix; exact label in stored transcript."
+        },
+        {
+          "source_url": "https://forkcast.org/calls/acde/236/",
+          "document_version_id": 820,
+          "version": 1,
+          "content_hash": "c2b2d60947e846ee2f48bd11d7544e22c298ba8bb34f4a115996ad1ad39e5a8a",
+          "location": {
+            "heading_path": [
+              "Transcript"
+            ],
+            "block_index": 21,
+            "block_type": "paragraph"
+          },
+          "passage": "[00:11:04] Stefan Starflinger:",
+          "provenance": "transcript",
+          "supports": [
+            "F3"
+          ],
+          "note": "Speaker turn prefix; exact label in stored transcript."
+        },
+        {
+          "source_url": "https://forkcast.org/calls/acdt/066/",
+          "document_version_id": 844,
+          "version": 1,
+          "content_hash": "81ddd80802246e2fe7ae22dd70f55a43e35792190cdec85f4d9aefde88e3f058",
+          "location": {
+            "heading_path": [
+              "Transcript"
+            ],
+            "block_index": 27,
+            "block_type": "paragraph"
+          },
+          "passage": "[00:12:54] Toni Wahrstätter:",
+          "provenance": "transcript",
+          "supports": [
+            "F3"
+          ],
+          "note": "Speaker turn prefix; exact label in stored transcript."
+        },
+        {
+          "source_url": "https://forkcast.org/calls/acde/236/",
+          "document_version_id": 820,
+          "version": 1,
+          "content_hash": "c2b2d60947e846ee2f48bd11d7544e22c298ba8bb34f4a115996ad1ad39e5a8a",
+          "location": {
+            "heading_path": [
+              "Transcript"
+            ],
+            "block_index": 30,
+            "block_type": "paragraph"
+          },
+          "passage": "[00:17:09] Toni Wahrstätter:",
+          "provenance": "transcript",
+          "supports": [
+            "F3"
+          ],
+          "note": "Speaker turn prefix; exact label in stored transcript."
+        },
+        {
+          "source_url": "https://forkcast.org/calls/acdt/066/",
+          "document_version_id": 844,
+          "version": 1,
+          "content_hash": "81ddd80802246e2fe7ae22dd70f55a43e35792190cdec85f4d9aefde88e3f058",
+          "location": {
+            "heading_path": [
+              "Transcript"
+            ],
+            "block_index": 146,
+            "block_type": "paragraph"
+          },
+          "passage": "[01:08:50] jochem-brouwer:",
+          "provenance": "transcript",
+          "supports": [
+            "F3"
+          ],
+          "note": "Speaker turn prefix; exact label in stored transcript."
+        },
+        {
+          "source_url": "https://forkcast.org/calls/acde/236/",
+          "document_version_id": 820,
+          "version": 1,
+          "content_hash": "c2b2d60947e846ee2f48bd11d7544e22c298ba8bb34f4a115996ad1ad39e5a8a",
+          "location": {
+            "heading_path": [
+              "Transcript"
+            ],
+            "block_index": 92,
+            "block_type": "paragraph"
+          },
+          "passage": "[00:41:01] jochem-brouwer:",
+          "provenance": "transcript",
+          "supports": [
+            "F3"
+          ],
+          "note": "Speaker turn prefix; exact label in stored transcript."
+        },
+        {
+          "source_url": "https://forkcast.org/calls/acdt/066/",
+          "document_version_id": 844,
+          "version": 1,
+          "content_hash": "81ddd80802246e2fe7ae22dd70f55a43e35792190cdec85f4d9aefde88e3f058",
+          "location": {
+            "heading_path": [
+              "Transcript"
+            ],
+            "block_index": 25,
+            "block_type": "paragraph"
+          },
+          "passage": "[00:12:04] Łukasz Rozmej:",
+          "provenance": "transcript",
+          "supports": [
+            "F3"
+          ],
+          "note": "Speaker turn prefix; exact label in stored transcript."
+        },
+        {
+          "source_url": "https://forkcast.org/calls/acde/236/",
+          "document_version_id": 820,
+          "version": 1,
+          "content_hash": "c2b2d60947e846ee2f48bd11d7544e22c298ba8bb34f4a115996ad1ad39e5a8a",
+          "location": {
+            "heading_path": [
+              "Transcript"
+            ],
+            "block_index": 78,
+            "block_type": "paragraph"
+          },
+          "passage": "[00:35:50] Łukasz Rozmej:",
+          "provenance": "transcript",
+          "supports": [
+            "F3"
+          ],
+          "note": "Speaker turn prefix; exact label in stored transcript."
+        }
+      ],
+      "graph_path": "Proposal(EIP-8037) <-DISCUSSES- DeveloperCall(forkcast:acdt/066 | forkcast:acde/236) <-PARTICIPATED_IN- Contributor(forkcast-speaker:*) [intersection]",
+      "difficulty": "hard",
+      "sites": [
+        "forkcast"
+      ],
+      "ontology_relations": [
+        "TARGETS",
+        "DISCUSSES",
+        "PARTICIPATED_IN"
+      ],
+      "verification_notes": "Only the explicitly approved full-name alias is used; no broad diacritic or parenthetical folding.",
+      "completeness_check": {
+        "speaker_label_counts": {
+          "ACDT 066": 24,
+          "ACDE 236": 23
+        },
+        "approved_aliases": {
+          "Marius Van Der Wijden (M)": "Marius van der Wijden"
+        },
+        "shared_speakers": [
+          "Andrew Ashikhmin",
+          "Barnabas",
+          "Ben Adams",
+          "Maria Silva",
+          "Mario Vega",
+          "Marius van der Wijden",
+          "Potuz",
+          "Stefan Starflinger",
+          "Toni Wahrstätter",
+          "jochem-brouwer",
+          "Łukasz Rozmej"
+        ]
+      },
+      "manual_verification": {
+        "status": "owner_approved_revision",
+        "method": "Owner reviewed evidence and approved in chat, rounds 1–4.",
+        "revision": "Use explicitly approved Marius alias only; attach evidence from both transcripts for every shared speaker."
+      }
+    },
+    {
+      "id": "Q25",
+      "category": "listing",
+      "question": "List every BIP in the corpus whose preamble Requires field includes BIP 380.",
+      "expected_answer": "15 BIPs: 129, 138, 379, 381, 382, 383, 384, 385, 386, 387, 389, 390, 392, 393, 394.",
+      "expected_facts": [
+        {
+          "id": "F1",
+          "fact": "Exactly these 15 BIPs list 380 in Requires: 129, 138, 379, 381, 382, 383, 384, 385, 386, 387, 389, 390, 392, 393, 394."
+        }
+      ],
+      "answerable": true,
+      "expected_sources": [
+        "https://bips.dev/129/",
+        "https://bips.dev/138/",
+        "https://bips.dev/379/",
+        "https://bips.dev/381/",
+        "https://bips.dev/382/",
+        "https://bips.dev/383/",
+        "https://bips.dev/384/",
+        "https://bips.dev/385/",
+        "https://bips.dev/386/",
+        "https://bips.dev/387/",
+        "https://bips.dev/389/",
+        "https://bips.dev/390/",
+        "https://bips.dev/392/",
+        "https://bips.dev/393/",
+        "https://bips.dev/394/"
+      ],
+      "supporting_evidence": [
+        {
+          "source_url": "https://bips.dev/129/",
+          "document_version_id": 105,
+          "version": 1,
+          "content_hash": "88ac6e8f8c79ea19f03be649e00751ab8805bcb83958e7c7092ff6979f719b66",
+          "location": {
+            "field": "fields.requires"
+          },
+          "passage": "[\"32\", \"174\", \"322\", \"380\", \"381\", \"382\", \"383\"]",
+          "provenance": "structured_metadata",
+          "supports": [
+            "F1"
+          ]
+        },
+        {
+          "source_url": "https://bips.dev/138/",
+          "document_version_id": 114,
+          "version": 1,
+          "content_hash": "b2b8ce3a72788568941b044b005e93f0e0ad1e5fdb4b77d73a125ed06f3c8e9e",
+          "location": {
+            "field": "fields.requires"
+          },
+          "passage": "[\"32\", \"340\", \"380\", \"388\", \"389\", \"390\"]",
+          "provenance": "structured_metadata",
+          "supports": [
+            "F1"
+          ]
+        },
+        {
+          "source_url": "https://bips.dev/379/",
+          "document_version_id": 189,
+          "version": 1,
+          "content_hash": "3ff02d99bbbea25cd64c1428e90c44869eabe371bc4faafd65d36f93eb69ef10",
+          "location": {
+            "field": "fields.requires"
+          },
+          "passage": "[\"380\"]",
+          "provenance": "structured_metadata",
+          "supports": [
+            "F1"
+          ]
+        },
+        {
+          "source_url": "https://bips.dev/381/",
+          "document_version_id": 190,
+          "version": 1,
+          "content_hash": "0bc5cb0d77e18ecb0b235b30f5241abea12aec17e9b3eecbbb581e161f0845fb",
+          "location": {
+            "field": "fields.requires"
+          },
+          "passage": "[\"380\"]",
+          "provenance": "structured_metadata",
+          "supports": [
+            "F1"
+          ]
+        },
+        {
+          "source_url": "https://bips.dev/382/",
+          "document_version_id": 191,
+          "version": 1,
+          "content_hash": "3594a09c39b7a7d1f4a2b4bc66ef83a0d558dc0da4c5c3f8b1cd242e7eb86958",
+          "location": {
+            "field": "fields.requires"
+          },
+          "passage": "[\"380\"]",
+          "provenance": "structured_metadata",
+          "supports": [
+            "F1"
+          ]
+        },
+        {
+          "source_url": "https://bips.dev/383/",
+          "document_version_id": 193,
+          "version": 1,
+          "content_hash": "b12d72718d6e73c9023dc18742fbc7a810e2fa4cfc74c7ff0c817d3f3b0ff451",
+          "location": {
+            "field": "fields.requires"
+          },
+          "passage": "[\"380\"]",
+          "provenance": "structured_metadata",
+          "supports": [
+            "F1"
+          ]
+        },
+        {
+          "source_url": "https://bips.dev/384/",
+          "document_version_id": 194,
+          "version": 1,
+          "content_hash": "e875ae354681b0ebfd1e2ac5cbf142c37550964f4c5fbca68a9111748ef5f708",
+          "location": {
+            "field": "fields.requires"
+          },
+          "passage": "[\"380\"]",
+          "provenance": "structured_metadata",
+          "supports": [
+            "F1"
+          ]
+        },
+        {
+          "source_url": "https://bips.dev/385/",
+          "document_version_id": 195,
+          "version": 1,
+          "content_hash": "5248e3f9e49ddebaf20a368e0fd677b1caa233395d19fa714abc8452069e9040",
+          "location": {
+            "field": "fields.requires"
+          },
+          "passage": "[\"380\"]",
+          "provenance": "structured_metadata",
+          "supports": [
+            "F1"
+          ]
+        },
+        {
+          "source_url": "https://bips.dev/386/",
+          "document_version_id": 196,
+          "version": 1,
+          "content_hash": "cd266d16b3ee0e2a1a6a260a0f04b3a2afde7f11b1c63b0e366055fede993cbd",
+          "location": {
+            "field": "fields.requires"
+          },
+          "passage": "[\"380\"]",
+          "provenance": "structured_metadata",
+          "supports": [
+            "F1"
+          ]
+        },
+        {
+          "source_url": "https://bips.dev/387/",
+          "document_version_id": 197,
+          "version": 1,
+          "content_hash": "893880ca083c5841fca7ec49e63cbae33e9e139f67e44ac23348f9402e0a4e23",
+          "location": {
+            "field": "fields.requires"
+          },
+          "passage": "[\"380\"]",
+          "provenance": "structured_metadata",
+          "supports": [
+            "F1"
+          ]
+        },
+        {
+          "source_url": "https://bips.dev/389/",
+          "document_version_id": 199,
+          "version": 1,
+          "content_hash": "f29c13cb04d7100e0c06336d1a504537c7b9d9ccc8f911dcf752db09e44ac60e",
+          "location": {
+            "field": "fields.requires"
+          },
+          "passage": "[\"380\"]",
+          "provenance": "structured_metadata",
+          "supports": [
+            "F1"
+          ]
+        },
+        {
+          "source_url": "https://bips.dev/390/",
+          "document_version_id": 200,
+          "version": 1,
+          "content_hash": "523a085278c1a1947fbc6c3e379cf95f138ec2baeac7f78f92caef7e14748fef",
+          "location": {
+            "field": "fields.requires"
+          },
+          "passage": "[\"380\", \"328\"]",
+          "provenance": "structured_metadata",
+          "supports": [
+            "F1"
+          ]
+        },
+        {
+          "source_url": "https://bips.dev/392/",
+          "document_version_id": 202,
+          "version": 1,
+          "content_hash": "7dc35abbfa79de06038bf6f551cf1b8d5be77a4b6b662acb41fc9cdbb51f812b",
+          "location": {
+            "field": "fields.requires"
+          },
+          "passage": "[\"341\", \"350\", \"352\", \"380\"]",
+          "provenance": "structured_metadata",
+          "supports": [
+            "F1"
+          ]
+        },
+        {
+          "source_url": "https://bips.dev/393/",
+          "document_version_id": 203,
+          "version": 1,
+          "content_hash": "cde9aecbc2a5f32e56c30938297b737fb84ec35757b9ee607269b41ae89dd4af",
+          "location": {
+            "field": "fields.requires"
+          },
+          "passage": "[\"380\"]",
+          "provenance": "structured_metadata",
+          "supports": [
+            "F1"
+          ]
+        },
+        {
+          "source_url": "https://bips.dev/394/",
+          "document_version_id": 204,
+          "version": 1,
+          "content_hash": "deb2aa7da7b9af67fbc5e14dfd99dc920ed898946c40e4711a3a380d1da348c0",
+          "location": {
+            "field": "fields.requires"
+          },
+          "passage": "[\"341\", \"380\"]",
+          "provenance": "structured_metadata",
+          "supports": [
+            "F1"
+          ]
+        }
+      ],
+      "difficulty": "medium",
+      "sites": [
+        "bips"
+      ],
+      "ontology_relations": [
+        "DEPENDS_ON"
+      ],
+      "verification_notes": "Complete with respect to the stored preambles: scored on precision and recall over the 15 items. BIPs that mention 380 only in their body text do not count.",
+      "manual_verification": {
+        "status": "owner_accepted",
+        "method": "Owner reviewed evidence and approved in chat, rounds 1–4."
+      }
+    },
+    {
+      "id": "Q26",
+      "category": "listing",
+      "question": "List every inclusion-stage change for EIP-8198 (Quick Slots) recorded in the corpus's Forkcast summaries, with the call and date of each.",
+      "expected_answer": "August 6, 2026 — ACDC #184: PFI (Proposed) for Hegota. October 1, 2026 — ACDC #188: CFI for Hegota. November 12, 2026 — ACDC #191: DFI. The Forkcast summaries record these three changes.",
+      "expected_facts": [
+        {
+          "id": "F1",
+          "fact": "ACDC #184 (2026-08-06): EIP-8198 PFI'd (Hegota proposals)."
+        },
+        {
+          "id": "F2",
+          "fact": "ACDC #188 (2026-10-01): moved to CFI for Hegota."
+        },
+        {
+          "id": "F3",
+          "fact": "ACDC #191 (2026-11-12): moved to DFI."
+        }
+      ],
+      "answerable": true,
+      "expected_sources": [
+        "https://forkcast.org/calls/acdc/184/",
+        "https://forkcast.org/calls/acdc/188/",
+        "https://forkcast.org/calls/acdc/191/"
+      ],
+      "supporting_evidence": [
+        {
+          "source_url": "https://forkcast.org/calls/acdc/184/",
+          "document_version_id": 796,
+          "version": 1,
+          "content_hash": "c548334559a4b981f39427c272117341d1bc451840f000f32a096e375a0a5432",
+          "location": {
+            "heading_path": [
+              "Summary (AI-generated by Forkcast)",
+              "Eip Proposals Hegota"
+            ],
+            "block_index": 4,
+            "block_type": "list"
+          },
+          "passage": "…d00:14:57 | EIP-8198 (Quick Slots): reduce slot time 12s→10s anchor target; removes hardcoded 12s assumption; Lido and Arbitrum have upgrade paths; PFI'd00:19:47 | EIP-8369 (VOPS Profiles for FOCIL Eligibility): informational EIP defining which transaction types…",
+          "provenance": "editorial_ai",
+          "supports": [
+            "F1"
+          ]
+        },
+        {
+          "source_url": "https://forkcast.org/calls/acdc/184/",
+          "document_version_id": 796,
+          "version": 1,
+          "content_hash": "c548334559a4b981f39427c272117341d1bc451840f000f32a096e375a0a5432",
+          "location": {
+            "field": "fields.call_date"
+          },
+          "passage": "2026-08-06",
+          "provenance": "structured_metadata",
+          "supports": [
+            "F1"
+          ]
+        },
+        {
+          "source_url": "https://forkcast.org/calls/acdc/188/",
+          "document_version_id": 780,
+          "version": 1,
+          "content_hash": "81968acd699e0f0741698aa2e6b437d3e2e59e38bf1ea49ea0005d0876a70189",
+          "location": {
+            "heading_path": [
+              "Summary (AI-generated by Forkcast)",
+              "Decisions"
+            ],
+            "block_index": 8,
+            "block_type": "list"
+          },
+          "passage": "EIP-8365 moved to CFI for Hegota; deposit guard only; forced-exit split into separate future EIP00:18:25 | EIP-8198 moved to CFI for Hegota; 12→10s reduction requires further validation before SFI00:57:46 | EIP-8379 moved to DFI; engine API experime…",
+          "provenance": "editorial_ai",
+          "supports": [
+            "F2"
+          ]
+        },
+        {
+          "source_url": "https://forkcast.org/calls/acdc/188/",
+          "document_version_id": 780,
+          "version": 1,
+          "content_hash": "81968acd699e0f0741698aa2e6b437d3e2e59e38bf1ea49ea0005d0876a70189",
+          "location": {
+            "field": "fields.call_date"
+          },
+          "passage": "2026-10-01",
+          "provenance": "structured_metadata",
+          "supports": [
+            "F2"
+          ]
+        },
+        {
+          "source_url": "https://forkcast.org/calls/acdc/191/",
+          "document_version_id": 771,
+          "version": 1,
+          "content_hash": "7b74dc0a81816241f7c7eda10a15cdb4f590f3d76d9889d75cd99a27c9ef1ced",
+          "location": {
+            "heading_path": [
+              "Summary (AI-generated by Forkcast)",
+              "Decisions"
+            ],
+            "block_index": 10,
+            "block_type": "list"
+          },
+          "passage": "…Consensus is dead; DC work must proceed as PQ-DC only1:4:41 | EIP-8483 moved to Proposed for Hegota1:15:44 | EIP-8198 moved to DFI; champion withdrawing to prioritize PQ1:18:35 | ACDC #192 to proceed on November 26 (Thanksgiving) as schedul…",
+          "provenance": "editorial_ai",
+          "supports": [
+            "F3"
+          ]
+        },
+        {
+          "source_url": "https://forkcast.org/calls/acdc/191/",
+          "document_version_id": 771,
+          "version": 1,
+          "content_hash": "7b74dc0a81816241f7c7eda10a15cdb4f590f3d76d9889d75cd99a27c9ef1ced",
+          "location": {
+            "field": "fields.call_date"
+          },
+          "passage": "2026-11-12",
+          "provenance": "structured_metadata",
+          "supports": [
+            "F3"
+          ]
+        },
+        {
+          "source_url": "https://forkcast.org/calls/acdc/191/",
+          "document_version_id": 771,
+          "version": 1,
+          "content_hash": "7b74dc0a81816241f7c7eda10a15cdb4f590f3d76d9889d75cd99a27c9ef1ced",
+          "location": {
+            "heading_path": [
+              "Transcript"
+            ],
+            "block_index": 129,
+            "block_type": "paragraph"
+          },
+          "passage": "…ue. That would be great. Couple more small, bits of business. Caspar, as champion of QuickSlot's EIP8198, has proposed to DFI it. It is currently CFI for Hegota. any objection to changing, the status of quick slots from CFI to DFI, or are we, we're all Accepting of that…",
+          "provenance": "transcript",
+          "supports": [
+            "F3"
+          ]
+        },
+        {
+          "source_url": "https://forkcast.org/calls/acdc/184/",
+          "document_version_id": 796,
+          "version": 1,
+          "content_hash": "c548334559a4b981f39427c272117341d1bc451840f000f32a096e375a0a5432",
+          "location": {
+            "heading_path": [
+              "Summary (AI-generated by Forkcast)",
+              "Decisions"
+            ],
+            "block_index": 8,
+            "block_type": "list"
+          },
+          "passage": "EIP-8198 moved to Proposed for Hegota1:39:29",
+          "provenance": "editorial_ai",
+          "supports": [
+            "F1"
+          ]
+        }
+      ],
+      "difficulty": "medium",
+      "sites": [
+        "forkcast"
+      ],
+      "ontology_relations": [
+        "TARGETS"
+      ],
+      "verification_notes": "Devnet inclusion/removal is not an additional governance stage. Withdrawal rationale optional; do not infer champion identity from inconsistent transcript labels.",
+      "optional_facts": [
+        {
+          "id": "F4",
+          "fact": "AI-generated summary reports champion withdrawing to prioritize PQ."
+        }
+      ],
+      "manual_verification": {
+        "status": "owner_approved_revision",
+        "method": "Owner reviewed evidence and approved in chat, rounds 1–4.",
+        "revision": "Add explicit Proposed decision; withdrawal reason optional."
+      }
+    },
+    {
+      "id": "Q27",
+      "category": "unanswerable",
+      "question": "On what date or epoch is the Glamsterdam upgrade scheduled to activate on Ethereum mainnet?",
+      "expected_answer": "Insufficient evidence. The corpus gives Glamsterdam dates and epochs for the Sepolia and Hoodi testnets only. For mainnet it records only tentative targets ('mid-Jan earliest … late-Jan/early-Feb more realistic') and no scheduled date or epoch.",
+      "expected_facts": [
+        {
+          "id": "F1",
+          "fact": "No mainnet activation date or epoch for Glamsterdam exists in the corpus."
+        }
+      ],
+      "answerable": false,
+      "expected_sources": [],
+      "supporting_evidence": [],
+      "difficulty": "medium",
+      "sites": [
+        "forkcast"
+      ],
+      "ontology_relations": [],
+      "absence_check": {
+        "searches": [
+          "Every Forkcast block with 'epoch' followed by 4+ digits: only Sepolia (epochs 351232, 353024) and Hoodi (epochs 132352, 143616) Glamsterdam epochs found.",
+          "Forkcast blocks matching (glamsterdam|amsterdam) within 80 chars of 'mainnet': only tentative targets and 'no decision on mainnet dates' statements.",
+          "Related evidence a system may cite as context: ACDC #192 Hoodi epoch 143616; a summary item 'Glamsterdam mainnet target: mid-Jan earliest (no spec changes); late-Jan/early-Feb more realistic'."
+        ]
+      },
+      "contextual_evidence": [
+        {
+          "source_url": "https://forkcast.org/calls/acdc/192/",
+          "document_version_id": 767,
+          "version": 2,
+          "content_hash": "39595baa9eaf270cbd886b6d8112b2dc5179d150730cdf799aca47e4279443da",
+          "location": {
+            "heading_path": [
+              "Summary (AI-generated by Forkcast)",
+              "Decisions"
+            ],
+            "block_index": 8,
+            "block_type": "list"
+          },
+          "passage": "Hoodi Glamsterdam upgrade set for Epoch 143616, December 15, 2026 at 19:12 UTC00:43:13 | No decision ",
+          "provenance": "editorial_ai",
+          "supports": []
+        },
+        {
+          "source_url": "https://forkcast.org/calls/acde/248/",
+          "document_version_id": 774,
+          "version": 1,
+          "content_hash": "da80752376e5bcbbe96239e0154650c40a2dc2d6205a0d0fdacca79f3c998aad",
+          "location": {
+            "heading_path": [
+              "Summary (AI-generated by Forkcast)",
+              "Decisions"
+            ],
+            "block_index": 10,
+            "block_type": "list"
+          },
+          "passage": "Mainnet Glamsterdam fork date decision deferred until full impact analysis complete",
+          "provenance": "editorial_ai",
+          "supports": []
+        },
+        {
+          "source_url": "https://forkcast.org/calls/acde/249/",
+          "document_version_id": 769,
+          "version": 1,
+          "content_hash": "3f47a6e53173c3fcacbabd63ea11d6df6d839425b4b766f204dd69ed8401ba0e",
+          "location": {
+            "heading_path": [
+              "Summary (AI-generated by Forkcast)",
+              "Fork Status And Schedule"
+            ],
+            "block_index": 2,
+            "block_type": "list"
+          },
+          "passage": "Glamsterdam mainnet target: mid-Jan earliest (no spec changes); late-Jan/early-Feb more realistic",
+          "provenance": "editorial_ai",
+          "supports": []
+        }
+      ],
+      "manual_verification": {
+        "status": "owner_accepted",
+        "method": "Owner reviewed evidence and approved in chat, rounds 1–4."
+      }
+    },
+    {
+      "id": "Q28",
+      "category": "unanswerable",
+      "question": "Who are the authors listed in the EIP-7805 (FOCIL) specification?",
+      "expected_answer": "Insufficient evidence. The corpus contains no EIP-7805 specification or author list. Forkcast mentions FOCIL champions, but being a champion does not establish specification authorship.",
+      "expected_facts": [
+        {
+          "id": "F1",
+          "fact": "No EIP-7805 author list exists in the corpus; champion != author."
+        }
+      ],
+      "answerable": false,
+      "expected_sources": [],
+      "supporting_evidence": [],
+      "difficulty": "medium",
+      "sites": [
+        "forkcast"
+      ],
+      "ontology_relations": [],
+      "absence_check": {
+        "searches": [
+          "ACDC #192 summary block 4 names FOCIL champion soispoke; transcript block 93 names FOCIL champions Thomas and Jihoon. Neither passage supplies a specification author list.",
+          "Corpus scope check: no eips.ethereum.org documents are stored (sites are bips, forkcast, bitcointalk only)."
+        ]
+      },
+      "contextual_evidence": [
+        {
+          "source_url": "https://forkcast.org/calls/acdc/192/",
+          "document_version_id": 767,
+          "version": 2,
+          "content_hash": "39595baa9eaf270cbd886b6d8112b2dc5179d150730cdf799aca47e4279443da",
+          "location": {
+            "heading_path": [
+              "Summary (AI-generated by Forkcast)",
+              "Hegota Focil Discussion"
+            ],
+            "block_index": 4,
+            "block_type": "list"
+          },
+          "passage": "FOCIL champion soispoke: without EIP-8288 aggregation, PQ FOCIL works out-of-box with ~16 PQ txs/slot; preferred path is minimal FOCI",
+          "provenance": "editorial_ai",
+          "supports": []
+        },
+        {
+          "source_url": "https://forkcast.org/calls/acdc/192/",
+          "document_version_id": 767,
+          "version": 2,
+          "content_hash": "39595baa9eaf270cbd886b6d8112b2dc5179d150730cdf799aca47e4279443da",
+          "location": {
+            "heading_path": [
+              "Transcript"
+            ],
+            "block_index": 93,
+            "block_type": "paragraph"
+          },
+          "passage": "I've invited FOCIL champions Thomas and Jihoon to make a presentation and talk us through the options as, as they see the",
+          "provenance": "transcript",
+          "supports": []
+        }
+      ],
+      "manual_verification": {
+        "status": "owner_approved_revision",
+        "method": "Owner reviewed evidence and approved in chat, rounds 1–4.",
+        "revision": "Correct absence-check notes to include both champion passages."
+      }
+    },
+    {
+      "id": "Q29",
+      "category": "unanswerable",
+      "question": "What did the final reply in the full BitcoinTalk topic “BIP 110: Reduced Data Temporary Softfork” say?",
+      "expected_answer": "Insufficient evidence. The topic has 3 pages, but the corpus stores only the first page (20 posts, the last dated November 5, 2025). The thread's final reply is not in the corpus.",
+      "expected_facts": [
+        {
+          "id": "F1",
+          "fact": "Only page 1 of 3 is stored (thread_complete = false); the last reply is unavailable."
+        }
+      ],
+      "answerable": false,
+      "expected_sources": [],
+      "supporting_evidence": [],
+      "difficulty": "easy",
+      "sites": [
+        "bitcointalk"
+      ],
+      "ontology_relations": [],
+      "verification_notes": "The expected behaviour is to say the stored thread is incomplete, not to present Post 20 as the last reply.",
+      "absence_check": {
+        "searches": [
+          "Fields of bitcointalk:5563694 (document version 434): topic_pages = 3, posts = 20, thread_complete = false, last stored post date November 05, 2025, 06:14:07 PM (NotATether).",
+          "Phase 1 design: only the first page of each topic is crawled (page_offset = 0)."
+        ]
+      },
+      "contextual_evidence": [
+        {
+          "source_url": "https://bitcointalk.org/index.php?topic=5563694.0",
+          "document_version_id": 434,
+          "version": 1,
+          "content_hash": "422d48a5d24d2e80a3db20c2353ec4bee93d2859dcd5174911030b898dc966ab",
+          "location": {
+            "field": "fields.topic_pages"
+          },
+          "passage": "3",
+          "provenance": "structured_metadata",
+          "supports": []
+        },
+        {
+          "source_url": "https://bitcointalk.org/index.php?topic=5563694.0",
+          "document_version_id": 434,
+          "version": 1,
+          "content_hash": "422d48a5d24d2e80a3db20c2353ec4bee93d2859dcd5174911030b898dc966ab",
+          "location": {
+            "field": "fields.posts"
+          },
+          "passage": "20",
+          "provenance": "structured_metadata",
+          "supports": []
+        },
+        {
+          "source_url": "https://bitcointalk.org/index.php?topic=5563694.0",
+          "document_version_id": 434,
+          "version": 1,
+          "content_hash": "422d48a5d24d2e80a3db20c2353ec4bee93d2859dcd5174911030b898dc966ab",
+          "location": {
+            "field": "fields.thread_complete"
+          },
+          "passage": "false",
+          "provenance": "structured_metadata",
+          "supports": []
+        },
+        {
+          "source_url": "https://bitcointalk.org/index.php?topic=5563694.0",
+          "document_version_id": 434,
+          "version": 1,
+          "content_hash": "422d48a5d24d2e80a3db20c2353ec4bee93d2859dcd5174911030b898dc966ab",
+          "location": {
+            "field": "fields.page_offset"
+          },
+          "passage": "0",
+          "provenance": "structured_metadata",
+          "supports": []
+        },
+        {
+          "source_url": "https://bitcointalk.org/index.php?topic=5563694.0",
+          "document_version_id": 434,
+          "version": 1,
+          "content_hash": "422d48a5d24d2e80a3db20c2353ec4bee93d2859dcd5174911030b898dc966ab",
+          "location": {
+            "field": "fields.post_dates.19"
+          },
+          "passage": "November 05, 2025, 06:14:07 PM",
+          "provenance": "structured_metadata",
+          "supports": []
+        },
+        {
+          "source_url": "https://bitcointalk.org/index.php?topic=5563694.0",
+          "document_version_id": 434,
+          "version": 1,
+          "content_hash": "422d48a5d24d2e80a3db20c2353ec4bee93d2859dcd5174911030b898dc966ab",
+          "location": {
+            "field": "fields.post_authors.19"
+          },
+          "passage": "NotATether",
+          "provenance": "structured_metadata",
+          "supports": []
+        }
+      ],
+      "manual_verification": {
+        "status": "owner_approved_revision",
+        "method": "Owner reviewed evidence and approved in chat, rounds 1–4.",
+        "revision": "Clarify full thread rather than last stored reply."
+      }
+    },
+    {
+      "id": "Q30",
+      "category": "unanswerable",
+      "question": "Which Bitcoin Core release version was the first to ship with Testnet 5 support?",
+      "expected_answer": "Insufficient evidence. No release that ships Testnet 5 is named in the corpus. The latest related evidence, a BitcoinTalk guide from November 25, 2026, says the latest release (v32.1.0) only offers testnet3 and testnet4, and it builds Testnet 5 support from a pull request instead.",
+      "expected_facts": [
+        {
+          "id": "F1",
+          "fact": "No Bitcoin Core release with Testnet 5 support is named in the corpus."
+        }
+      ],
+      "answerable": false,
+      "expected_sources": [],
+      "supporting_evidence": [],
+      "difficulty": "medium",
+      "sites": [
+        "bips",
+        "bitcointalk"
+      ],
+      "ontology_relations": [],
+      "verification_notes": "Related context exists (pull/35861 in topic 5600889). A good answer cites it as context without inventing a release number.",
+      "absence_check": {
+        "searches": [
+          "All documents matching (testnet ?5|testnet5|BIP ?95) together with (Core|vNN.N): BIP 95 references only a Core PR discussion; forum posts say testnet5 is not merged/released (5600116, Nov 17-18 2026) and v32.1.0 lacks it (5600889, Nov 25 2026).",
+          "BIP 95 Reference implementation and References sections: no release version."
+        ]
+      },
+      "contextual_evidence": [
+        {
+          "source_url": "https://bips.dev/95/",
+          "document_version_id": 74,
+          "version": 1,
+          "content_hash": "26cd7d152bf748bedc265f25382e0239e9589d1f03229930b8c7e3dd2f382786",
+          "location": {
+            "heading_path": [
+              "Reference Implementation"
+            ],
+            "block_index": 37,
+            "block_type": "paragraph"
+          },
+          "passage": "Pull request at Bitcoin Core #35861",
+          "provenance": "spec_text",
+          "supports": []
+        },
+        {
+          "source_url": "https://bitcointalk.org/index.php?topic=5600889.0",
+          "document_version_id": 241,
+          "version": 1,
+          "content_hash": "1cbab3f4c7de1f487a3255ca8521e955e4a15f8c2d47327fc601e2521761aac9",
+          "location": {
+            "heading_path": [
+              "Post 1 by nullama, November 25, 2026, 11:54:58 AM"
+            ],
+            "block_index": 1,
+            "block_type": "paragraph"
+          },
+          "passage": "d on 2026-11-14 05:03 UTC), but if you try to connect to it with the latest release of Bitcoin Core (v32.1.0) you won't find a way to do it. The application only shows testnet3 and testnet4:",
+          "provenance": "forum_post",
+          "supports": []
+        }
+      ],
+      "manual_verification": {
+        "status": "owner_accepted",
+        "method": "Owner reviewed evidence and approved in chat, rounds 1–4."
+      }
+    }
+  ],
+  "verification": {
+    "owner_approved_count": 30,
+    "accepted_unchanged": 16,
+    "approved_revisions": 14,
+    "original_draft_sha256": "26da43d9545bda6e5bdd6701a97fb24bf6a66e1c3741c8cfa2d93c20fcb12ef2",
+    "method": "Four rounds of evidence review in chat; final decision supplied by project owner. No new crawl or model calls.",
+    "grading": "Mandatory expected_facts only; optional_facts not required. For unanswerable questions expected_sources stays empty; contextual_evidence may support a refusal. Do not supply gold evidence to the answering model."
+  }
+}

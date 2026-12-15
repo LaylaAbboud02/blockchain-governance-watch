@@ -1,0 +1,109 @@
+{
+ "_source": "Trimmed from the public https://openrouter.ai/api/v1/endpoints/zdr, fetched 2026-12-06 without a key",
+ "data": [
+  {
+   "model_id": "openai/gpt-6-luna",
+   "provider_name": "OpenAI",
+   "tag": "openai",
+   "status": 0,
+   "safety_retention": true,
+   "supported_parameters": [
+    "reasoning",
+    "include_reasoning",
+    "seed",
+    "max_tokens",
+    "response_format",
+    "structured_outputs",
+    "tools",
+    "tool_choice",
+    "verbosity",
+    "reasoning_effort"
+   ],
+   "pricing": {
+    "prompt": "0.0000001",
+    "completion": "0.0000005"
+   }
+  },
+  {
+   "model_id": "openai/gpt-6-luna",
+   "provider_name": "OpenAI",
+   "tag": "openai/flex",
+   "status": 0,
+   "safety_retention": true,
+   "supported_parameters": [
+    "reasoning",
+    "include_reasoning",
+    "seed",
+    "max_tokens",
+    "response_format",
+    "structured_outputs",
+    "tools",
+    "tool_choice",
+    "verbosity",
+    "reasoning_effort"
+   ],
+   "pricing": {
+    "prompt": "0.00000005",
+    "completion": "0.00000025"
+   }
+  },
+  {
+   "model_id": "openai/gpt-6-luna",
+   "provider_name": "OpenAI",
+   "tag": "openai/fast",
+   "status": 0,
+   "safety_retention": true,
+   "supported_parameters": [
+    "reasoning",
+    "include_reasoning",
+    "seed",
+    "max_tokens",
+    "response_format",
+    "structured_outputs",
+    "tools",
+    "tool_choice",
+    "verbosity",
+    "reasoning_effort"
+   ],
+   "pricing": {
+    "prompt": "0.0000002",
+    "completion": "0.000001"
+   }
+  },
+  {
+   "model_id": "openai/gpt-6-luna",
+   "provider_name": "Azure",
+   "tag": "azure",
+   "status": 0,
+   "safety_retention": false,
+   "supported_parameters": [
+    "reasoning",
+    "include_reasoning",
+    "max_completion_tokens",
+    "tools",
+    "tool_choice",
+    "seed",
+    "response_format",
+    "structured_outputs",
+    "verbosity",
+    "reasoning_effort"
+   ],
+   "pricing": {
+    "prompt": "0.0000001",
+    "completion": "0.0000005"
+   }
+  },
+  {
+   "model_id": "openai/text-embedding-3-small",
+   "provider_name": "Azure",
+   "tag": "azure",
+   "status": 0,
+   "safety_retention": false,
+   "supported_parameters": [],
+   "pricing": {
+    "prompt": "0.00000002",
+    "completion": "0"
+   }
+  }
+ ]
+}

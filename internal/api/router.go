@@ -71,6 +71,11 @@ type Deps struct {
 	// as the dispatcher creates them (CRAWL_MAX_RETRY, queue.NewTaskTimeouts).
 	MaxRetry     int
 	TaskTimeouts queue.TaskTimeouts
+	// AI submits and reads search and ask jobs (nil: those routes answer 503).
+	AI         AIJobs
+	AISettings AISettings
+	// Graph reads the knowledge graph (nil: the graph endpoints answer 503).
+	Graph GraphReader
 }
 
 type server struct {
@@ -82,6 +87,7 @@ func NewRouter(d Deps) http.Handler {
 	if d.Logger == nil {
 		d.Logger = slog.New(slog.DiscardHandler)
 	}
+	d.AISettings = d.AISettings.withDefaults()
 	s := &server{Deps: d}
 	r := chi.NewRouter()
 	r.Use(middleware.RequestID)
@@ -117,6 +123,13 @@ func NewRouter(d Deps) http.Handler {
 	viewer.Get("/documents/{id}/versions/{version}", s.getVersion)
 
 	viewer.Get("/search", s.search)
+	viewer.Get("/search/hybrid", s.searchHybrid)
+	viewer.Get("/search/hybrid/{id}", s.getSearchJob)
+	viewer.Post("/ask", s.ask)
+	viewer.Get("/ask/{id}", s.getAsk)
+	viewer.Get("/ask/{id}/events", s.askEvents)
+	viewer.Get("/graph/nodes", s.findGraphNodes)
+	viewer.Get("/graph/nodes/{id}/neighbors", s.graphNeighbors)
 
 	admin.Get("/dlq", s.listDLQ)
 	admin.Post("/dlq/{id}/retry", s.retryDLQ)

@@ -1,0 +1,21 @@
+Mode rag, chunk configuration B
+
+| Category | n | Recall@5 | Expected URLs retrieved | Refusal accuracy | False refusals | Graded | Strict correct | Partial credit | Errors | p50 latency (s) | Cost (USD) |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| listing | 2 | 0% (2) | 37% (2) | n/a | 1 | 2 | 0% (2) | 0% (2) | 0 | 3.3 | 0.0019 |
+| multi_hop | 8 | 75% (8) | 66% (8) | n/a | 5 | 8 | 0% (8) | 19% (8) | 0 | 4.1 | 0.0073 |
+| multi_source | 6 | 83% (6) | 83% (6) | n/a | 0 | 6 | 0% (6) | 42% (6) | 0 | 7.2 | 0.0062 |
+| single_fact | 10 | 80% (10) | 100% (10) | n/a | 0 | 10 | 70% (10) | 85% (10) | 0 | 3.8 | 0.0086 |
+| unanswerable | 4 | n/a | n/a | 75% (4) | 0 | 4 | 100% (4) | 100% (4) | 0 | 4.6 | 0.0037 |
+| all | 30 | 73% (26) | 81% (26) | 75% (4) | 6 | 30 | 37% (30) | 55% (30) | 0 | 4.1 | 0.0277 |
+
+Detail
+
+| Category | n | Expected URLs in chunk context | Partial answers | p90 latency (s) | Retrieval p50 (ms) | Generation p50 (ms) | Query embedding cached |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| listing | 2 | 17% (2) | 0 | 3.3 | 460 | 1990 | 2/2 |
+| multi_hop | 8 | 46% (8) | 2 | 6.6 | 786 | 2464 | 8/8 |
+| multi_source | 6 | 67% (6) | 4 | 9.0 | 903 | 5031 | 6/6 |
+| single_fact | 10 | 100% (10) | 0 | 4.9 | 540 | 2283 | 10/10 |
+| unanswerable | 4 | n/a | 1 | 5.1 | 380 | 1615 | 4/4 |
+| all | 30 | 69% (26) | 7 | 6.6 | 733 | 2469 | 30/30 |

@@ -54,11 +54,13 @@ jobs:
     runs-on: ubuntu-latest
     services:
       postgres:
-        image: postgres:17-alpine
+        # The Phase 2 image and locale (D-89), as in docker-compose.yml.
+        image: pgvector/pgvector:0.8.7-pg17-bookworm@sha256:b513c48566e4777cd3370451400000c78eda6a08131d68f4c31d4a76f27bd8fd
         env:
           POSTGRES_USER: bgw
           POSTGRES_PASSWORD: bgw_ci_only
           POSTGRES_DB: bgw_test
+          POSTGRES_INITDB_ARGS: "--locale-provider=builtin --builtin-locale=C.UTF-8"
         ports:
           - 5432:5432
         options: >-
@@ -96,10 +98,28 @@ jobs:
   build:
     name: Container builds
     runs-on: ubuntu-latest
+    env:
+      # Required by docker-compose.yml (D-89); a throwaway value for CI.
+      BGW_DATA_ENV: ci
     steps:
       - uses: actions/checkout@v7
       - name: Validate docker-compose.yml
         run: docker compose config --quiet
+      - name: Phase 2 environment isolation checks (D-89)
+        # Runs only "docker compose config": no container is started.
+        run: scripts/phase2/compose_test.sh
+      - name: Data-directory guard (D-104)
+        # Shell tests in temporary directories; no Docker.
+        run: scripts/compose/data-guard_test.sh
+      - name: Every Compose environment resolves with the guard (D-104)
+        # Runs only "docker compose config".
+        run: scripts/compose/environments_test.sh
+      - name: M4 spending cap across both ledgers
+        # A temporary journal only; no database or model call.
+        run: scripts/phase2/m4-budget_test.sh
+      - name: Phase 2 evaluation runner guards (M3)
+        # Stubs only: no container, database, API or model call.
+        run: scripts/phase2/eval-run_test.sh
       - name: CRAWLER_CONTACT reaches the workers, dispatcher and crawlctl
         # A dummy, non-routable address; Compose itself sets no default (D-54).
         env:
@@ -123,6 +143,25 @@ jobs:
         # build skips; browser-worker is built from the Dockerfile's
         # "browser" target with Chromium.
         run: docker compose --profile tools --profile demo --profile bench build
+
+  release-start:
+    name: Release start from a clean checkout
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Data-directory guard on real volumes (D-104)
+        # New throwaway projects bgw-ci-guard-*: a release start marks its
+        # volumes; a Phase 1-like volume and another environment's volume
+        # are refused (exit 78) and left unchanged.
+        run: scripts/compose/guard-docker_test.sh bgw-ci-guard
+      - name: One-command start, then authenticated use (D-104)
+        # BGW_DATA_ENV=release docker compose -p bgw-release-ci up -d --build
+        # with no .env: fail-closed API without accounts; then accounts
+        # generated for this run only, practice crawl, search, mock answer.
+        run: scripts/compose/release-start_test.sh bgw-release-ci
+      - name: Logs on failure
+        if: failure()
+        run: BGW_DATA_ENV=release docker compose -p bgw-release-ci -f docker-compose.yml logs --no-color --tail 60 || true
 
   browser-container:
     name: Browser worker container

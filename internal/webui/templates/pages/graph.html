@@ -1,0 +1,33 @@
+{{define "content"}}
+<div class="page-head"><h1>Knowledge graph</h1></div>
+<form method="get" action="/graph" class="card ask-form" role="search">
+  <div class="field field-grow">
+    <label for="q">Find a node</label>
+    <input id="q" name="q" type="search" maxlength="200" value="{{.Data.Query}}" placeholder="e.g. BIP 341, Glamsterdam, inclusion lists, ACDC 166, Pieter Wuille" {{if not .Data.View}}autofocus{{end}}>
+  </div>
+  <button type="submit" class="btn btn-primary">Search</button>
+</form>
+{{with .Data.Error}}<div class="banner banner-error" role="alert">{{.}}</div>{{end}}
+{{if .Data.Search}}
+<section class="card">
+  {{if .Data.Nodes}}
+  <h2>{{len .Data.Nodes}} matching nodes</h2>
+  <ul class="graph-results">
+    {{range .Data.Nodes}}<li><a href="/graph/nodes/{{.ID}}">{{.Name}}</a> <span class="muted">{{.Type}} · {{.Key}}</span></li>{{end}}
+  </ul>
+  {{else if not .Data.Error}}<p>No node matches “{{.Data.Query}}”.</p>{{end}}
+</section>
+{{end}}
+{{with .Data.View}}
+<section class="card">
+  {{with $.Data.Node}}
+  <h2>{{.Name}} <span class="muted">{{.Type}} · {{.Key}}</span></h2>
+  {{with .URL}}<p><a href="{{safeURL .}}" rel="noopener noreferrer" target="_blank">Source page</a></p>{{end}}
+  <p class="graph-depth">Depth:
+    {{range $d := seq 1 3}}{{if eq $d $.Data.Depth}}<b>{{$d}}</b>{{else}}<a href="/graph/nodes/{{$.Data.Node.ID}}?depth={{$d}}">{{$d}}</a>{{end}} {{end}}
+  </p>
+  {{end}}
+  {{if .Rows}}{{template "graphview" .}}{{else}}<p>This node has no edges with current evidence.</p>{{end}}
+</section>
+{{end}}
+{{end}}

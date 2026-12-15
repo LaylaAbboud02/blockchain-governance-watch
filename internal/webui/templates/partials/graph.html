@@ -1,0 +1,35 @@
+{{define "graphview"}}
+<figure class="graph-figure">
+  <svg class="graph-svg" viewBox="0 0 {{.W}} {{.H}}" role="img" aria-label="Graph neighbourhood: {{len .Nodes}} nodes, {{len .Edges}} edges">
+    <g class="graph-edges">
+    {{range .Edges}}<a href="#edge-{{.ID}}"><title>{{.Title}}</title><line class="graph-edge{{if .Cited}} graph-edge-cited{{end}}" x1="{{.X1}}" y1="{{.Y1}}" x2="{{.X2}}" y2="{{.Y2}}"></line><text class="graph-edge-label" x="{{.LX}}" y="{{.LY}}">{{.Label}}</text></a>
+    {{end}}</g>
+    <g class="graph-nodes">
+    {{range .Nodes}}<a href="/graph/nodes/{{.ID}}"><title>{{.Title}}</title><circle class="graph-node graph-node-{{.Type}}{{if .Seed}} graph-node-seed{{end}}" cx="{{.X}}" cy="{{.Y}}" r="{{if .Seed}}13{{else}}9{{end}}"></circle><text class="graph-node-label" x="{{.X}}" y="{{.Y}}" dy="22">{{.Label}}</text></a>
+    {{end}}</g>
+  </svg>
+  <figcaption class="muted">Click a node to centre the graph on it, or an edge to see its evidence below.{{if .Hidden}} {{.Hidden}} more nodes are listed but not drawn.{{end}}{{if .Truncated}} More edges exist than shown (at most 200).{{end}}
+    <span class="graph-legend"><span class="graph-key graph-node-Proposal"></span>Proposal <span class="graph-key graph-node-Upgrade"></span>Upgrade <span class="graph-key graph-node-Concept"></span>Concept <span class="graph-key graph-node-Contributor"></span>Contributor <span class="graph-key graph-node-DeveloperCall"></span>Call <span class="graph-key graph-node-ForumThread"></span>Thread</span>
+  </figcaption>
+</figure>
+<h3>Edges and evidence</h3>
+<ol class="graph-edges-list">
+  {{range .Rows}}
+  <li id="edge-{{.ID}}" class="graph-edge-row{{if .Cited}} graph-edge-row-cited{{end}}">
+    <a href="/graph/nodes/{{.Source.ID}}">{{.Source.Name}}</a> <span class="edge-type">{{.Type}}</span> <a href="/graph/nodes/{{.Target.ID}}">{{.Target.Name}}</a>
+    {{with .Qualifiers}}<span class="muted">({{.}})</span>{{end}}{{if .Cited}} <span class="badge">cited</span>{{end}}
+    <ul class="graph-evidence">
+      {{range .Evidence}}
+      <li>
+        <a href="{{safeURL .URL}}" rel="noopener noreferrer" target="_blank">{{.Title}}</a>
+        <span class="muted">· {{.Site}} · {{provenance .SourceKind}} · {{.Method}}{{with .Field}} · field {{.}}{{end}}{{with .Date}} · {{.}}{{end}}</span>
+        · <a class="muted" href="/documents/{{.DocumentID}}/versions/{{.Version}}">stored version {{.Version}}</a>
+        <blockquote class="snippet">{{.Text}}</blockquote>
+      </li>
+      {{end}}
+    </ul>
+    {{if .MoreEvidence}}<p class="muted">{{.EvidenceCount}} pieces of evidence in total; the first {{len .Evidence}} are shown.</p>{{end}}
+  </li>
+  {{end}}
+</ol>
+{{end}}

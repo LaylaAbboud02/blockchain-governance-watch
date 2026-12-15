@@ -1,6 +1,8 @@
 # Blockchain Governance Watch — local development stack.
 #
-#   docker compose up --build                  # start everything
+#   BGW_DATA_ENV=release docker compose -p bgw-release up --build   # start everything (D-104)
+#   (with BGW_DATA_ENV and COMPOSE_PROJECT_NAME exported, as README.md shows,
+#   the commands below need no prefix)
 #   docker compose up --build --scale worker=4 # start with 4 workers
 #   (the browser-worker service renders JavaScript sites in Chromium, D-85)
 #   docker compose --profile demo up --build   # also start the local fixture server
@@ -11,6 +13,18 @@
 # Every ${VAR:-default} below is a LOCAL-DEVELOPMENT-ONLY default so the stack
 # starts from a clean checkout with one command. Override any of them in a
 # .env file (see .env.example). Never use these defaults outside local development.
+#
+# Phase 2 (D-89): PostgreSQL runs the pinned pgvector image, which a Phase 1
+# data volume (postgres:17-alpine) must never be opened with. BGW_DATA_ENV is
+# therefore REQUIRED: every Compose command fails until it is set, and a
+# Phase 1 .env does not set it. Phase 2 runs as the isolated project bgw-p2
+# through scripts/phase2/compose.sh (.env.phase2); the scripted demonstrations
+# set BGW_DATA_ENV in their own env files. The release start (D-104) uses
+# BGW_DATA_ENV=release in its own project, bgw-release. Defence in depth: the
+# data-directory guard (scripts/compose/data-guard.sh) marks every new
+# PostgreSQL and Redis volume with its BGW_DATA_ENV and refuses to start on a
+# volume marked for another environment, or on unmarked older data when
+# BGW_DATA_ENV=release.
 
 x-database-url: &database-url "postgres://${POSTGRES_USER:-bgw}:${POSTGRES_PASSWORD:-bgw_local_dev}@postgres:5432/${POSTGRES_DB:-bgw}?sslmode=disable"
 
@@ -38,6 +52,39 @@ x-crawl-env: &crawl-env
   # browser queue (D-63, D-85).
   RENDER_TIMEOUT: ${RENDER_TIMEOUT:-60s}
 
+# AI settings (D-90 to D-95, see .env.example). The default provider is the
+# offline mock; real calls need AI_PROVIDER=openrouter and
+# AI_EXTERNAL_CALLS=authorized. Empty values mean the approved defaults.
+x-ai-env: &ai-env
+  LOG_LEVEL: ${LOG_LEVEL:-info}
+  DATABASE_URL: *database-url
+  REDIS_ADDR: redis:6379
+  AI_PROVIDER: ${AI_PROVIDER:-mock}
+  AI_EXTERNAL_CALLS: ${AI_EXTERNAL_CALLS:-}
+  AI_BUDGET_USD: ${AI_BUDGET_USD:-10}
+  AI_EMBED_MODEL: ${AI_EMBED_MODEL:-}
+  AI_EMBED_PROVIDERS: ${AI_EMBED_PROVIDERS:-}
+  AI_EMBED_DIMS: ${AI_EMBED_DIMS:-}
+  AI_EMBED_PRICE_IN: ${AI_EMBED_PRICE_IN:-}
+  AI_EXTRACT_MODEL: ${AI_EXTRACT_MODEL:-}
+  AI_EXTRACT_PROVIDERS: ${AI_EXTRACT_PROVIDERS:-}
+  AI_EXTRACT_TOKEN_PARAM: ${AI_EXTRACT_TOKEN_PARAM:-}
+  AI_EXTRACT_TEMPERATURE: ${AI_EXTRACT_TEMPERATURE:-}
+  AI_ANSWER_MODEL: ${AI_ANSWER_MODEL:-}
+  AI_ANSWER_PROVIDERS: ${AI_ANSWER_PROVIDERS:-}
+  AI_ANSWER_TOKEN_PARAM: ${AI_ANSWER_TOKEN_PARAM:-}
+  AI_ANSWER_TEMPERATURE: ${AI_ANSWER_TEMPERATURE:-}
+  AI_INDEX_CONCURRENCY: ${AI_INDEX_CONCURRENCY:-}
+  AI_QUERY_CONCURRENCY: ${AI_QUERY_CONCURRENCY:-}
+  AI_EMBED_RPM: ${AI_EMBED_RPM:-}
+  AI_EXTRACT_RPM: ${AI_EXTRACT_RPM:-}
+  AI_ANSWER_RPM: ${AI_ANSWER_RPM:-}
+  # Changed-page demonstration (D-105): the synthetic site is indexed only
+  # with AI_DEMO_SITE=bench-fixtures, a BGW_DATA_ENV starting with bgw-demo
+  # and no production page in the database (internal/index/demo.go).
+  AI_DEMO_SITE: ${AI_DEMO_SITE:-}
+  BGW_DATA_ENV: ${BGW_DATA_ENV:?BGW_DATA_ENV is not set; the release start sets it to release (README), Phase 2 data runs through scripts/phase2/compose.sh}
+
 # Services that use the database start only after migrations succeed (D-21).
 x-depends-on-stores: &depends-on-stores
   postgres:
@@ -49,13 +96,37 @@ x-depends-on-stores: &depends-on-stores
 
 services:
   postgres:
-    image: postgres:17-alpine
+    # PostgreSQL 17.12 with pgvector 0.8.7 (Debian), pinned by digest.
+    image: pgvector/pgvector:0.8.7-pg17-bookworm@sha256:b513c48566e4777cd3370451400000c78eda6a08131d68f4c31d4a76f27bd8fd
+    labels:
+      bgw.data-environment: ${BGW_DATA_ENV:?BGW_DATA_ENV is not set; the release start sets it to release (README), Phase 2 data runs through scripts/phase2/compose.sh}
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-bgw}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-bgw_local_dev}
       POSTGRES_DB: ${POSTGRES_DB:-bgw}
+      # A new data directory gets the built-in C.UTF-8 locale: code-point
+      # ordering, which matches the Phase 1 Alpine database exactly (text
+      # ORDER BY, case mapping and every search vector were compared, D-89).
+      # It has no effect on an existing data directory.
+      POSTGRES_INITDB_ARGS: "--locale-provider=builtin --builtin-locale=C.UTF-8"
+      # Written into a new data directory as its marker (D-104).
+      BGW_DATA_ENV: ${BGW_DATA_ENV:?BGW_DATA_ENV is not set; the release start sets it to release (README), Phase 2 data runs through scripts/phase2/compose.sh}
+    # Data-directory guard (D-104): refuses to start on data of another
+    # environment, then runs the image's own entrypoint. Overriding the
+    # entrypoint clears the image's command, so it is repeated here.
+    entrypoint: ["sh", "/bgw/data-guard.sh", "/var/lib/postgresql/data", "initdb", "--", "docker-entrypoint.sh"]
+    command: ["postgres"]
     volumes:
       - pgdata:/var/lib/postgresql/data
+      # Read-only scripts, the only bind mounts scripts/phase2/compose.sh accepts.
+      - type: bind
+        source: ./scripts/compose/data-guard.sh
+        target: /bgw/data-guard.sh
+        read_only: true
+      - type: bind
+        source: ./scripts/compose/initdb/00-bgw-data-env.sh
+        target: /docker-entrypoint-initdb.d/00-bgw-data-env.sh
+        read_only: true
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
       interval: 5s
@@ -64,9 +135,17 @@ services:
 
   redis:
     image: redis:7-alpine
+    environment:
+      BGW_DATA_ENV: ${BGW_DATA_ENV:?BGW_DATA_ENV is not set; the release start sets it to release (README), Phase 2 data runs through scripts/phase2/compose.sh}
+    # Data-directory guard (D-104); the guard marks a new, empty /data itself.
+    entrypoint: ["sh", "/bgw/data-guard.sh", "/data", "now", "--", "docker-entrypoint.sh"]
     command: ["redis-server", "--appendonly", "yes"]
     volumes:
       - redisdata:/data
+      - type: bind
+        source: ./scripts/compose/data-guard.sh
+        target: /bgw/data-guard.sh
+        read_only: true
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
@@ -103,6 +182,8 @@ services:
       API_ADMIN_PASSWORD: ${API_ADMIN_PASSWORD:-}
       API_VIEWER_USER: ${API_VIEWER_USER:-}
       API_VIEWER_PASSWORD: ${API_VIEWER_PASSWORD:-}
+      # Active chunk configuration for search and questions (D-94).
+      AI_QUERY_CHUNK_CONFIG: ${AI_QUERY_CHUNK_CONFIG:-A}
     ports:
       # Localhost only: the API is for this machine (and the web UI over the
       # Compose network); Basic credentials need HTTPS beyond it (D-65).
@@ -224,6 +305,32 @@ services:
       migrate:
         condition: service_completed_successfully
 
+  # Every embedding and LLM call runs here, never in the API (D-91). Queues
+  # ai-query and ai-index have separate concurrency. Only this service gets
+  # the OpenRouter key. No published port.
+  ai-worker:
+    build:
+      context: .
+      args:
+        SERVICE: aiworker
+    environment:
+      <<: *ai-env
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+    depends_on: *depends-on-stores
+    stop_grace_period: 40s
+    init: true
+
+  # Indexing operator tool: dry-run plans and job submission, never a model
+  # call (aictl index, aictl status). Run on demand (tools profile).
+  aictl:
+    build:
+      context: .
+      args:
+        SERVICE: aictl
+    profiles: ["tools"]
+    environment: *ai-env
+    depends_on: *depends-on-stores
+
   # Local demo only (D-38): serves a synthetic home page, the saved, licensed
   # BIP fixtures and bips.dev's recorded robots.txt, with ETag/Last-Modified
   # and 304 responses, as the code-defined site http://fixture-server:8080.
@@ -286,6 +393,9 @@ services:
       BENCH_DELAY_MAX: ${BENCH_DELAY_MAX:-350ms}
       BENCH_EDITED: ${BENCH_EDITED:-}
       BENCH_REMOVED: ${BENCH_REMOVED:-}
+      # 1: the five labelled synthetic pages 9001-9005 of the changed-page
+      # demonstration (D-105) instead of the benchmark pages.
+      BENCH_DEMO: ${BENCH_DEMO:-}
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/healthz"]
       interval: 5s

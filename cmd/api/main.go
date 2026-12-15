@@ -18,8 +18,10 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/redis/go-redis/v9"
 
+	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/aijobs"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/api"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/config"
+	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/graph"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/queue"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/server"
 	"github.com/LaylaAbboud02/blockchain-governance-watch/internal/sites/production"
@@ -83,6 +85,8 @@ func run() error {
 	client := asynq.NewClient(redisOpt)
 	defer func() { _ = client.Close() }()
 
+	// Search and ask jobs: the API only submits and reads them (D-91).
+	aiRunner := &aijobs.Runner{Store: aijobs.NewStore(pool), Client: client, Logger: logger, Timeouts: aijobs.DefaultTimeouts}
 	router := api.NewRouter(api.Deps{
 		Logger:       logger,
 		Store:        store.New(pool),
@@ -93,6 +97,9 @@ func run() error {
 		Accounts:     accounts,
 		MaxRetry:     cfg.CrawlMaxRetry,
 		TaskTimeouts: queue.NewTaskTimeouts(cfg.FetchTimeout, cfg.RenderTimeout),
+		AI:           aiRunner,
+		AISettings:   api.AISettings{ChunkConfig: os.Getenv("AI_QUERY_CHUNK_CONFIG")},
+		Graph:        graph.Reader{Pool: pool},
 	})
 	return server.RunHTTP(ctx, logger, cfg.HTTPAddr, router)
 }

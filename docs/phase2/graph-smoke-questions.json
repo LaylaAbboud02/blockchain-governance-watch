@@ -1,0 +1,17 @@
+{
+  "status": "fresh non-evaluation questions for the M2 GraphRAG smoke test (2026-12-08), written from the production graph; not part of the frozen evaluation set and not used for tuning. Overlap check against eval/questions.json: no mention of BIP 157, BIP 158, BIP 125 or Fusaka (counts only; the frozen questions were not read). Expected answers come from the stored documents and graph evidence.",
+  "questions": [
+    {"id": "FR01", "category": "multi_hop", "answerable": true,
+     "question": "BIP 157 and BIP 158 each require the other. Which authors do the two BIPs have in common, and who is an author of BIP 157 only?",
+     "expected_answer": "Common authors: Olaoluwa Osuntokun and Alex Akselrod. Jim Posen is an author of BIP 157 only.",
+     "expected_sources": ["https://bips.dev/157/", "https://bips.dev/158/"], "evidence": "fields.authors and fields.requires of both"},
+    {"id": "FR02", "category": "listing", "answerable": true,
+     "question": "Which BitcoinTalk threads in the collection discuss BIP 125 (opt-in replace-by-fee), and who started each thread?",
+     "expected_answer": "Five threads: 'Why does it take so long for an unconfirmed transaction to be dropped?' (headingnorth), 'Free Lunch: Testing free relay with new minimum relay fee rate' (1440000bytes), '[DevLog] Bitcoin Machine Code (bmc)' (BobLawblaw), 'Monitor BTC' watch-only wallet (Rael Ales), 'UmbraSet' CoinJoin documentation (BogdanO). A partial list with correct starters is acceptable.",
+     "expected_sources": ["https://bitcointalk.org/index.php?topic=5560307.0", "https://bitcointalk.org/index.php?topic=5555980.0", "https://bitcointalk.org/index.php?topic=5593131.0", "https://bitcointalk.org/index.php?topic=5600653.0", "https://bitcointalk.org/index.php?topic=5588821.0"], "evidence": "DISCUSSES (mention and model) and PARTICIPATED_IN thread_starter"},
+    {"id": "FR03", "category": "multi_hop", "answerable": true,
+     "question": "Which EIPs were raised as candidates for the Fusaka upgrade on the AllCoreDevs Execution calls in the collection, and on which calls?",
+     "expected_answer": "EIP-7907 and EIP-7903, described as alternative proposals proposed for Fusaka on ACDE #222; EIP-7907 is again mentioned as already considered for Fusaka on ACDE #227 (machine transcripts).",
+     "expected_sources": ["https://forkcast.org/calls/acde/222/", "https://forkcast.org/calls/acde/227/"], "evidence": "TARGETS (model, explicit stage) with transcript evidence"}
+  ]
+}
